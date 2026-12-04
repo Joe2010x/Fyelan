@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dongping Joe Sun — Full Stack &amp; Backend Developer | Forever Young</title>
+  <meta name="description" content="Personal homepage and CV of Dongping Joe Sun, Full Stack &amp; Backend Developer (.NET, C#, React, AI Workflows) and Founder of Forever Young (fyelan.com).">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header no-print">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Back to Forever Young">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com/joe</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Profile Navigation">
+        <a href="/">&larr; Company Home</a>
+        <a href="#achievements">Achievements</a>
+        <a href="#experience">Experience</a>
+        <a href="#skills">Skills</a>
+        <a href="#education">Education</a>
+        <a href="/#ventures">Ventures</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle color theme">☾</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save PDF</button>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="section" style="padding-top: 48px;">
+    <div class="container">
+      <div class="resume-layout">
+        <!-- Sidebar -->
+        <aside class="resume-sidebar">
+          <div class="card">
+            <div style="display: flex; align-items: center; gap: 16px;">
+              <div class="avatar-wrap" style="width: 80px; height: 80px; font-size: 1.5rem;">
+                <!-- Place your headshot at /assets/joe.jpg to display your photo automatically -->
+                <img src="/assets/joe.jpg" alt="Dongping Joe Sun" onerror="this.remove()">
+                <span aria-hidden="true">JS</span>
+              </div>
+              <div>
+                <h1 style="font-family: var(--font-display); font-size: 1.45rem; line-height: 1.15; margin: 0 0 6px;">Dongping Joe Sun</h1>
+                <div style="color: var(--accent); font-weight: 600; font-size: 0.9rem;">Full Stack &amp; Backend Developer · AI-Assisted Development</div>
+                <div style="color: var(--text-muted); font-size: 0.82rem; margin-top: 2px;">Founder · Forever Young</div>
+              </div>
+            </div>
+
+            <div class="tag-row" style="padding-top: 4px;">
+              <span class="status-pill status-emerald">Stockholm, Sweden</span>
+              <span class="status-pill status-amber">2&times; Hackathon Award 2026</span>
+            </div>
+
+            <div style="display: grid; gap: 10px; font-size: 0.9rem;">
+              <div>
+                <div class="skill-group-title">Email</div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                  <a href="mailto:js@fyelan.com" class="contact-email">js@fyelan.com</a>
+                  <button type="button" class="btn btn-outline btn-sm no-print" data-copy="js@fyelan.com">Copy</button>
+                </div>
+                <!-- Optional: add personal email or phone here if you want them public:
+                <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 4px;">jsxse@hotmail.com · +46 70 309 7777</div>
+                -->
+              </div>
+              <div>
+                <div class="skill-group-title">Links</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                  <a href="https://github.com/Joe2010x" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">GitHub</a>
+                  <!-- Add your exact LinkedIn profile URL below when ready:
+                  <a href="https://www.linkedin.com/in/your-handle" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">LinkedIn</a>
+                  -->
+                  <a href="/" class="btn btn-outline btn-sm">fyelan.com</a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Technical Skills -->
+          <div class="card" id="skills">
+            <h2 style="font-family: var(--font-display); font-size: 1.15rem; margin: 0;">Technical Skills</h2>
+
+            <div>
+              <h3 class="skill-group-title">Backend</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">C#</span>
+                <span class="tag">.NET</span>
+                <span class="tag">ASP.NET</span>
+                <span class="tag">Entity Framework</span>
+                <span class="tag">REST APIs</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">Data</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">SQL Server</span>
+                <span class="tag">PostgreSQL</span>
+                <span class="tag">Cosmos DB</span>
+                <span class="tag">SQL</span>
+                <span class="tag">NoSQL</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">Frontend</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">React</span>
+                <span class="tag">TypeScript</span>
+                <span class="tag">JavaScript</span>
+                <span class="tag">Angular</span>
+                <span class="tag">Blazor</span>
+                <span class="tag">HTML/CSS</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">Cloud &amp; DevOps</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">Azure</span>
+                <span class="tag">AWS</span>
+                <span class="tag">Databricks</span>
+                <span class="tag">Docker</span>
+                <span class="tag">Kubernetes</span>
+                <span class="tag">CI/CD</span>
+                <span class="tag">Git / GitHub</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">AI Development</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">AI Agents</span>
+                <span class="tag">MCP</span>
+                <span class="tag">Multimodal Workflows</span>
+                <span class="tag">AI-Assisted Dev</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">Tools &amp; Other</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">RabbitMQ</span>
+                <span class="tag">xUnit</span>
+                <span class="tag">Jira</span>
+                <span class="tag">Bitbucket</span>
+                <span class="tag">Python</span>
+                <span class="tag">Java</span>
+                <span class="tag">Agile / Scrum</span>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="skill-group-title">Languages Spoken</h3>
+              <div class="tag-row" style="padding-top: 0;">
+                <span class="tag">English</span>
+                <span class="tag">Swedish</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Main Content -->
+        <div style="display: grid; gap: 28px;">
+          <!-- Profile Summary -->
+          <section class="card">
+            <span class="eyebrow" style="width: fit-content;">SUMMARY</span>
+            <p style="font-size: 1.02rem; color: var(--text);">
+              Backend developer with 6+ years in C#/.NET, ASP.NET and SQL Server, building and modernising business-critical systems in Norway and Sweden. Comfortable across the stack with React, TypeScript and Angular. Recent work covers service integration, messaging and containerised workflows (RabbitMQ, Docker, EF migrations), alongside AI-assisted development and AI agent workflows. 1st Place at Safe &amp; Healthy Workplace Hackathon 2026 and 2nd Place (with live demo) at Databricks World Tour Stockholm.
+            </p>
+          </section>
+
+          <!-- Achievements -->
+          <section id="achievements">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px;">
+              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;">Achievements</h2>
+              <span class="role-meta">2026</span>
+            </div>
+            <div class="timeline">
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">2nd Place &amp; Showcase Demo — Databricks World Tour Stockholm</h3>
+                    <div class="role-company">Databricks Hackathon &middot; Construction Digital Twin</div>
+                  </div>
+                  <span class="role-meta">2026</span>
+                </div>
+                <p>
+                  Awarded 2nd place in the hackathon and invited to showcase our construction digital twin prototype at Databricks World Tour Stockholm—combining site imagery and project data to compare planned work with actual progress and support on-site inspections.
+                </p>
+                <ul class="role-bullets">
+                  <li>Built the AI-assisted inspection workflow on Databricks, turning drawings and project requirements into structured checklists.</li>
+                  <li>Recommended inspection methods and equipment while guiding less experienced engineers on what to check and document on site.</li>
+                </ul>
+                <div class="tag-row">
+                  <span class="tag">Databricks</span>
+                  <span class="tag">Digital Twin</span>
+                  <span class="tag">AI Inspection Workflow</span>
+                  <span class="tag">ConstructionTech</span>
+                  <span class="tag">2nd Place &amp; Demo</span>
+                </div>
+              </article>
+
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">1st Place — Safe &amp; Healthy Workplace Hackathon 2026</h3>
+                    <div class="role-company">SÄKU &middot; Afa Försäkring &middot; 2Hero</div>
+                  </div>
+                  <span class="role-meta">Jun 2026</span>
+                </div>
+                <p>
+                  Winning team; built an AI workplace-safety prototype using multimodal input, structured risk assessment and retrieval-based guidance. Also participated in several 2Hero AI hackathons in 2026.
+                </p>
+                <div class="tag-row">
+                  <span class="tag">AI Agents</span>
+                  <span class="tag">Multimodal Input</span>
+                  <span class="tag">RAG / Retrieval Guidance</span>
+                  <span class="tag">1st Place</span>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- Experience -->
+          <section id="experience">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px;">
+              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;">Professional Experience</h2>
+              <span class="role-meta">2007 – Present</span>
+            </div>
+
+            <div class="timeline">
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">Backend Developer</h3>
+                    <div class="role-company">Proviso AS / ECIT Norway &middot; Oslo, Norway</div>
+                  </div>
+                  <span class="role-meta">May 2025 – Present</span>
+                </div>
+                <p>
+                  Backend development on a large event-management platform (C#, .NET, ASP.NET, Entity Framework, SQL Server).
+                </p>
+                <ul class="role-bullets">
+                  <li>Designed and delivered Public API endpoints, including access control and company-scoped authorisation.</li>
+                  <li>Implemented message-driven email/SMS flows using RabbitMQ with containerised services (Docker).</li>
+                  <li>Migrated legacy functionality onto the current service architecture, including EF schema migrations.</li>
+                  <li>Built reporting features, document generation and third-party service integrations.</li>
+                  <li>Worked in a small team with code review, automated testing (xUnit) and CI/CD via Git, Bitbucket and Jira.</li>
+                </ul>
+                <div class="tag-row">
+                  <span class="tag">C# / .NET</span>
+                  <span class="tag">ASP.NET</span>
+                  <span class="tag">Entity Framework</span>
+                  <span class="tag">SQL Server</span>
+                  <span class="tag">RabbitMQ</span>
+                  <span class="tag">Docker</span>
+                  <span class="tag">xUnit</span>
+                  <span class="tag">Bitbucket &amp; Jira</span>
+                </div>
+              </article>
+
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">System Developer</h3>
+                    <div class="role-company">Piktive AB &middot; Skövde / Stockholm, Sweden</div>
+                  </div>
+                  <span class="role-meta">Jun 2023 – Apr 2025</span>
+                </div>
+                <p>
+                  Full-stack development for a product platform across payments, logistics and analytics.
+                </p>
+                <ul class="role-bullets">
+                  <li>Integrated multiple payment providers and built recurring-payment flows.</li>
+                  <li>Built inventory and logistics functionality, and BI dashboards for operational reporting.</li>
+                </ul>
+                <div class="tag-row">
+                  <span class="tag">.NET / C#</span>
+                  <span class="tag">React</span>
+                  <span class="tag">TypeScript</span>
+                  <span class="tag">PostgreSQL</span>
+                  <span class="tag">Cosmos DB</span>
+                  <span class="tag">Azure</span>
+                  <span class="tag">Docker</span>
+                  <span class="tag">Datadog</span>
+                </div>
+              </article>
+
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">Full Stack Developer</h3>
+                    <div class="role-company">SALT &middot; Stockholm, Sweden</div>
+                  </div>
+                  <span class="role-meta">May 2022 – May 2023</span>
+                </div>
+                <p>
+                  Contract full-stack development across two projects.
+                </p>
+                <ul class="role-bullets">
+                  <li>Migrated relational data models to a document database.</li>
+                  <li>Built a React single-page application and contributed to a community quiz platform with forums and messaging.</li>
+                </ul>
+                <div class="tag-row">
+                  <span class="tag">React</span>
+                  <span class="tag">Next.js</span>
+                  <span class="tag">Node.js</span>
+                  <span class="tag">Express</span>
+                  <span class="tag">.NET / C#</span>
+                  <span class="tag">Entity Framework</span>
+                  <span class="tag">Firebase</span>
+                  <span class="tag">Auth0</span>
+                  <span class="tag">Azure DevOps</span>
+                </div>
+              </article>
+
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">Web Developer</h3>
+                    <div class="role-company">Freelancer &middot; Stockholm, Sweden</div>
+                  </div>
+                  <span class="role-meta">Jan 2019 – Apr 2022</span>
+                </div>
+                <p>
+                  Contract web development for a range of clients, from marketing sites to an online conference platform.
+                </p>
+                <div class="tag-row">
+                  <span class="tag">C#</span>
+                  <span class="tag">.NET</span>
+                  <span class="tag">JavaScript</span>
+                  <span class="tag">React</span>
+                  <span class="tag">HTML / CSS</span>
+                </div>
+              </article>
+
+              <article class="role-card">
+                <div class="role-header">
+                  <div>
+                    <h3 class="role-title">Software Development, Business Intelligence &amp; Commercial Roles</h3>
+                    <div class="role-company">Earlier Career &middot; Sweden &amp; China</div>
+                  </div>
+                  <span class="role-meta">2007 – 2019</span>
+                </div>
+                <p>
+                  Database development, .NET backend maintenance and Nordic travel planning (Goat Travel, Stockholm). Earlier: division management role in insurance (Zheshang Insurance, Hangzhou), covering actuarial data modelling, business control, financial reporting and claims analysis; before that, e-commerce customer service and international travel operations.
+                </p>
+              </article>
+            </div>
+          </section>
+
+          <!-- Education -->
+          <section id="education">
+            <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0 0 16px;">Education</h2>
+            <div class="cards-2">
+              <article class="card" style="padding: 20px;">
+                <span class="role-meta">Aug 2025 – Present</span>
+                <h3 style="font-size: 1.05rem;">MS in Information Systems</h3>
+                <p>Linnaeus University &middot; Växjö, Sweden</p>
+              </article>
+              <article class="card" style="padding: 20px;">
+                <span class="role-meta">Aug 2019 – Jul 2021</span>
+                <h3 style="font-size: 1.05rem;">MSc Computer and System Science</h3>
+                <p>Stockholm University &middot; Stockholm, SE</p>
+              </article>
+              <article class="card" style="padding: 20px;">
+                <span class="role-meta">Sep 2004 – Jul 2007</span>
+                <h3 style="font-size: 1.05rem;">MBA Master of Business Administration</h3>
+                <p>University of Wales &middot; Wales, UK</p>
+              </article>
+              <article class="card" style="padding: 20px;">
+                <span class="role-meta">Aug 2001 – Jul 2004</span>
+                <h3 style="font-size: 1.05rem;">BSc Computer Science</h3>
+                <p>Swansea University &middot; Swansea, UK</p>
+              </article>
+            </div>
+          </section>
+
+          <!-- Independent Ventures Link -->
+          <section class="card no-print">
+            <div class="venture-top">
+              <div>
+                <h2 style="font-family: var(--font-display); font-size: 1.25rem; margin: 0 0 6px;">What I'm Exploring at Forever Young</h2>
+                <p>Outside day-to-day engineering, I am architecting two AI-native creative platforms: custom prompt-driven multiplayer games (PromptPlay) and living 2D/3D character gifts (AnimaGift).</p>
+              </div>
+              <a href="/#ventures" class="btn btn-accent">View Roadmap &rarr;</a>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Dongping Joe Sun &middot; Forever Young (<a href="/">fyelan.com</a>)</span>
+      <div class="footer-links">
+        <a href="/">Company Home</a>
+        <a href="/#ventures">Ventures</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/main.js"></script>
+</body>
+</html>
