@@ -1,0 +1,16 @@
+/.git/
+/node_modules/
+/.wrangler/
+/functions/
+/database/
+/src/
+/tests/
+/README.md
+/package.json
+/package-lock.json
+/wrangler.jsonc
+/.dev.vars.example
+/.dev.vars
+/.env*
+/.gitignore
+/.assetsignore

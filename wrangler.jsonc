@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fyelan",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": true,
+  "routes": [
+    { "pattern": "fyelan.com", "custom_domain": true },
+    { "pattern": "www.fyelan.com", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fyelan-auth",
+      "database_id": "f46e8fc3-862e-45c6-be27-a5a9d0a4981f",
+      "migrations_dir": "database/schema"
+    }
+  ],
+  "vars": {
+    "BETTER_AUTH_URL": "https://fyelan.com",
+    "BETTER_AUTH_TRUSTED_ORIGINS": "https://fyelan.com,https://www.fyelan.com"
+  }
+}
