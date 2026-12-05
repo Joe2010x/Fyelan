@@ -7,7 +7,7 @@
   const messages = {
     en: {
       "nav.about": "About Us", "nav.people": "People", "nav.contact": "Contact", "nav.ventures": "Ventures",
-      "nav.resume": "Joe Sun →", "nav.home": "Home",
+      "nav.resume": "Joe Sun →", "nav.home": "Home", "nav.account": "Account",
       "nav.achievements": "Achievements", "nav.experience": "Experience", "nav.skills": "Skills", "nav.education": "Education",
       "language.label": "Language", "theme.dark": "Switch to dark mode", "theme.light": "Switch to light mode",
       "home.title": "Forever Young (fyelan.com) — Playful AI Games & Living Digital Gifts",
@@ -66,7 +66,7 @@
     },
     sv: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Projekt",
-      "nav.resume": "Joe Sun →", "nav.home": "Hem",
+      "nav.resume": "Joe Sun →", "nav.home": "Hem", "nav.account": "Konto",
       "nav.achievements": "Utmärkelser", "nav.experience": "Erfarenhet", "nav.skills": "Kompetenser", "nav.education": "Utbildning",
       "language.label": "Språk", "theme.dark": "Byt till mörkt läge", "theme.light": "Byt till ljust läge",
       "home.title": "Forever Young (fyelan.com) — Lekfulla AI-spel och levande digitala gåvor",
@@ -123,7 +123,7 @@
     },
     no: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Prosjekter",
-      "nav.resume": "Joe Sun →", "nav.home": "Hjem",
+      "nav.resume": "Joe Sun →", "nav.home": "Hjem", "nav.account": "Konto",
       "nav.achievements": "Utmerkelser", "nav.experience": "Erfaring", "nav.skills": "Ferdigheter", "nav.education": "Utdanning",
       "language.label": "Språk", "theme.dark": "Bytt til mørk modus", "theme.light": "Bytt til lys modus",
       "home.title": "Forever Young (fyelan.com) — Lekne AI-spill og levende digitale gaver",
@@ -180,7 +180,7 @@
     },
     "zh-CN": {
       "nav.about": "关于我们", "nav.people": "团队", "nav.contact": "联系", "nav.ventures": "项目",
-      "nav.resume": "Joe Sun →", "nav.home": "首页",
+      "nav.resume": "Joe Sun →", "nav.home": "首页", "nav.account": "账户",
       "nav.achievements": "成就", "nav.experience": "工作经历", "nav.skills": "技能", "nav.education": "教育背景",
       "language.label": "语言", "theme.dark": "切换到深色模式", "theme.light": "切换到浅色模式",
       "home.title": "Forever Young (fyelan.com) — 充满乐趣的 AI 游戏与鲜活数字礼物",

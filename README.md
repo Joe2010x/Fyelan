@@ -7,9 +7,16 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 - `/` (`index.html`) — Landing page, interactive concept preview, reserved roadmap for the two upcoming ventures (**PromptPlay** & **AnimaGift**), **About Us**, **People**, and **Contact**.
 - `/joe` (`joe/index.html`) — Personal homepage and printable resume for **Dongping Joe Sun**.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
+- `/account` (`account/index.html`) — Sign-up/sign-in and profile controls backed by Better Auth once Cloudflare bindings are configured.
 - `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
 - `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
+
+## Account API (setup in progress)
+
+The account page calls Better Auth endpoints under `/api/auth/*`. The Worker expects a D1 binding named `DB`, plus `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. Copy `.dev.vars.example` to `.dev.vars` for local secrets; never commit `.dev.vars` or expose the secret in browser code. The `fyelan-auth` production D1 database and the isolated `fyelan-auth-preview` database have been created in Western Europe. Both use the Better Auth schema in `database/schema/`.
+
+The production Worker is currently configured as static-assets-only. `wrangler.jsonc` adds a Worker entrypoint, routes `/api/*` through it, and preserves both custom domains plus the `workers.dev` URL. Cloudflare Worker Previews use an isolated D1 database. The account API becomes active when the Git-connected Worker deploys this config and has the `BETTER_AUTH_SECRET` secret set. Schema changes are tracked under `database/schema/` and can be applied to local, preview, or production D1 with `npm run db:migrate:local`, `npm run db:migrate:preview`, or `npm run db:migrate:remote`.
 
 ## Language Selection
 
