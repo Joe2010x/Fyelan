@@ -1,18 +1,20 @@
 :root {
-  --bg: #faf9f6;
+  --bg: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-muted: #f2efe9;
-  --text: #14161a;
-  --text-muted: #525866;
-  --border: #e5e1d8;
-  --accent: #f05a28;
-  --accent-soft: rgba(240, 90, 40, 0.1);
-  --indigo: #4f46e5;
-  --indigo-soft: rgba(79, 70, 229, 0.1);
-  --emerald: #059669;
-  --emerald-soft: rgba(5, 150, 105, 0.1);
+  --bg-muted: #f6f8fc;
+  --text: #172033;
+  --text-muted: #5e687b;
+  --border: #e6eaf1;
+  --accent: #e85d3f;
+  --accent-soft: #fff0eb;
+  --indigo: #6258d9;
+  --indigo-soft: #f0efff;
+  --emerald: #138767;
+  --emerald-soft: #eaf8f2;
+  --hero-wash: #f8faff;
+  --section-alt: #fbfcff;
   --shadow-sm: 0 1px 2px rgba(20, 22, 26, 0.04);
-  --shadow-md: 0 12px 32px -12px rgba(20, 22, 26, 0.12);
+  --shadow-md: 0 18px 48px -20px rgba(33, 48, 77, 0.2);
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 24px;
@@ -34,6 +36,8 @@
   --indigo-soft: rgba(129, 140, 248, 0.14);
   --emerald: #34d399;
   --emerald-soft: rgba(52, 211, 153, 0.14);
+  --hero-wash: #111722;
+  --section-alt: #10141c;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
 }
@@ -56,6 +60,10 @@ body {
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+main {
+  background: linear-gradient(180deg, var(--hero-wash) 0, var(--bg) 480px);
 }
 
 a {
@@ -163,6 +171,21 @@ img {
   transform: translateY(-1px);
 }
 
+.theme-toggle svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.25s ease;
+}
+
+.theme-toggle:hover svg {
+  transform: rotate(-12deg) scale(1.08);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -261,9 +284,13 @@ img {
 
 /* Hero */
 .hero {
-  padding: 84px 0 64px;
+  padding: 96px 0 78px;
   position: relative;
   overflow: hidden;
+}
+
+.hero-card {
+  background: linear-gradient(145deg, var(--bg-elevated) 55%, var(--indigo-soft));
 }
 
 .hero-grid {
@@ -400,10 +427,14 @@ img {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 28px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 8px 26px -22px rgba(33, 48, 77, 0.36);
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.section:nth-of-type(even) {
+  background: var(--section-alt);
 }
 
 .venture-card {
