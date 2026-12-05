@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Dongping Joe Sun — AI Application Developer | Forever Young</title>
+  <meta name="fyelan-title" content="resume.title">
   <meta name="description" content="Personal homepage and CV of Dongping Joe Sun, AI Application Developer with full-stack and backend experience in .NET, C#, React, and AI workflows. Founder of Forever Young (fyelan.com).">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,15 +29,21 @@
       </a>
 
       <nav class="nav-links" id="nav-links" aria-label="Profile Navigation">
-        <a href="/">&larr; Company Home</a>
-        <a href="#achievements">Achievements</a>
-        <a href="#experience">Experience</a>
-        <a href="#skills">Skills</a>
-        <a href="#education">Education</a>
-        <a href="/#ventures">Ventures</a>
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="#achievements" data-i18n="nav.achievements">Achievements</a>
+        <a href="#experience" data-i18n="nav.experience">Experience</a>
+        <a href="#skills" data-i18n="nav.skills">Skills</a>
+        <a href="#education" data-i18n="nav.education">Education</a>
+        <a href="/#ventures" data-i18n="nav.ventures">Ventures</a>
       </nav>
 
       <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
         <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
         <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save PDF</button>
         <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
@@ -180,8 +187,8 @@
         <div style="display: grid; gap: 28px;">
           <!-- Profile Summary -->
           <section class="card">
-            <span class="eyebrow" style="width: fit-content;">SUMMARY</span>
-            <p style="font-size: 1.02rem; color: var(--text);">
+              <span class="eyebrow" style="width: fit-content;" data-i18n="resume.summary">SUMMARY</span>
+            <p style="font-size: 1.02rem; color: var(--text);" data-i18n="resume.summary.body">
               AI application developer and backend engineer with 6+ years in C#/.NET, ASP.NET and SQL Server, building and modernising business-critical systems in Norway and Sweden. Comfortable across the stack with React, TypeScript and Angular. Recent work covers service integration, messaging and containerised workflows (RabbitMQ, Docker, EF migrations), alongside AI-assisted development and AI agent workflows. 1st Place at Safe &amp; Healthy Workplace Hackathon 2026 and 2nd Place (with live demo) at Databricks World Tour Stockholm.
             </p>
           </section>
@@ -189,24 +196,24 @@
           <!-- Achievements -->
           <section id="achievements">
             <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px;">
-              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;">Achievements</h2>
+              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;" data-i18n="resume.achievements">Achievements</h2>
               <span class="role-meta">2026</span>
             </div>
             <div class="timeline">
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">2nd Place &amp; Showcase Demo — Databricks World Tour Stockholm</h3>
+                    <h3 class="role-title" data-i18n="resume.award.databricks.title">2nd Place &amp; Showcase Demo — Databricks World Tour Stockholm</h3>
                     <div class="role-company">Databricks Hackathon &middot; Construction Digital Twin</div>
                   </div>
                   <span class="role-meta">2026</span>
                 </div>
-                <p>
+                <p data-i18n="resume.award.databricks.body">
                   Awarded 2nd place in the hackathon and invited to showcase our construction digital twin prototype at Databricks World Tour Stockholm—combining site imagery and project data to compare planned work with actual progress and support on-site inspections.
                 </p>
                 <ul class="role-bullets">
-                  <li>Built the AI-assisted inspection workflow on Databricks, turning drawings and project requirements into structured checklists.</li>
-                  <li>Recommended inspection methods and equipment while guiding less experienced engineers on what to check and document on site.</li>
+                  <li data-i18n="resume.award.databricks.bullet1">Built the AI-assisted inspection workflow on Databricks, turning drawings and project requirements into structured checklists.</li>
+                  <li data-i18n="resume.award.databricks.bullet2">Recommended inspection methods and equipment while guiding less experienced engineers on what to check and document on site.</li>
                 </ul>
                 <div class="tag-row">
                   <span class="tag">Databricks</span>
@@ -220,12 +227,12 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">1st Place — Safe &amp; Healthy Workplace Hackathon 2026</h3>
+                    <h3 class="role-title" data-i18n="resume.award.safety.title">1st Place — Safe &amp; Healthy Workplace Hackathon 2026</h3>
                     <div class="role-company">SÄKU &middot; Afa Försäkring &middot; 2Hero</div>
                   </div>
                   <span class="role-meta">Jun 2026</span>
                 </div>
-                <p>
+                <p data-i18n="resume.award.safety.body">
                   Winning team; built an AI workplace-safety prototype using multimodal input, structured risk assessment and retrieval-based guidance. Also participated in several 2Hero AI hackathons in 2026.
                 </p>
                 <div class="tag-row">
@@ -241,7 +248,7 @@
           <!-- Experience -->
           <section id="experience">
             <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px;">
-              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;">Professional Experience</h2>
+              <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0;" data-i18n="resume.experience">Professional Experience</h2>
               <span class="role-meta">2007 – Present</span>
             </div>
 
@@ -249,20 +256,20 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">Backend Developer</h3>
+                    <h3 class="role-title" data-i18n="resume.job.backend.title">Backend Developer</h3>
                     <div class="role-company">Proviso AS / ECIT Norway &middot; Oslo, Norway</div>
                   </div>
                   <span class="role-meta">May 2025 – Present</span>
                 </div>
-                <p>
+                <p data-i18n="resume.job.backend.description">
                   Backend development on a large event-management platform (C#, .NET, ASP.NET, Entity Framework, SQL Server).
                 </p>
                 <ul class="role-bullets">
-                  <li>Designed and delivered Public API endpoints, including access control and company-scoped authorisation.</li>
-                  <li>Implemented message-driven email/SMS flows using RabbitMQ with containerised services (Docker).</li>
-                  <li>Migrated legacy functionality onto the current service architecture, including EF schema migrations.</li>
-                  <li>Built reporting features, document generation and third-party service integrations.</li>
-                  <li>Worked in a small team with code review, automated testing (xUnit) and CI/CD via Git, Bitbucket and Jira.</li>
+                  <li data-i18n="resume.job.backend.bullet1">Designed and delivered Public API endpoints with access controls and tenant-scoped authorization.</li>
+                  <li data-i18n="resume.job.backend.bullet2">Implemented message-driven email/SMS flows using RabbitMQ with containerised services (Docker).</li>
+                  <li data-i18n="resume.job.backend.bullet3">Migrated legacy functionality onto the current service architecture, including EF schema migrations.</li>
+                  <li data-i18n="resume.job.backend.bullet4">Built reporting features, document generation and third-party service integrations.</li>
+                  <li data-i18n="resume.job.backend.bullet5">Worked in a small team with code review, automated testing (xUnit) and CI/CD via Git, Bitbucket and Jira.</li>
                 </ul>
                 <div class="tag-row">
                   <span class="tag">C# / .NET</span>
@@ -279,17 +286,17 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">System Developer</h3>
+                    <h3 class="role-title" data-i18n="resume.job.system.title">System Developer</h3>
                     <div class="role-company">Piktive AB &middot; Skövde / Stockholm, Sweden</div>
                   </div>
                   <span class="role-meta">Jun 2023 – Apr 2025</span>
                 </div>
-                <p>
+                <p data-i18n="resume.job.system.description">
                   Full-stack development for a product platform across payments, logistics and analytics.
                 </p>
                 <ul class="role-bullets">
-                  <li>Integrated multiple payment providers and built recurring-payment flows.</li>
-                  <li>Built inventory and logistics functionality, and BI dashboards for operational reporting.</li>
+                  <li data-i18n="resume.job.system.bullet1">Integrated multiple payment providers and built recurring-payment flows.</li>
+                  <li data-i18n="resume.job.system.bullet2">Built inventory and logistics functionality, and BI dashboards for operational reporting.</li>
                 </ul>
                 <div class="tag-row">
                   <span class="tag">.NET / C#</span>
@@ -306,17 +313,17 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">Full Stack Developer</h3>
+                    <h3 class="role-title" data-i18n="resume.job.fullstack.title">Full Stack Developer</h3>
                     <div class="role-company">SALT &middot; Stockholm, Sweden</div>
                   </div>
                   <span class="role-meta">May 2022 – May 2023</span>
                 </div>
-                <p>
+                <p data-i18n="resume.job.fullstack.description">
                   Contract full-stack development across two projects.
                 </p>
                 <ul class="role-bullets">
-                  <li>Migrated relational data models to a document database.</li>
-                  <li>Built a React single-page application and contributed to a community quiz platform with forums and messaging.</li>
+                  <li data-i18n="resume.job.fullstack.bullet1">Migrated relational data models to a document database.</li>
+                  <li data-i18n="resume.job.fullstack.bullet2">Built a React single-page application and contributed to a community quiz platform with forums and messaging.</li>
                 </ul>
                 <div class="tag-row">
                   <span class="tag">React</span>
@@ -334,12 +341,12 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">Web Developer</h3>
+                    <h3 class="role-title" data-i18n="resume.job.web.title">Web Developer</h3>
                     <div class="role-company">Freelancer &middot; Stockholm, Sweden</div>
                   </div>
                   <span class="role-meta">Jan 2019 – Apr 2022</span>
                 </div>
-                <p>
+                <p data-i18n="resume.job.web.description">
                   Contract web development for a range of clients, from marketing sites to an online conference platform.
                 </p>
                 <div class="tag-row">
@@ -354,12 +361,12 @@
               <article class="role-card">
                 <div class="role-header">
                   <div>
-                    <h3 class="role-title">Software Development, Business Intelligence &amp; Commercial Roles</h3>
+                    <h3 class="role-title" data-i18n="resume.older.title">Software Development, Business Intelligence &amp; Commercial Roles</h3>
                     <div class="role-company">Earlier Career &middot; Sweden &amp; China</div>
                   </div>
                   <span class="role-meta">2007 – 2019</span>
                 </div>
-                <p>
+                <p data-i18n="resume.older.body">
                   Database development, .NET backend maintenance and Nordic travel planning (Goat Travel, Stockholm). Earlier: division management role in insurance (Zheshang Insurance, Hangzhou), covering actuarial data modelling, business control, financial reporting and claims analysis; before that, e-commerce customer service and international travel operations.
                 </p>
               </article>
@@ -368,7 +375,7 @@
 
           <!-- Education -->
           <section id="education">
-            <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0 0 16px;">Education</h2>
+            <h2 style="font-family: var(--font-display); font-size: 1.55rem; margin: 0 0 16px;" data-i18n="resume.education">Education</h2>
             <div class="cards-2">
               <article class="card" style="padding: 20px;">
                 <span class="role-meta">Aug 2025 – Present</span>
@@ -412,14 +419,15 @@
     <div class="container footer-inner">
       <span>Dongping Joe Sun &middot; Forever Young (<a href="/">fyelan.com</a>)</span>
       <div class="footer-links">
-        <a href="/">Company Home</a>
-        <a href="/#ventures">Ventures</a>
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/#ventures" data-i18n="nav.ventures">Ventures</a>
         <a href="/privacy">Privacy &amp; Legal</a>
       </div>
     </div>
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
 </body>
 </html>

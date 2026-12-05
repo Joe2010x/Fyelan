@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy &amp; Legal — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="privacy.title">
   <meta name="description" content="Privacy Policy and legal information for Forever Young (fyelan.com).">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,12 +28,18 @@
         </span>
       </a>
       <nav class="nav-links" id="nav-links">
-        <a href="/#ventures">Ventures</a>
-        <a href="/#about">About Us</a>
-        <a href="/#people">People</a>
-        <a href="/joe">Joe Sun &rarr;</a>
+        <a href="/#ventures" data-i18n="nav.ventures">Ventures</a>
+        <a href="/#about" data-i18n="nav.about">About Us</a>
+        <a href="/#people" data-i18n="nav.people">People</a>
+        <a href="/joe" data-i18n="nav.resume">Joe Sun &rarr;</a>
       </nav>
       <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
         <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle color theme">☾</button>
         <a href="/" class="btn btn-outline btn-sm">&larr; Home</a>
         <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
@@ -43,36 +50,28 @@
   <main class="section">
     <div class="container" style="max-width: 780px;">
       <span class="eyebrow">LEGAL &amp; PRIVACY</span>
-      <h1 class="section-title">Privacy Policy &amp; Terms</h1>
+      <h1 class="section-title" data-i18n="privacy.heading">Privacy Policy &amp; Terms</h1>
       <p class="section-lead" style="margin-bottom: 32px;">Last updated: December 2026</p>
 
       <div class="card" style="gap: 20px;">
         <div>
-          <h3>1. Static Informational Website</h3>
-          <p>
-            <code>fyelan.com</code> is currently an informational studio and portfolio website for Forever Young. We do not use invasive advertising trackers or sell personal data. Only standard local browser preference (such as your light/dark theme selection stored in <code>localStorage</code>) is kept on your device.
-          </p>
+          <h3 data-i18n="privacy.section1.title">1. Static Informational Website</h3>
+          <p data-i18n="privacy.section1.body">fyelan.com is currently an informational studio and portfolio website for Forever Young. We do not use invasive advertising trackers or sell personal data. Only standard local browser preferences are kept on your device.</p>
         </div>
 
         <div>
-          <h3>2. Email Communications</h3>
-          <p>
-            When you send an email to <code>hello@fyelan.com</code>, <code>info@fyelan.com</code>, <code>support@fyelan.com</code>, or <code>js@fyelan.com</code>, your message and email address are used solely to respond to your inquiry.
-          </p>
+          <h3 data-i18n="privacy.section2.title">2. Email Communications</h3>
+          <p data-i18n="privacy.section2.body">Messages sent to our listed email addresses are used only to respond to your inquiry.</p>
         </div>
 
         <div>
-          <h3>3. Upcoming Products</h3>
-          <p>
-            As PromptPlay and AnimaGift move from early R&amp;D into public beta, product-specific terms regarding user-generated prompts, sandboxed game rooms, and saved digital characters will be published here prior to launch.
-          </p>
+          <h3 data-i18n="privacy.section3.title">3. Upcoming Products</h3>
+          <p data-i18n="privacy.section3.body">Product-specific terms for user prompts, game rooms, and saved digital characters will be published before public launch.</p>
         </div>
 
         <div>
-          <h3>4. Contact</h3>
-          <p>
-            Questions regarding privacy or legal notices can be directed to <a href="mailto:info@fyelan.com" style="text-decoration: underline;">info@fyelan.com</a>.
-          </p>
+          <h3 data-i18n="privacy.section4.title">4. Contact</h3>
+          <p><span data-i18n="privacy.section4.body">Questions about privacy or legal notices can be sent to info@fyelan.com.</span></p>
         </div>
       </div>
     </div>
@@ -89,6 +88,7 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
 </body>
 </html>
