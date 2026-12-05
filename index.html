@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Forever Young (fyelan.com) — Playful AI Games &amp; Living Digital Gifts</title>
+  <meta name="fyelan-title" content="home.title">
   <meta name="description" content="Forever Young (fyelan.com) is an independent software studio building AI-generated multiplayer party games and interactive 2D/3D character gifts.">
+  <meta name="fyelan-description" content="home.description">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
@@ -28,14 +30,20 @@
       </a>
 
       <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
-        <a href="#ventures">Ventures</a>
-        <a href="#about">About Us</a>
-        <a href="#people">People</a>
-        <a href="#contact">Contact</a>
-        <a href="/joe">Joe Sun &rarr;</a>
+        <a href="#ventures" data-i18n="nav.ventures">Ventures</a>
+        <a href="#about" data-i18n="nav.about">About Us</a>
+        <a href="#people" data-i18n="nav.people">People</a>
+        <a href="#contact" data-i18n="nav.contact">Contact</a>
+        <a href="/joe" data-i18n="nav.resume">Joe Sun &rarr;</a>
       </nav>
 
       <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
         <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
         <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
         <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
@@ -52,30 +60,30 @@
             <span class="eyebrow-dot"></span>
             FOREVER YOUNG &middot; FYELAN.COM
           </span>
-          <h1>
+          <h1 data-i18n="home.hero.title" data-i18n-html>
             Software built with <span class="hero-highlight">élan</span> — games, characters &amp; shared joy.
           </h1>
           <p>
-            Forever Young is an independent software studio crafting playful AI-native experiences: instant custom multiplayer party games and living 2D/3D digital companions you can turn into songs, stories, and gifts.
+            <span data-i18n="home.hero.description">Forever Young is an independent software studio crafting playful AI-native experiences: instant custom multiplayer party games and living 2D/3D digital companions you can turn into songs, stories, and gifts.</span>
           </p>
           <div class="hero-actions">
-            <a href="#ventures" class="btn btn-accent">Explore Upcoming Ventures</a>
-            <a href="#people" class="btn btn-outline">Meet the Founder</a>
-            <a href="/joe" class="btn btn-outline">Resume (/joe)</a>
+            <a href="#ventures" class="btn btn-accent" data-i18n="home.hero.explore">Explore Upcoming Ventures</a>
+            <a href="#people" class="btn btn-outline" data-i18n="home.hero.meet">Meet the Founder</a>
+            <a href="/joe" class="btn btn-outline" data-i18n="home.hero.resume">Resume (/joe)</a>
           </div>
         </div>
 
         <aside class="hero-card" aria-label="Interactive Concept Preview">
           <div class="hero-card-label">
-            <span>LAB PREVIEW</span>
-            <span class="status-pill status-amber" id="venture-demo-status">Venture 01 · PromptPlay</span>
+            <span data-i18n="home.lab">LAB PREVIEW</span>
+            <span class="status-pill status-amber" id="venture-demo-status" data-i18n="home.demo.game.status">Venture 01 · PromptPlay</span>
           </div>
           <div class="prompt-tabs" role="tablist" aria-label="Venture examples">
-            <button type="button" class="prompt-tab active" data-demo="game">Party Game</button>
-            <button type="button" class="prompt-tab" data-demo="board">Board Remix</button>
-            <button type="button" class="prompt-tab" data-demo="gift">Living Gift</button>
+            <button type="button" class="prompt-tab active" data-demo="game" data-i18n="home.demo.game">Party Game</button>
+            <button type="button" class="prompt-tab" data-demo="board" data-i18n="home.demo.board">Board Remix</button>
+            <button type="button" class="prompt-tab" data-demo="gift" data-i18n="home.demo.gift">Living Gift</button>
           </div>
-          <div class="prompt-demo" id="venture-demo-output">
+          <div class="prompt-demo" id="venture-demo-output" data-i18n="home.demo.game.output" data-i18n-html>
             <strong>Prompt:</strong> "Create a 6-player hidden-role space cabin party game with 90s rounds and live scoreboard."<br><br>
             <strong>Output:</strong> Room <code>fyelan.com/r/k9x2</code> ready &rarr; Isolated runtime + real-time WebSocket state sync.
           </div>
@@ -92,9 +100,9 @@
     <section class="section" id="ventures">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">UPCOMING VENTURES · ROADMAP</span>
-          <h2 class="section-title">Two creative platforms currently in the works</h2>
-          <p class="section-lead">
+          <span class="eyebrow" data-i18n="home.roadmap.label">UPCOMING VENTURES · ROADMAP</span>
+          <h2 class="section-title" data-i18n="home.ventures.title">Two creative platforms currently in the works</h2>
+          <p class="section-lead" data-i18n="home.ventures.lead">
             Both projects share one mission: lower the barrier between imagination and playable, shareable software—without losing engineering rigor.
           </p>
         </div>
@@ -104,16 +112,16 @@
           <article class="card venture-card">
             <div class="venture-top">
               <div class="venture-icon" aria-hidden="true">🎮</div>
-              <span class="status-pill status-amber">Idea 01 · In Architecture</span>
+              <span class="status-pill status-amber" data-i18n="home.idea1.status">Idea 01 · In Architecture</span>
             </div>
-            <h3>PromptPlay — Custom AI Party Game Arena</h3>
-            <p>
+            <h3 data-i18n="home.game.title">PromptPlay — Custom AI Party Game Arena</h3>
+            <p data-i18n="home.game.description">
               Tell the platform what you want to play and how the rules work—from Gomoku, Go, and Sudoku to arcade hits like Flappy Bird, Fruit Ninja, or Among Us-style social deduction.
             </p>
             <ul class="feature-list">
-              <li>Prompt an LLM to generate custom mechanics, twists, and scoring rules on demand.</li>
-              <li>Launch in an isolated sandbox or ephemeral container with one click.</li>
-              <li>Get an instant room link to invite friends, play together, or remix games shared by others.</li>
+              <li data-i18n="home.game.feature1">Prompt an LLM to generate custom mechanics, twists, and scoring rules on demand.</li>
+              <li data-i18n="home.game.feature2">Launch in an isolated sandbox or ephemeral container with one click.</li>
+              <li data-i18n="home.game.feature3">Get an instant room link to invite friends, play together, or remix games shared by others.</li>
             </ul>
             <div class="tag-row">
               <span class="tag">LLM Codegen</span>
@@ -127,16 +135,16 @@
           <article class="card venture-card">
             <div class="venture-top">
               <div class="venture-icon" aria-hidden="true">🥚</div>
-              <span class="status-pill status-indigo">Idea 02 · In Concept</span>
+              <span class="status-pill status-indigo" data-i18n="home.idea2.status">Idea 02 · In Concept</span>
             </div>
-            <h3>AnimaGift — Living Characters, Songs &amp; Stories</h3>
-            <p>
+            <h3 data-i18n="home.gift.title">AnimaGift — Living Characters, Songs &amp; Stories</h3>
+            <p data-i18n="home.gift.description">
               Craft a persistent digital character—yourself, a pet, an idol, an animal, or even an egg—save it, and bring it to life with music, storytelling, and 2D/3D animation.
             </p>
             <ul class="feature-list">
-              <li>Modular character builder that saves your avatar as a reusable digital keepsake.</li>
-              <li>Compose custom songs and short stories tailored to your character's personality.</li>
-              <li>Render interactive 2D or 3D animated scenes to enjoy yourself or send as a gift link.</li>
+              <li data-i18n="home.gift.feature1">Modular character builder that saves your avatar as a reusable digital keepsake.</li>
+              <li data-i18n="home.gift.feature2">Compose custom songs and short stories tailored to your character's personality.</li>
+              <li data-i18n="home.gift.feature3">Render interactive 2D or 3D animated scenes to enjoy yourself or send as a gift link.</li>
             </ul>
             <div class="tag-row">
               <span class="tag">Character Creator</span>
@@ -154,28 +162,28 @@
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">ABOUT US</span>
-          <h2 class="section-title">Why "Forever Young" &amp; fy-élan?</h2>
-          <p class="section-lead">
+          <h2 class="section-title" data-i18n="home.about.title">Why "Forever Young" &amp; fy-élan?</h2>
+          <p class="section-lead" data-i18n="home.about.lead">
             <strong>Élan</strong> means vital momentum, spirit, and flair. Forever Young (<code>fyelan.com</code>) was founded on a simple belief: technology is at its best when it preserves curiosity, sparks laughter among friends, and turns personal creativity into lasting memories.
           </p>
         </div>
 
         <div class="cards-3">
           <article class="card">
-            <h3>Playful by Design</h3>
-            <p>
+            <h3 data-i18n="home.playful.title">Playful by Design</h3>
+            <p data-i18n="home.playful.body">
               From tabletop classics and party games to expressive digital avatars, we build software people open for joy—not just chores.
             </p>
           </article>
           <article class="card">
-            <h3>Full-Stack Engineering</h3>
-            <p>
+            <h3 data-i18n="home.engineering.title">Full-Stack Engineering</h3>
+            <p data-i18n="home.engineering.body">
               Playful products still need serious infrastructure: isolated execution, reliable databases, real-time state sync, and clean cloud deployment.
             </p>
           </article>
           <article class="card">
-            <h3>Built to Share</h3>
-            <p>
+            <h3 data-i18n="home.share.title">Built to Share</h3>
+            <p data-i18n="home.share.body">
               Every creation—whether a custom 5-minute game room or an animated birthday egg—is designed to travel via a single link.
             </p>
           </article>
@@ -188,8 +196,8 @@
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">PEOPLE</span>
-          <h2 class="section-title">The builder behind Forever Young</h2>
-          <p class="section-lead">
+          <h2 class="section-title" data-i18n="home.people.title">The builder behind Forever Young</h2>
+          <p class="section-lead" data-i18n="home.people.lead">
             Started as an independent studio in Sweden, combining enterprise-grade full-stack engineering with creative AI product experiments.
           </p>
         </div>
@@ -205,7 +213,7 @@
               <h3>Dongping Joe Sun</h3>
               <span class="status-pill status-emerald">Founder · AI Application Developer</span>
             </div>
-            <p style="margin-bottom: 12px;">
+            <p style="margin-bottom: 12px;" data-i18n="home.person.description">
               AI application developer and backend/full-stack engineer based in Stockholm, with 6+ years building business-critical systems in C#/.NET, ASP.NET, and SQL Server across Norway and Sweden. Also works with React/TypeScript, RabbitMQ/Docker, and AI agent development. 2&times; 2026 Hackathon Award winner (1st Place Safe &amp; Healthy Workplace; 2nd Place &amp; Demo at Databricks World Tour Stockholm).
             </p>
             <div class="tag-row" style="padding-top: 0;">
@@ -218,7 +226,7 @@
           </div>
 
           <div>
-            <a href="/joe" class="btn btn-primary">Personal Page &amp; Resume &rarr;</a>
+            <a href="/joe" class="btn btn-primary" data-i18n="home.person.cta">Personal Page &amp; Resume &rarr;</a>
           </div>
         </article>
       </div>
@@ -229,8 +237,8 @@
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">CONTACT</span>
-          <h2 class="section-title">Get in touch with Forever Young</h2>
-          <p class="section-lead">
+          <h2 class="section-title" data-i18n="home.contact.title">Get in touch with Forever Young</h2>
+          <p class="section-lead" data-i18n="home.contact.lead">
             Reach out for collaborations, early access to our upcoming prototypes, event inquiries, or engineering opportunities.
           </p>
         </div>
@@ -277,8 +285,8 @@
     <div class="container footer-inner">
       <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
       <div class="footer-links">
-        <a href="#ventures">Ventures</a>
-        <a href="#about">About Us</a>
+        <a href="#ventures" data-i18n="nav.ventures">Ventures</a>
+        <a href="#about" data-i18n="nav.about">About Us</a>
         <a href="/joe">Joe Sun</a>
         <a href="/privacy">Privacy &amp; Legal</a>
         <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -287,6 +295,7 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
 </body>
 </html>

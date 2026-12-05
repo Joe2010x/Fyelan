@@ -1,13 +1,19 @@
 # Forever Young (`fyelan.com`)
 
-Company website, upcoming AI product showcase, and personal homepage (`/joe`) for **Forever Young**.
+Forever Young studio website, upcoming AI product showcase, and personal homepage (`/joe`).
 
 ## Structure
 
 - `/` (`index.html`) — Landing page, interactive concept preview, reserved roadmap for the two upcoming ventures (**PromptPlay** & **AnimaGift**), **About Us**, **People**, and **Contact**.
 - `/joe` (`joe/index.html`) — Personal homepage and printable resume for **Dongping Joe Sun**.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
-- `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, and interactive preview switcher.
+- `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
+- `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
+- `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
+
+## Language Selection
+
+The site detects the browser's preferred language on first visit (English is the fallback). A manually selected language is saved in `localStorage` and shared across pages. Run `npm test` to check that each language pack includes every English translation key and that missing keys fall back to English.
 
 ## Optional Personalization
 
