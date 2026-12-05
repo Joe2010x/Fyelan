@@ -11,7 +11,7 @@ Company website, upcoming AI product showcase, and personal homepage (`/joe`) fo
 
 ## Optional Personalization
 
-1. **Headshot photo**: Save a square portrait photo at `assets/joe.jpg` and both `/` and `/joe` will display it automatically (currently falling back cleanly to the `JS` monogram).
+1. **Headshot photo**: Save a square portrait photo at `assets/joe.jpeg` and both `/` and `/joe` will display it automatically (currently falling back cleanly to the `JS` monogram).
 2. **LinkedIn URL**: Uncomment and fill in your LinkedIn profile link in `joe/index.html`.
 
 ## Deploy to Cloudflare Pages
