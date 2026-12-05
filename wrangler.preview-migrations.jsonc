@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fyelan-auth-preview",
+      "database_id": "55491f81-508e-4fa2-a1bd-e52151fe35b2",
+      "migrations_dir": "database/schema"
+    }
+  ]
+}
