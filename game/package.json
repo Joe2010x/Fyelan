@@ -1,0 +1,16 @@
+{
+  "name": "fyelan-game-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portable PromptPlay game runtime: http + one WebSocket per room",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node game/server.js",
+    "containment": "node game/containment.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

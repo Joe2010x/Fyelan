@@ -11,18 +11,29 @@ function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
-test("the workflow file is YAML, not a JavaScript file", () => {
-  const text = read(".github/workflows/tests.yml");
+function workflowFiles() {
+  return fs
+    .readdirSync(path.join(root, ".github/workflows"))
+    .filter((file) => file.endsWith(".yml") || file.endsWith(".yaml"));
+}
 
-  // A `/** … */` header copied from the source files makes the whole document unparseable and
-  // the run fails in 0 seconds without ever starting a step (engineering-notes P17).
-  assert.doesNotMatch(text, /^\s*\/\*/m, "YAML only knows # comments");
-  assert.doesNotMatch(text, /\*\//, "no stray */ from a copied JS header");
-  assert.doesNotMatch(text, /\t/, "YAML indentation must be spaces");
+test("every workflow file is YAML, not a JavaScript file", () => {
+  const files = workflowFiles();
+  assert.ok(files.length >= 2, "expected at least the tests and image workflows");
 
-  assert.match(text, /^name: Tests$/m);
-  assert.match(text, /^on:$/m);
-  assert.match(text, /^jobs:$/m);
+  for (const file of files) {
+    const text = read(`.github/workflows/${file}`);
+
+    // A `/** … */` header copied from the source files makes the whole document unparseable and
+    // the run fails in 0 seconds without ever starting a step (engineering-notes P17).
+    assert.doesNotMatch(text, /^\s*\/\*/m, `${file}: YAML only knows # comments`);
+    assert.doesNotMatch(text, /\*\//, `${file}: no stray */ from a copied JS header`);
+    assert.doesNotMatch(text, /\t/, `${file}: YAML indentation must be spaces`);
+
+    assert.match(text, /^name: \S/m, `${file}: needs a name`);
+    assert.match(text, /^on:$/m, `${file}: needs a trigger`);
+    assert.match(text, /^jobs:$/m, `${file}: needs jobs`);
+  }
 });
 
 test("the workflow runs the same commands as the local loop", () => {
@@ -62,3 +73,75 @@ test("private directories stay out of the public assets, the room page stays pub
   }
   assert.ok(!entries.includes("/r/"), "the room page is public, it is the thing people open");
 });
+
+test("the image workflow refuses to push before the container has been proven", () => {
+  const text = read(".github/workflows/image.yml");
+
+  assert.match(text, /node game\/containment\.js/);
+  assert.match(text, /scripts\/smoke-container\.js/);
+  assert.match(text, /packages: write/);
+  assert.match(text, /--read-only/);
+  assert.ok(
+    text.indexOf("docker push") > text.indexOf("smoke-container.js"),
+    "the push must come after the smoke test, never before",
+  );
+});
+
+test("the runtime package pins the same ws as the root package", () => {
+  const rootPackage = JSON.parse(read("package.json"));
+  const runtimePackage = JSON.parse(read("game/package.json"));
+
+  assert.equal(
+    runtimePackage.dependencies.ws,
+    rootPackage.dependencies.ws,
+    "two lockfiles drift silently; bump both or the image and the tests disagree",
+  );
+  assert.equal(runtimePackage.dependencies["better-auth"], undefined, "the runtime never needs the auth library");
+});
+
+test("the image installs production dependencies only and drops root", () => {
+  const dockerfile = read("docker/Dockerfile");
+
+  assert.match(dockerfile, /npm ci --omit=dev/);
+  assert.match(dockerfile, /USER 65532:65532/);
+  assert.doesNotMatch(dockerfile, /^USER root$/m);
+  assert.doesNotMatch(dockerfile, /COPY \. \./, "copy only what the runtime needs, not the whole repo");
+  assert.match(dockerfile, /HEALTHCHECK/);
+});
+
+test("the docker build context excludes the site, the tests and the secrets", () => {
+  const entries = read(".dockerignore")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+
+  for (const entry of [
+    ".git",
+    ".dev.vars",
+    "node_modules",
+    "**/node_modules",
+    "/tests",
+    "/docs",
+    "/package-lock.json",
+  ]) {
+    assert.ok(entries.includes(entry), `${entry} should be in .dockerignore`);
+  }
+  for (const needed of ["game", "games"]) {
+    assert.ok(!entries.includes(`/${needed}`), `${needed} must stay in the build context`);
+  }
+});
+
+test("the compose file keeps the same hardening as the image", () => {
+  const compose = read("docker/compose.yaml");
+
+  for (const expected of [
+    "read_only: true",
+    "cap_drop:",
+    "no-new-privileges:true",
+    "PUBLIC_ORIGIN:",
+    "restart: unless-stopped",
+  ]) {
+    assert.ok(compose.includes(expected), `compose.yaml should keep ${expected}`);
+  }
+});
+

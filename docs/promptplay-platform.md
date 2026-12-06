@@ -321,7 +321,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` (67 tests) | **done** |
 | 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/rooms`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | **done** |
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | `npm run smoke:worker` · two tabs play a full match | **done** |
-| 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | |
+| 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | **done** |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | live room link opened from the Mac | |
 | 6 | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
 | 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |

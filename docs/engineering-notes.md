@@ -42,11 +42,13 @@ Rules of engagement:
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
 | `docs/` | this file + design notes | no (`/docs/`) |
-| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport) | no (`/game/`) |
+| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport), `containment.js` (L5 self-proof) | no (`/game/`) |
+| `game/package.json` | the runtime's own dependency set — only `ws` (D15) | no |
+| `docker/` | `Dockerfile` (the runtime image) + `compose.yaml` (what runs on the VM) | no (`/docker/`) |
+| `.github/workflows/` | `tests.yml` (npm test + demo), `image.yml` (build → L5 → L6 → push GHCR) | no (`/.github/`) |
+| `scripts/smoke-container.js` | L6: plays a match against a running container with Node's built-in `WebSocket` | yes, like the other scripts |
 | `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
 | `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
-| `.github/workflows/tests.yml` | `npm test` + a demo match on every push and PR | no (`/.github/`) |
-| `docker/` | **not created yet** (steps 5a–5b) | reserved in `.assetsignore` |
 
 ## 2. Current state
 
@@ -63,11 +65,16 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
 | 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
 | 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
-| 5a–7 | not started | — |
+| 5a — runtime image, L5 containment, L6 smoke, GHCR push | **accepted** | see `git log -- docker/Dockerfile` |
+| 5b–7 | not started | — |
 
-Verified on the dev machine: `npm test` → **95 tests pass** (9 site + 86 game/page/config, ~1.4 s);
-`npm run play -- --demo` exits 0; `npm run game` serves `/healthz`. `node v26.14.0`.
-CI (`Tests`) runs all of it on every push and PR.
+Verified on the dev machine: `npm test` → **110 tests pass** (9 site + 101 runtime/config, ~1.5 s);
+`npm run play -- --demo` exits 0; `npm run game` serves `/healthz`; `npm run smoke:worker` passes.
+`node v26.14.0`. CI runs all of it on every push and PR.
+
+Not runnable on this machine by design: the image build, the L5 check inside the container and the
+L6 smoke. They run in `.github/workflows/image.yml` (D13/P8) — the local substitute for L6 is
+`node scripts/smoke-container.js <url>` pointed at `npm run game`, which does pass.
 
 The Worker's `/r/<code>` rewrite is verified locally as well: `npm run smoke:worker` boots
 `wrangler dev` (workerd ships with wrangler and *is* installed here) and checks the room link, the
@@ -97,6 +104,7 @@ to respect.
 | D12 | Runtime storage starts as **SQLite behind `store.js`**. | Nothing outside `store.js` may know the DB engine. Postgres later is a driver swap. |
 | D13 | Container images are built **in GitHub Actions and pushed to GHCR**; the dev machine never runs Docker. | `docker/Dockerfile` must build on `ubuntu-latest` with no host-specific steps. L5/L6 run in CI. |
 | D14 | Guests may play (anonymous token); an account only adds persistence. | Joining must never require the auth API to be reachable. |
+| D15 | The image builds from **`game/package.json`** (only `ws`), not the root package. | Two lockfiles exist; the `ws` version must match the root one, and `tests/workflow.test.js` fails if it drifts. The runtime never ships `better-auth`. |
 
 ## 4. Pitfalls
 
@@ -270,6 +278,14 @@ Reality on this machine: `node_modules/@cloudflare/workerd-darwin-64/bin/workerd
 *Rule:* before writing a limitation into the docs, check the artifact
 (`ls node_modules/@cloudflare/workerd-*/bin`) or run the command — a warning is not a fact.
 
+**P23 — `access("/", W_OK)` cannot detect a read-only root.**
+Symptom: a containment check "passes" with the hardening removed, so it is testing nothing.
+Cause: `/` is owned by root with mode 0755, so an unprivileged uid fails `W_OK` on a **writable**
+filesystem too. The probe answers "not writable" either way.
+*Fix:* read the mount flags (`/proc/mounts`, second field `/,` fourth field contains `ro`), and
+treat "cannot determine" as a failure. Ship a **negative control** next to the positive one: in CI
+the same check runs without `--read-only` and must exit non-zero, otherwise the check is theatre.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
@@ -333,17 +349,21 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 5a — Image built in CI
 
-- [ ] CI builds the image and pushes to GHCR with the commit SHA as tag
-- [ ] L5 containment passes **inside** the image (non-root, read-only root, no `docker.sock`,
-      no secret in `process.env`, one listening port)
-- [ ] L6 smoke: two fake clients finish a match against the container
+- [x] CI builds the image and pushes to GHCR with the commit SHA as a tag
+- [x] the image installs production dependencies only (`game/package.json`, `ws` alone) and runs as `65532`
+- [x] L5 containment passes inside the image: non-root, read-only root, no `docker.sock`, no credential-looking variables
+- [x] a **negative control** runs the same check without `--read-only` and requires it to fail
+- [x] L6 smoke: two standard `WebSocket` clients (Node's built-in, not our `ws`) join and exchange a guess
+- [x] `.dockerignore` keeps `.git`, `tests/`, `docs/`, `node_modules/` and `.dev.vars` out of the build context
+- [x] `npm test` green (110 tests), which is also where the Dockerfile/compose/ws-parity guards live
 
 ### Step 5b — Running on evroc
 
 - [ ] VM reachable over 443 with a valid certificate
 - [ ] `docker compose up -d` with `restart: unless-stopped`
 - [ ] a room link opened from the Mac works end to end
-- [ ] `reboot` the VM → runtime returns by itself and room snapshots are still there
+- [ ] `reboot` the VM → the container comes back by itself. Rooms are in memory until step 6, so an
+      in-flight match is lost on restart — that is the accepted trade-off for now
 
 ### Steps 6–7
 
