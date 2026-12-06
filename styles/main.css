@@ -792,9 +792,27 @@ img {
 .footer-inner {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 16px;
+}
+
+.footer-meta {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.footer-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.footer-contact a:hover {
+  color: var(--text);
 }
 
 .footer-links {
@@ -805,6 +823,15 @@ img {
 
 .footer-links a:hover {
   color: var(--text);
+}
+
+.btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn[disabled]:hover {
+  transform: none;
 }
 
 /* Toast */
