@@ -72,3 +72,47 @@ test("the catalogue lists mastermind and nothing broken", () => {
   assert.deepEqual(broken, []);
   assert.ok(games.some((game) => game.id === "mastermind"));
 });
+
+/** HSL of a `#rrggbb` colour: hue in degrees, lightness 0–1. */
+function hexToHsl(hex) {
+  const value = hex.replace("#", "");
+  const red = parseInt(value.slice(0, 2), 16) / 255;
+  const green = parseInt(value.slice(2, 4), 16) / 255;
+  const blue = parseInt(value.slice(4, 6), 16) / 255;
+
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const lightness = (max + min) / 2;
+  const delta = max - min;
+  if (delta === 0) return { h: 0, l: lightness };
+
+  let hue;
+  if (max === red) hue = ((green - blue) / delta) % 6;
+  else if (max === green) hue = (blue - red) / delta + 2;
+  else hue = (red - green) / delta + 4;
+
+  return { h: (hue * 60 + 360) % 360, l: lightness };
+}
+
+test("palette colours are far enough apart to tell apart on a 22 px swatch", () => {
+  const { ui } = registry.loadGame("mastermind");
+  const colours = ui.palette.map((swatch) => ({ ...swatch, ...hexToHsl(swatch.color) }));
+
+  // The first version had red, orange and amber within 24° and 18° of each other, and players
+  // could not tell the balls apart. Every pair must now differ by a real hue gap or a real
+  // lightness gap — one of the two, not a few degrees and nothing else.
+  for (let a = 0; a < colours.length; a += 1) {
+    for (let b = a + 1; b < colours.length; b += 1) {
+      const separation = Math.abs(colours[a].h - colours[b].h);
+      const hueGap = Math.min(separation, 360 - separation);
+      const lightGap = Math.abs(colours[a].l - colours[b].l) * 100;
+
+      assert.ok(
+        hueGap >= 30 || lightGap >= 20,
+        `${colours[a].label} and ${colours[b].label} are too similar ` +
+          `(${Math.round(hueGap)}° hue apart, ${Math.round(lightGap)}% lightness apart)`,
+      );
+    }
+  }
+});
+

@@ -4,10 +4,10 @@
   "input": "click-palette",
   "palette": [
     { "id": 0, "label": "red", "color": "#e5484d" },
-    { "id": 1, "label": "orange", "color": "#f76b15" },
-    { "id": 2, "label": "yellow", "color": "#ffb224" },
-    { "id": 3, "label": "green", "color": "#30a46c" },
-    { "id": 4, "label": "blue", "color": "#0091ff" },
+    { "id": 1, "label": "yellow", "color": "#ffd60a" },
+    { "id": 2, "label": "green", "color": "#30a46c" },
+    { "id": 3, "label": "cyan", "color": "#56c8f5" },
+    { "id": 4, "label": "blue", "color": "#24439e" },
     { "id": 5, "label": "violet", "color": "#8e4ec6" }
   ],
   "feedback": {
