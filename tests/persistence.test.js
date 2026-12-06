@@ -6,7 +6,7 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { WebSocket } = require("ws");
 
-const { createGameServer } = require("../game/server.js");
+const { createGameServer, BOARD_ROW_LIMIT } = require("../game/server.js");
 const { createStore } = require("../game/store.js");
 const registry = require("../game/registry.js");
 
@@ -86,7 +86,7 @@ test("a room with players survives a restart", async (t) => {
 
 test("a finished match is written down and shows on the room board", async (t) => {
   const db = tempDb(t);
-  const { server, store, wsUrl } = await boot(t, db);
+  const { server, store, url, wsUrl } = await boot(t, db);
 
   const { code } = server.newRoom("mastermind");
   const ann = connect(wsUrl, code);
@@ -112,7 +112,62 @@ test("a finished match is written down and shows on the room board", async (t) =
   assert.equal(board[0].playerId, playerId);
   assert.equal(board[0].wins, 1);
   assert.equal(board[0].played, 1);
+
+  // The same board over HTTP, which is what the room page reads (it never sees the store).
+  const response = await fetch(`${url}/rooms/${code}/board`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    code,
+    matches: 1,
+    players: [{ playerId, name: "ann", wins: 1, played: 1, winRate: 1 }],
+  });
   ann.close();
+});
+
+test("the board route honours minMatches and caps its rows", async (t) => {
+  const db = tempDb(t);
+  const { server, store, url } = await boot(t, db);
+  const { code } = server.newRoom("mastermind");
+
+  // Seeded straight into the store on purpose: the route only reads, so what it has to prove is
+  // the query string and the cap, not the play loop the test above already covers.
+  const crowd = Array.from({ length: BOARD_ROW_LIMIT + 10 }, (unused, index) => ({
+    id: `${code}p${index}`,
+    name: `p${index}`,
+    attempts: 4,
+    solvedAt: null,
+  }));
+  store.recordMatch(
+    {
+      id: `${code}-1`,
+      roomCode: code,
+      gameId: "mastermind",
+      index: 1,
+      startedAt: 1000,
+      finishedAt: 2000,
+      winnerId: crowd[0].id,
+      finishReason: "win",
+      secret: [0, 1, 2, 3],
+    },
+    crowd,
+    2000,
+  );
+
+  const normal = await fetch(`${url}/rooms/${code}/board`);
+  assert.equal(normal.status, 200);
+  const body = await normal.json();
+  assert.equal(body.code, code);
+  assert.equal(body.matches, 1);
+  assert.equal(body.players.length, BOARD_ROW_LIMIT, "rows are capped, however many players there were");
+  assert.equal(body.players[0].playerId, crowd[0].id, "the winner is first");
+  assert.equal(body.players[0].wins, 1);
+
+  // Everyone has played exactly once, so a minimum of two hides the whole board.
+  const strict = await fetch(`${url}/rooms/${code}/board?minMatches=2`);
+  assert.equal(strict.status, 200);
+  const filtered = await strict.json();
+  assert.equal(filtered.matches, 1, "the match count is the room's history, not the filtered rows");
+  assert.deepEqual(filtered.players, []);
 });
 
 test("a room that is reaped is removed from the database too", async (t) => {

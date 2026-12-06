@@ -12,13 +12,13 @@ a second opinion.
 
 ## 0. Starting a new task
 
-The project is complete and deployed through **M1-2**; the next unit of work is **M1-3** (§7).
+The project is complete and deployed through **M1-3**; the next unit of work is **M1-4** (§7).
 Run this first:
 
 ```bash
 cd /Users/js-tm/Projects/Fyelan
 git status --short --branch      # expect: clean, on main, level with origin/main
-npm test                         # expect 130 passing — green before you touch anything
+npm test                         # expect 136 passing — green before you touch anything
 ./scripts/vm.sh status           # expect VMIsRunning Ready + healthz {"ok":true}
 curl -sS https://www.fyelan.com/api/play/config   # expect {"playUrl":"https://play.fyelan.com",...}
 ```
@@ -33,7 +33,8 @@ Then read, in this order:
 
 - the Mastermind engine, the room/presence scheduler, the WebSocket transport (`game/`);
 - the room page (`r/index.html`, `scripts/room.js`), the Worker routes and `PLAY_URL`;
-- the image built in CI and pushed to GHCR, the evroc VM behind Caddy, and persistence on a volume.
+- the image built in CI and pushed to GHCR, the evroc VM behind Caddy, and persistence on a volume;
+- the room board: `GET /rooms/<code>/board` on the runtime and the third card on the room page.
 
 Rules of engagement:
 
@@ -65,8 +66,8 @@ Rules of engagement:
 ## 2. Current state
 
 **Branch** `main`, level with `origin/main` at `b467aac`. The work landed on
-`feature/game-platform` and `feature/persistence`, both merged with `--no-ff`. `main` is the only
-branch that is ever deployed.
+`feature/game-platform`, `feature/persistence` and `feature/leaderboard`, all merged with
+`--no-ff`. `main` is the only branch that is ever deployed.
 
 | Step | State | Proof |
 | --- | --- | --- |
@@ -80,6 +81,7 @@ branch that is ever deployed.
 | 5a — image, L5 containment, L6 smoke, GHCR | **accepted** | `git log -- docker/Dockerfile` |
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
+| M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | 6b — catalogue + sandboxes | not started | — |
 | 7 — PromptPlay (LLM authoring) | not started | — |
 
@@ -99,7 +101,7 @@ upgrade with `Origin: https://www.fyelan.com`, a `403` for a foreign origin, a t
 the compose network, and **a container restart restoring a room with its attempt history**
 (`persistence: /data/fyelan.db (1 room(s) restored)`).
 
-Local loop: `npm test` → **130 tests pass** (~2 s), `npm run play -- --demo`, `npm run game`,
+Local loop: `npm test` → **136 tests pass** (~1.3 s), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
 
 Not runnable on this machine by design (P8): the image build, L5 inside the container, L6. They run
@@ -520,6 +522,28 @@ Verified on 2026-12-06 (details and the evidence in `docs/deploy-evroc.md` §10)
 - [x] with no `DATABASE_URL` the runtime still runs memory-only — which is exactly what the CI container
       smoke test uses
 
+### M1-3 — the room board, over HTTP and on the page
+
+- [x] `GET /rooms/<code>/board` → `{ code, matches, players: [{ playerId, name, wins, played, winRate }] }`
+- [x] `?minMatches=2` hides one-off records; `0`, `-3`, an empty value or garbage falls back to `1`
+      instead of answering `400`
+- [x] rows are capped at 50 (`BOARD_ROW_LIMIT`) however many players the room has had
+- [x] unknown room → `404`, and `/healthz` still answers afterwards — a read-only route that never
+      calls `persist()`
+- [x] without `DATABASE_URL` the board is empty, not an error: nothing was written down to show
+- [x] a finished match reaches the board (`matches`, the winner's `wins`/`played`/`winRate`) over real
+      HTTP against a real database — `tests/persistence.test.js`
+- [x] the win is broadcast to every socket as a `match_finished` event, which is what makes the page
+      refetch without polling and without a reload
+- [x] the board is never in the state frame; the page fetches it once after `welcome` and again after
+      each `match_finished`
+- [x] `parseBoard` / `formatRate` are pure and tested: junk rows are dropped one by one, an unknown
+      rate renders as `—`, never `NaN%`
+- [x] four languages: `room.board`, `room.boardMatches`, `room.boardPlayed`, `room.boardEmpty`
+- [x] `npm test` green (136)
+- [ ] CI green, deployed and checked on `play.fyelan.com`
+- [ ] watching the third card fill in after a finished match — needs a human in a real browser
+
 ### Steps 6b–7
 
 Defined when reached; the contract they must satisfy is D3 (a new game needs no server change)
@@ -537,39 +561,38 @@ and D5 (tier-3 code never runs in-process).
 | docs | touch §2 here and §12 of the design doc in the same commit as the step |
 | secrets | `.dev.vars` never leaves the machine; no key in browser code; no key in a container env |
 
-## 7. Next action — M1-3: the leaderboard, over HTTP and in the room
+## 7. Next action — M1-4: abuse guards on a public link
 
-`store.roomLeaderboard(code, { minMatches })` exists and is tested; **nothing exposes it yet**.
-This unit is small on purpose: it proves the persistence layer end-to-end through the product.
+M1-3 is done (§5): the room board is served and rendered. The next risk is the one the deployment
+has right now: `POST /rooms` is unlimited and unauthenticated, so a single loop of `curl` can create
+rooms until the 2 GB VM swaps. Half a day, no design work, and it is the same class of outage as
+P29.
 
 ### Build
 
-1. **`GET /rooms/<code>/board`** on the runtime:
-   `{ code, matches, players: [{ playerId, name, wins, played, winRate }] }`
-   - `?minMatches=` optional, default `1`; cap rows at 50; unknown room → `404`
-   - no auth: the room code is the capability, exactly like the WebSocket
-   - read-only, so it must not touch `persist()`
-2. **Do not put the board in the state frame.** The snapshot is sent on every change; the page
-   fetches the board once after `welcome` and again after each `match_finished` event.
-3. **Room page**: a third card, "Board", with wins / played / win rate, using the existing card
-   styling. New i18n keys ×4 languages (the i18n test enforces completeness; `r/index.html` is
-   already in its page list).
-4. **Tests** (in this order): server route shape + 404; a route test with `minMatches=2` proving the
-   filter; page helpers (`parseBoard`, `formatRate`) as pure functions with their own tests.
-5. **Docs**: §12 of the design doc (6a stays done; this becomes part of it), and a note in §5 here.
+1. **`MAX_ROOMS`** (default 200). `POST /rooms` answers `503 { error: "room_capacity" }` instead of
+   creating a room; `/healthz` reports `rooms` and `maxRooms` so the ceiling is visible from outside.
+2. **Per-IP creation limit.** Caddy forwards the client address in `X-Forwarded-For`; a sliding
+   window (5 rooms / 10 min / IP is plenty) answers `429`. Only trust the header when
+   `TRUST_PROXY=1` — otherwise every request looks like the proxy's own address.
+3. **Refuse at the route, not later.** Do not grow the map and hope; no new dependency.
+4. **Tests**: the cap answers `503` and creates nothing; the limiter lets the sixth room through once
+   the window has passed; a spoofed `X-Forwarded-For` cannot escape the limiter when the proxy is not
+   trusted; `npm test` green.
+5. **Docs**: §2 and §5 here, plus a row in `promptplay-platform.md` §10 (security checklist).
 
 ### Acceptance
 
-- [ ] a finished match shows on the board without reloading the page
-- [ ] `?minMatches=2` hides one-off records; rows are capped
-- [ ] unknown room → `404`, and the process stays up (`/healthz` still answers)
-- [ ] four languages complete, `npm test` green, CI green, deployed and checked on `play.fyelan.com`
+- [ ] with `MAX_ROOMS=200`, the 201st `POST /rooms` is `503`, and `/healthz` still answers `ok`
+- [ ] six rooms from one address inside the window: the sixth is `429`, and playing in the rooms
+      already owned still works
+- [ ] with `TRUST_PROXY` unset the limiter counts the socket address, so it works locally too
+- [ ] `npm test` green, CI green, deployed to `play.fyelan.com` and flooded from the Mac to prove it
 
 ### Then, in order
 
 | Unit | Scope | Size | Why it matters now |
 | --- | --- | --- | --- |
-| **M1-4 abuse guards** | `MAX_ROOMS` cap, per-IP room creation limit (Caddy forwards `X-Forwarded-For`), 429/503, never OOM | ½ day | the link is public; unbounded `POST /rooms` is the same class of outage as P29 |
 | **M1-5 identity** | runtime verifies a Better Auth session through `SESSION_VERIFY_URL` (D2); `match_players.user_id` starts filling; wins aggregate per user instead of per room | ½ day | without it a global leaderboard is meaningless; the column already exists |
 | **6b catalogue + sandboxes** | games from the database with sha256 + `runtime` version gate; tier-2 declarative games; tier-3 container per authored game with TTL reaping and the Vultre hardening | 2–3 days | "pick a game someone else made" |
 | **7 PromptPlay** | multi-turn prompt → manifest + engine + tests → sandboxed test run → publish | 3–4 days | the headline feature on the homepage |

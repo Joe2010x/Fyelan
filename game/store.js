@@ -150,8 +150,17 @@ function createStore({ url = process.env.DATABASE_URL, migrationsDir = MIGRATION
       }
     },
 
-    /** Wins per player in one room, best first. `minMatches` keeps 1-for-1 records off the board. */
-    roomLeaderboard(code, { minMatches = 1 } = {}) {
+    /** Finished matches recorded for one room — the header of its board. */
+    roomMatchCount(code) {
+      const row = db.prepare("SELECT COUNT(*) AS total FROM matches WHERE room_code = ?").get(code);
+      return Number(row ? row.total : 0);
+    },
+
+    /**
+     * Wins per player in one room, best first. `minMatches` keeps 1-for-1 records off the board,
+     * and `limit` caps the rows so a long-lived room cannot answer with an unbounded list.
+     */
+    roomLeaderboard(code, { minMatches = 1, limit = 50 } = {}) {
       return db
         .prepare(
           `SELECT player_id AS playerId,
@@ -164,9 +173,10 @@ function createStore({ url = process.env.DATABASE_URL, migrationsDir = MIGRATION
            WHERE matches.room_code = ?
            GROUP BY player_id
            HAVING COUNT(*) >= ?
-           ORDER BY wins DESC, winRate DESC, played ASC`,
+           ORDER BY wins DESC, winRate DESC, played ASC
+           LIMIT ?`,
         )
-        .all(code, minMatches)
+        .all(code, minMatches, limit)
         .map((row) => ({
           playerId: row.playerId,
           name: row.name,

@@ -285,6 +285,7 @@ win. Rooms are still not critical data; accounts are, and they stay in D1.
 | move flooding | per-socket rate limit (5 moves/s), same `deque` window idea as the Vultre demo |
 | oversized frames | max 2 KB per client frame, connection closed on violation |
 | room-code guessing | 5 chars from a 32-char alphabet excluding `0/O/1/l/I` ≈ 33M combos + join rate limit |
+| leaderboard enumeration | the room code is the capability, exactly like the socket; read-only, ≤ 50 rows, no tokens |
 | XSS through names | names validated to 1–10 chars, escaped on render (site already uses `textContent` for i18n) |
 | SSRF / RCE from game definitions | tiering in §5; never fetch a game from a user-supplied URL at request time |
 | credential leakage into containers | spawn-time allow-list, `containment_check` in CI |
@@ -304,7 +305,8 @@ Every layer is testable without a network, a container or a real clock until L4:
 | L6 e2e | `scripts/smoke-docker.js` | `docker build` → `docker run` → `/healthz` → two fake clients finish a match |
 | config guards | `tests/workflow.test.js` | the workflow file is valid YAML (P17), `/r/*` is routed through the Worker (P2), private dirs stay out of the assets |
 | worker routing | `scripts/smoke-worker.js` | boots `wrangler dev`: `/r/AB12C` serves the room page, `/api/play/config` answers, `/privacy` still works |
-| page helpers | `tests/room-page.test.js` | room-code parsing, per-room identity, the frame reducer, board projection, result wording — all without a DOM |
+| page helpers | `tests/room-page.test.js` | room-code parsing, per-room identity, the frame reducer, board projection, `parseBoard`/`formatRate`, result wording — all without a DOM |
+| board route | `tests/game-server.test.js` + `tests/persistence.test.js` | shape and `404` without a database; a real win reaches the board; `?minMatches=2` and the 50-row cap over HTTP |
 | page ⇄ server | `tests/game-server.test.js` | one test folds the server's real frames through the page's reducer |
 
 `npm test` runs `node --test tests/*.test.js`, so every level up to L4 lives in one command with
@@ -327,6 +329,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | **done** |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | `https://play.fyelan.com/healthz` · `docs/deploy-evroc.md` | **done** |
 | 6a | persistence: `node:sqlite` store, room snapshots, match history, room board query | a restart keeps a room with players (tests + live VM) | **done** |
+| M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (136) | **done** |
 | 6b | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
 | 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
 

@@ -92,7 +92,11 @@
       "room.guessIncomplete": "Pick a colour for every slot first.",
       "room.exact": "right colour, right slot",
       "room.misplaced": "right colour, wrong slot",
-      "room.miss": "not in the code"
+      "room.miss": "not in the code",
+      "room.board": "Board",
+      "room.boardMatches": "Matches",
+      "room.boardPlayed": "played",
+      "room.boardEmpty": "No finished matches yet — play one."
     },
     sv: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Projekt",
@@ -179,7 +183,11 @@
       "room.guessIncomplete": "Välj en färg för varje plats först.",
       "room.exact": "rätt färg, rätt plats",
       "room.misplaced": "rätt färg, fel plats",
-      "room.miss": "finns inte i koden"
+      "room.miss": "finns inte i koden",
+      "room.board": "Tavla",
+      "room.boardMatches": "Matcher",
+      "room.boardPlayed": "spelade",
+      "room.boardEmpty": "Inga avslutade matcher än — spela en."
     },
     no: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Prosjekter",
@@ -266,7 +274,11 @@
       "room.guessIncomplete": "Velg en farge for hver plass først.",
       "room.exact": "riktig farge, riktig plass",
       "room.misplaced": "riktig farge, feil plass",
-      "room.miss": "finnes ikke i koden"
+      "room.miss": "finnes ikke i koden",
+      "room.board": "Tavle",
+      "room.boardMatches": "Kamper",
+      "room.boardPlayed": "spilt",
+      "room.boardEmpty": "Ingen avsluttede kamper ennå — spill en."
     },
     "zh-CN": {
       "nav.about": "关于我们", "nav.people": "团队", "nav.contact": "联系", "nav.ventures": "项目",
@@ -353,7 +365,11 @@
       "room.guessIncomplete": "请先为每个位置选一个颜色。",
       "room.exact": "颜色和位置都对",
       "room.misplaced": "颜色对，位置不对",
-      "room.miss": "不在密码里"
+      "room.miss": "不在密码里",
+      "room.board": "排行榜",
+      "room.boardMatches": "对局数",
+      "room.boardPlayed": "场",
+      "room.boardEmpty": "还没有完成的对局 —— 先玩一局吧。"
     }
   };
 

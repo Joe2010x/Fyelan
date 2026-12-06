@@ -18,8 +18,9 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 The portable gameplay server lives in `game/` and is started with `npm run game` (honours `PORT`,
 `HOST`, `PUBLIC_ORIGIN`). It speaks plain HTTP plus one WebSocket per room:
 
-- `POST /rooms` → `{ code }`, `GET /rooms/<code>` → public snapshot, `GET /catalogue` → the UI
-  description the room page renders from, `GET /healthz` → liveness;
+- `POST /rooms` → `{ code }`, `GET /rooms/<code>` → public snapshot, `GET /rooms/<code>/board` → the
+  room's leaderboard (wins / played / win rate; `?minMatches=` hides one-off records),
+  `GET /catalogue` → the UI description the room page renders from, `GET /healthz` → liveness;
 - `WS /r/<code>` → `join` / `hello` / `guess` / `leave`, broadcast as `state` frames.
 
 The site side is `r/index.html` + `scripts/room.js`; the Worker routes `/r/<code>` and

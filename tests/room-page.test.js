@@ -40,6 +40,17 @@ test("the api url falls back to the page origin too", () => {
   assert.equal(room.apiUrl("https://play.test", "/rooms", "https://fyelan.com"), "https://play.test/rooms");
 });
 
+test("the board url points at the runtime, with or without the filter", () => {
+  assert.equal(
+    room.boardUrl("https://play.fyelan.com", "AB12c", "https://fyelan.com"),
+    "https://play.fyelan.com/rooms/AB12c/board",
+  );
+  assert.equal(
+    room.boardUrl(null, "AB12c", "https://fyelan.com", 2),
+    "https://fyelan.com/rooms/AB12c/board?minMatches=2",
+  );
+});
+
 test("identity is kept per room so two rooms do not clash", () => {
   const storage = memoryStorage();
   room.saveIdentity(storage, "AB12c", { playerId: "AB12cp1", token: "t1", name: "ann" });
@@ -142,3 +153,49 @@ test("the result banner names the winner or explains why nobody won", () => {
   assert.equal(room.describeFinish({ phase: "playing", players, match: {} }), null);
   assert.equal(room.describeFinish(null), null);
 });
+test("the board response is read defensively, so a stale runtime cannot break the page", () => {
+  const body = {
+    code: "AB12c",
+    matches: 3,
+    players: [
+      { playerId: "p1", name: "ann", wins: 2, played: 3, winRate: 2 / 3 },
+      { playerId: "p2", name: "bob", wins: 1, played: 3, winRate: 1 / 3 },
+    ],
+  };
+  assert.deepEqual(room.parseBoard(body), body);
+
+  // Junk in one row must not lose the good rows beside it.
+  const mixed = room.parseBoard({
+    code: "AB12c",
+    matches: 1,
+    players: [
+      { playerId: "p1", name: "ann" },
+      null,
+      "nonsense",
+      { name: "no id" },
+      { playerId: "p2" },
+    ],
+  });
+  assert.equal(mixed.players.length, 1);
+  assert.deepEqual(mixed.players[0], { playerId: "p1", name: "ann", wins: 0, played: 0, winRate: null });
+
+  // Nothing at all is an empty board, never a crash: the page fetches before it knows anything.
+  assert.deepEqual(room.parseBoard(null), { code: null, matches: 0, players: [] });
+  assert.deepEqual(room.parseBoard({ matches: "NaN", players: "no" }), {
+    code: null,
+    matches: 0,
+    players: [],
+  });
+});
+
+test("a win rate is shown as a whole percentage, and an unknown one as a dash", () => {
+  assert.equal(room.formatRate(1), "100%");
+  assert.equal(room.formatRate(0), "0%");
+  assert.equal(room.formatRate(2 / 3), "67%");
+  assert.equal(room.formatRate(0.125), "13%");
+  assert.equal(room.formatRate(null), "—", "unknown is not zero");
+  assert.equal(room.formatRate(undefined), "—");
+  assert.equal(room.formatRate(Number.NaN), "—");
+  assert.equal(room.formatRate("0.5"), "—", "a string is not a rate");
+});
+

@@ -131,6 +131,31 @@ test("the http surface answers, creates rooms and reports them", async (t) => {
   assert.equal((await fetch(`${url}/nope`)).status, 404);
 });
 
+test("the room board answers with an empty list and 404s for a room that does not exist", async (t) => {
+  const { url } = await start(t);
+
+  const code = await newRoomCode(url);
+  const board = await fetch(`${url}/rooms/${code}/board`);
+  assert.equal(board.status, 200);
+  // No DATABASE_URL means nothing has been written down, which is an empty board, not an error.
+  assert.deepEqual(await board.json(), { code, matches: 0, players: [] });
+
+  // A filter nobody meant is the default filter; a query string must never be able to 500.
+  for (const query of ["?minMatches=nonsense", "?minMatches=0", "?minMatches=", "?minMatches=-3"]) {
+    const filtered = await fetch(`${url}/rooms/${code}/board${query}`);
+    assert.equal(filtered.status, 200, `${query} should fall back to the default`);
+    assert.equal((await filtered.json()).matches, 0);
+  }
+
+  assert.equal((await fetch(`${url}/rooms/00000/board`)).status, 404, "unknown room");
+  assert.equal((await fetch(`${url}/rooms/${code}/board/extra`)).status, 404, "nothing else lives there");
+
+  // Read-only route: a bad request must still leave the process serving everyone else (P29).
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).ok, true);
+});
+
 test("the catalogue exposes the ui description the room page renders from", async (t) => {
   const { url } = await start(t);
 
@@ -144,6 +169,40 @@ test("the catalogue exposes the ui description the room page renders from", asyn
   assert.equal(mastermind.ui.palette.length, mastermind.config.colors);
   assert.equal(mastermind.ui.slots, mastermind.config.slots);
   assert.equal(mastermind.ui.feedback.exact.color, "#111111");
+});
+
+test("a finished match is announced to every socket, which is what refreshes the board", async (t) => {
+  const { url, wsUrl, server } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  const bob = await joined(t, wsUrl, code, "bob");
+
+  const isPlaying = (message) => message.t === "state" && message.snapshot.phase === "playing";
+  await ann.next(isPlaying);
+  await bob.next(isPlaying);
+
+  // White box: the page never sees the secret, but the test may, so the win is real, not faked.
+  ann.send({ t: "guess", move: server.rooms.get(code).room.match.state.secret });
+
+  const finishedOn = (message) =>
+    message.t === "state" &&
+    (message.events || []).some((event) => event.type === "match_finished");
+
+  const forAnn = await ann.next(finishedOn);
+  const forBob = await bob.next(finishedOn);
+  assert.equal(forAnn.snapshot.phase, "finished");
+  assert.equal(forBob.snapshot.phase, "finished");
+  assert.deepEqual(
+    forAnn.events.filter((event) => event.type === "match_finished").map((event) => event.winner),
+    [ann.playerId],
+    "the event names the winner",
+  );
+
+  // The board the page will fetch once it sees that event.
+  const board = await fetch(`${url}/rooms/${code}/board`);
+  assert.equal(board.status, 200);
+  assert.equal((await board.json()).matches, 0, "without a database the history is not recorded");
 });
 
 test("two players join and both see the same room", async (t) => {
