@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
+const net = require("node:net");
+
 const { WebSocket } = require("ws");
 
 const {
@@ -405,5 +407,72 @@ test("the page's reducer understands the frames the server actually sends", asyn
   assert.equal(page.attemptsLeft(state.snapshot, state.identity.playerId), 9);
 
   socket.close();
+});
+
+
+/** Send a literal request line, so a path can be tested that a normal client would normalise. */
+function rawRequest(port, requestText) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1", () => {
+      socket.write(requestText);
+    });
+    let data = "";
+    socket.setTimeout(4000, () => {
+      socket.destroy();
+      resolve(data);
+    });
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+    });
+    socket.on("end", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
+
+test("a path that breaks URL parsing is refused instead of killing the process", async (t) => {
+  const { url, port } = await start(t);
+
+  // This is what scanners sent at the live deployment within minutes: an encoded ../.env probe.
+  // `new URL("//%2e%2e%2f%2eenv", base)` throws ERR_INVALID_URL, and an unhandled throw in a
+  // request handler takes the whole server (and every room) down with it (P29).
+  const response = await rawRequest(
+    port,
+    "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: play.fyelan.com:443\r\nConnection: close\r\n\r\n",
+  );
+  assert.match(response, /^HTTP\/1\.1 400/, `expected a 400, got: ${response.slice(0, 60)}`);
+
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200, "the server must still be alive");
+});
+
+test("the same broken path in a WebSocket upgrade is refused, not fatal", async (t) => {
+  const { url, port } = await start(t);
+
+  const response = await rawRequest(
+    port,
+    "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: play.fyelan.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+  );
+  assert.match(response, /^HTTP\/1\.1 400/);
+
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200, "the server must still be alive");
+});
+
+test("a normal room still works after a hostile request", async (t) => {
+  const { url, wsUrl, port } = await start(t);
+  await rawRequest(port, "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+
+  const code = await newRoomCode(url);
+  const ann = await joined(t, wsUrl, code, "ann");
+  await ann.next((message) => message.t === "state" && message.snapshot.phase === "playing");
+
+  ann.send({ t: "guess", move: [0, 1, 2, 3] });
+  const state = await ann.next(
+    (message) =>
+      message.t === "state" &&
+      message.snapshot.match &&
+      message.snapshot.match.players.some((player) => player.id === ann.playerId && player.attempts.length === 1),
+  );
+  assert.ok(state.snapshot.match);
 });
 

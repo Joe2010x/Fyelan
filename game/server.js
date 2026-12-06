@@ -90,6 +90,20 @@ function refuseUpgrade(socket, status, reason) {
 }
 
 /**
+ * `req.url` is attacker-controlled and `new URL()` throws on some of it: a request for
+ * `//%2e%2e%2f%2eenv` (an encoded `../.env` probe, which scanners send within minutes of a port
+ * opening) raises `ERR_INVALID_URL`. Unhandled in a request handler that is a remote crash for the
+ * whole process, so parsing returns null and the caller answers 400 (P29).
+ */
+function safeUrl(rawUrl, base = "http://localhost") {
+  try {
+    return new URL(rawUrl, base);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Everything is injected: the catalogue, the clock, the randomness and the timers. Tests start a
  * dozen servers in a second and never wait for a real grace window.
  */
@@ -259,6 +273,16 @@ function createGameServer({
   }
 
   function handleMessage(session, raw) {
+    try {
+      dispatch(session, raw);
+    } catch (error) {
+      // A bad frame loses that socket, not every room in the process (P29).
+      console.error(`frame failed: ${error && error.message}`);
+      sendError(session.ws, "internal_error", "that frame could not be handled");
+    }
+  }
+
+  function dispatch(session, raw) {
     let message;
     try {
       message = JSON.parse(raw);
@@ -287,7 +311,16 @@ function createGameServer({
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
-  const http = createServer(async (req, res) => {
+  const http = createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      // One bad request must never take every room down (P29).
+      console.error(`request failed: ${error && error.message}`);
+      if (res.headersSent) res.destroy();
+      else json(res, 500, { error: "internal error" });
+    });
+  });
+
+  async function handleRequest(req, res) {
     const origin = req.headers.origin;
     const allowed = originAllowed(origin, allowedOrigins);
     const cors =
@@ -302,7 +335,8 @@ function createGameServer({
 
     if (!allowed) return json(res, 403, { error: "origin not allowed" });
 
-    const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+    const url = safeUrl(req.url, `http://${req.headers.host ?? "localhost"}`);
+    if (!url) return json(res, 400, { error: "bad request" }, cors);
 
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors);
@@ -360,10 +394,12 @@ function createGameServer({
     }
 
     return json(res, 404, { error: "not found" }, cors);
-  });
+  }
 
   http.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url, "http://localhost");
+    const url = safeUrl(req.url);
+    if (!url) return refuseUpgrade(socket, 400, "Bad Request");
+
     const match = /^\/r\/([0-9A-Za-z]{5})$/.exec(url.pathname);
     if (!match) return refuseUpgrade(socket, 404, "Not Found");
     if (!rooms.has(match[1])) return refuseUpgrade(socket, 404, "Not Found");

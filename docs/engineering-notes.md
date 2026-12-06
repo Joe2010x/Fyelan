@@ -357,6 +357,23 @@ meaning in h2, so the request took the ordinary HTTP route and hit the runtime's
 without `--http1.1` still exercises the `Origin` check — which is how the `403` for a foreign
 origin was confirmed in production.
 
+**P29 — `new URL(req.url)` in a handler is a remote crash.**
+Symptom (live, minutes after the port opened):
+`TypeError: Invalid URL … input: '//%2e%2e%2f%2eenv' … at Server.<anonymous> (game/server.js:305)`.
+The process exits, Docker restarts the container, and **every room is lost** — from one
+unauthenticated request.
+Cause: a scanner sent an encoded `../.env` probe. `new URL("//%2e%2e%2f%2eenv", base)` raises
+`ERR_INVALID_URL`, the handler is `async` so the throw became an unhandled rejection, and Node
+treats that as fatal.
+*Fix (three layers, all cheap):*
+1. parse defensively — `safeUrl()` returns `null` and the caller answers `400`;
+2. wrap the request handler so a throw becomes a `500`, never an exit;
+3. wrap the WebSocket frame dispatcher so a bad frame costs one socket, not the process.
+*Lesson:* the internet starts probing a new port within minutes, so treat **every** byte that
+arrives from a socket as hostile. Any parser that can throw (`new URL`, `JSON.parse`,
+`structuredClone` on odd input) needs a boundary around it. The regression tests replay the exact
+path with a raw socket, because normal clients normalise it away and never reproduce the crash.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
