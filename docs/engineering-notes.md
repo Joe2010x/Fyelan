@@ -82,6 +82,7 @@ Rules of engagement:
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
+| Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
 | 6b — catalogue + sandboxes | not started | — |
 | 7 — PromptPlay (LLM authoring) | not started | — |
 
@@ -112,7 +113,7 @@ Checked again on 2026-12-06 after the M1-3 deploy, on `f6a88d0c4a62`:
 - `https://www.fyelan.com/r/<code>` serves the new page (the `Board` card) — check with `curl -sSL`,
   see P33.
 
-Local loop: `npm test` → **136 tests pass** (~1.3 s), `npm run play -- --demo`, `npm run game`,
+Local loop: `npm test` → **151 tests pass** (~1.5 s), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
 
 Not runnable on this machine by design (P8): the image build, L5 inside the container, L6. They run
@@ -146,6 +147,7 @@ to respect.
 | D15 | The image builds from **`game/package.json`** (only `ws`), not the root package. | Two lockfiles exist; the `ws` version must match the root one, and `tests/workflow.test.js` fails if it drifts. The runtime never ships `better-auth`. |
 | D16 | The GHCR package is **public** so the VM can pull without credentials. *(Temporary — revisit before launch.)* | The image holds no secrets and the runtime refuses credential-looking env vars. The improvement is a private package plus a `read:packages` token on the server; tracked in §7. |
 | D17 | `ALLOWED_ORIGINS` lists **where the pages live** (`fyelan.com`), not where the runtime lives. | A browser on `fyelan.com` sends `Origin: https://fyelan.com` to `play.fyelan.com`. Listing only the runtime host rejects every real client (P24). `tests/workflow.test.js` guards the compose file. |
+| D18 | Built-in **fallback** games are packaged, pure and **browser-hosted** (`host: "browser"`, `runtime: "browser-1"`), listed in `scripts/games/catalog.js`; server room games keep `runtime: 1`. | A new browser game = a package under `scripts/games/<id>/` (manifest + pure `step(dt, rng)` engine + `mount()`) plus one catalogue entry — never an edit to shared code. These are what `/play` can still offer when the docker runtime and the LLM are down. `tests/game-catalog.test.js` keeps the catalogue and each engine's manifest from drifting. |
 
 ## 4. Pitfalls
 

@@ -142,6 +142,38 @@ new field cannot leak it by accident.
 `runtime: 1` versions the contract. A game declaring a version the runtime does not
 implement is refused at load time rather than being run in a half-working state.
 
+### Client (browser) runtime — `runtime: "browser-1"`
+
+Not every game is a room. A real-time single-player run cannot be driven by the turn-based
+`applyMove` above, and the long-term goal is a set of **built-in games that keep working when the
+docker runtime and the LLM are down** — the fallback tier. Those are *browser-hosted*: served by the
+static site itself, no runtime and no network. They get their own small contract so they stay
+plugins rather than one-off pages (D18):
+
+```
+scripts/games/<id>/
+  <id>.js            manifest + pure engine + mount()   (UMD, loaded as a plain <script>)
+  (the page lives at <id>/index.html)
+scripts/games/catalog.js   the list /play renders and the tests validate
+```
+
+- `host: "browser"` + `runtime: "browser-1"` sit beside the server's `runtime: 1` and share the
+  manifest keys (`id`, `name`, `summary`, `author`, `players`, `mode`). `scripts/games/catalog.js`
+  is the single menu; adding a game is a package plus one catalogue entry, never an edit to shared
+  code (the D3 spirit, one tier down).
+- The engine is still **pure and injected** in the D6 sense: `createState()`,
+  `step(state, dt, rng)`, `isFinished(state)`, `score(state)`, `summary(state)`. `dt` and `rng` are
+  arguments, never `Date.now()`/`Math.random()` inside the rules, so a whole run is reproducible in
+  `node --test`.
+- Only `mount(doc, win)` touches the DOM, the canvas, the clock, `Math.random` and audio — the
+  same split `scripts/room.js` uses, so the pure half is testable without a browser.
+- `tests/game-catalog.test.js` asserts every browser game exports the engine surface, that its
+  catalogue manifest matches the engine's, and that its page exists — the catalogue cannot silently
+  rot as it grows toward the 10–20 built-in fallback games.
+
+These run entirely from Cloudflare's static assets. That is the point: with the runtime container
+gone, `/play` still lists them and each one still plays.
+
 ## 5. Isolation tiers
 
 Three tiers, escalated only as far as the trust level requires. This is where the
