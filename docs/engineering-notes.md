@@ -76,6 +76,9 @@ Not runnable on this machine by design: the image build, the L5 check inside the
 L6 smoke. They run in `.github/workflows/image.yml` (D13/P8) — the local substitute for L6 is
 `node scripts/smoke-container.js <url>` pointed at `npm run game`, which does pass.
 
+Registry state: `ghcr.io/joe2010x/fyelan-game` is **public**; an anonymous token followed by a tag
+listing returns `200` with five tags (P26 explains why the naive `curl` says otherwise).
+
 The Worker's `/r/<code>` rewrite is verified locally as well: `npm run smoke:worker` boots
 `wrangler dev` (workerd ships with wrangler and *is* installed here) and checks the room link, the
 trailing-slash form, `/api/play/config`, and that an untouched page still serves.
@@ -311,6 +314,18 @@ On a loaded runner it does not, so the reconnect races the disconnect.
 the test polls until `connections === 0` and then asserts it. The same rule that makes `tick(room,
 now)` testable (D6) applies to the transport: if a behaviour is worth asserting, it is worth
 exposing a fact to poll.
+
+**P26 — GHCR answers `401` to an unauthenticated `/v2/…` request even for public packages.**
+Symptom: the package shows **Public** in GitHub's UI, yet
+`curl -o /dev/null -w '%{http_code}' https://ghcr.io/v2/<owner>/<name>/tags/list` prints `401`, so
+the "check" declares it private and sends everyone chasing a non-problem.
+Cause: the registry is token-gated for every client. The flow is: request an anonymous token from
+`https://ghcr.io/token?service=ghcr.io&scope=repository:<owner>/<name>:pull`, then send it as a
+bearer token. A bare request proves nothing about visibility.
+*Fix:* do the two-step flow (`docs/deploy-evroc.md` §1 has a copy-paste version); `200` plus a tag
+list is what public means, and the real proof is `docker pull` without a login.
+*Lesson:* a verification that returns the same answer in both states is worse than none — it
+manufactures confidence. Check what the runtime actually does, not what a proxy endpoint says.
 
 ## 5. Acceptance checklists
 

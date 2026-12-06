@@ -32,10 +32,11 @@ evroc networking securitygroup get default-allow-web-protocols | sed -n '/name: 
 
 Nothing else needs to exist first: no VM, no disk, no public IP, no container registry login.
 
-## 1. Make the GHCR package public (temporary)
+## 1. The GHCR package (public)
 
-The image lives at `ghcr.io/joe2010x/fyelan-game:<sha>` and is **private** by default, which would
-mean managing a `read:packages` token on the VM.
+The image lives at `ghcr.io/joe2010x/fyelan-game:<sha>` and was **private** by default, which would
+mean managing a `read:packages` token on the VM. It has been switched to public, so nothing on the
+server needs a registry login.
 
 > **Decision (temporary):** make the package public and pull it without credentials.
 > The runtime image contains no secrets — everything is read from the environment, and
@@ -53,23 +54,34 @@ mean managing a `read:packages` token on the VM.
 
 (or the profile list: `https://github.com/Joe2010x?tab=packages`).
 
-The authoritative check is anonymous access to the registry — GitHub's own pages render for
-private packages too, so do not trust the UI alone:
+The package is **public**, so the VM pulls without credentials. To read the registry the way a
+container runtime does, fetch an anonymous token first — GHCR answers `401` to a bare `/v2/…`
+request **even for public packages**, so a `401` on its own proves nothing (P26):
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://ghcr.io/v2/joe2010x/fyelan-game/tags/list
-# 401 -> still private      200 -> public, the VM can pull without credentials
+TOKEN=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:joe2010x/fyelan-game:pull" \
+  | tr ',' '\n' | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  https://ghcr.io/v2/joe2010x/fyelan-game/tags/list
+# {"name":"joe2010x/fyelan-game","tags":["1bd5ae74413e", … ,"0dbe6aed64cd"]}
 ```
 
-Do it once in the browser:
+`200` and a tag list mean the package is readable by anyone; the last entry is the newest image.
+That is also how to find the tag for `docker/.env`:
 
-1. Open the package URL above.
-2. **Package settings** (right hand side, *not* the repository's Settings — there is no Packages
-   section there).
-3. Scroll to **Danger Zone** → **Change visibility** → **Public** → type `fyelan-game` to confirm.
-4. Re-run the `curl` above: it must print `200`.
+```bash
+TAG=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  https://ghcr.io/v2/joe2010x/fyelan-game/tags/list | tr ',' '\n' | tail -1 | cut -d'"' -f2)
+echo "GAME_IMAGE=ghcr.io/joe2010x/fyelan-game:$TAG"
+```
 
-The tags are the commit SHAs that the Image workflow prints (`pushed ghcr.io/…:<tag>`).
+If it is ever private again, the same request returns `401` after the token step, and the real
+proof is the VM: `docker pull ghcr.io/joe2010x/fyelan-game:<tag>` must succeed without a login.
+
+Changing visibility lives on the package page, **not** in the repository's Settings (there is no
+Packages section there): **Package settings** → **Danger Zone** → **Change visibility**.
+
 
 ## 2. Boot disk and public IP
 
@@ -202,7 +214,7 @@ Also remove the DNS record. Rooms are in memory, so nothing is lost that was not
 | `permission denied (publickey)` | wrong key, or the VM was made with a different one | the key is fixed at creation; recreate the VM with `~/.ssh/id_ed25519.pub` |
 | Caddy: `no such host` | A record missing or not propagated | `dig +short play.fyelan.com` |
 | Caddy: timeout during the ACME challenge | TCP 80 blocked, or Cloudflare proxy is on | use the DNS-only (grey cloud) record; confirm `default-allow-web-protocols` |
-| `pull access denied … fyelan-game` | the package is still private | step 1 |
+| `pull access denied … fyelan-game` | the package went private again | step 1, then `docker login` on the VM |
 | `error: required variable GAME_IMAGE is missing` | no `docker/.env` next to `compose.yaml` | `cp .env.example .env` in `docker/` |
 | Room page loads but has no colours | `/catalogue` blocked, or the Worker has no `PLAY_URL` | check `curl https://play.fyelan.com/catalogue`, then redeploy the Worker |
 | Handshake fails with 403 in devtools | `ALLOWED_ORIGINS` missing the page origin | the browser's `Origin` is `https://fyelan.com`, not the runtime host |
