@@ -91,8 +91,18 @@
             <button class="btn btn-accent" id="gomoku-invite" type="button" data-i18n="gomoku.invite">Play with a friend →</button>
             <button class="btn btn-outline" id="gomoku-hint" type="button" data-i18n="gomoku.hint">Hint</button>
             <button class="btn btn-outline" id="gomoku-sound" type="button" data-i18n="gomoku.soundOn" aria-pressed="true">Sound: on</button>
+            <button class="btn btn-outline" id="gomoku-end" type="button" data-i18n="gomoku.endGame" hidden>End game</button>
             <a class="btn btn-outline" href="/play" data-i18n="gomoku.back">All games</a>
           </div>
+        </div>
+
+        <div class="card gomoku-scoreboard-card">
+          <div class="gomoku-hud">
+            <h2 class="gomoku-score-title" data-i18n="gomoku.scoreboard">Scoreboard</h2>
+            <span class="gomoku-score-matches" id="gomoku-score-matches"></span>
+          </div>
+          <ul class="gomoku-score-list" id="gomoku-score-list"></ul>
+          <button class="btn btn-outline btn-sm" id="gomoku-score-reset" type="button" data-i18n="gomoku.resetScores">Reset scores</button>
         </div>
       </div>
     </section>
@@ -118,6 +128,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
+  <script src="/scripts/scoreboard.js"></script>
   <script src="/scripts/games/gomoku/gomoku.js"></script>
 </body>
 </html>

@@ -375,11 +375,15 @@
     /** The leaderboard card: wins / played / win rate, from the runtime's match history. */
     function renderBoard() {
       if (boardMatches) boardMatches.textContent = `${t("room.boardMatches")}: ${board.matches}`;
-      if (boardEmpty) boardEmpty.hidden = board.players.length > 0;
+      // Normalise the room's rows through the shared scoreboard standard (id / wins / played /
+      // winRate) so every game's leaderboard has the same shape a profile page can consume later.
+      const standard = win.FyelanScoreboard;
+      const rows = standard ? standard.sorted({ players: standard.fromRows(board.players) }) : board.players;
+      if (boardEmpty) boardEmpty.hidden = rows.length > 0;
       if (!boardList) return;
 
       boardList.replaceChildren();
-      board.players.forEach((row, index) => {
+      rows.forEach((row, index) => {
         const item = doc.createElement("li");
         item.className = "room-board-row";
 

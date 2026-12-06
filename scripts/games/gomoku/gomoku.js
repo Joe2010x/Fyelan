@@ -484,6 +484,10 @@
     const restartBtn = doc.getElementById("gomoku-restart");
     const hintBtn = doc.getElementById("gomoku-hint");
     const inviteBtn = doc.getElementById("gomoku-invite");
+    const endBtn = doc.getElementById("gomoku-end");
+    const scoreMatches = doc.getElementById("gomoku-score-matches");
+    const scoreList = doc.getElementById("gomoku-score-list");
+    const scoreReset = doc.getElementById("gomoku-score-reset");
     const guide = doc.getElementById("gomoku-guide");
     const stage = doc.getElementById("gomoku-stage") || canvas;
     const diffButtons = Array.from(doc.querySelectorAll("[data-difficulty]"));
@@ -526,6 +530,15 @@
     let paused = false;
     const rng = win.Math.random;
     const clock = () => (win.performance && win.performance.now ? win.performance.now() : 0);
+
+    // ── Scoreboard: the shared standard (scripts/scoreboard.js), persisted per game in localStorage ──
+    const scoreboard = win.FyelanScoreboard || null;
+    const scoreStore = win.localStorage || null;
+    const scoreKey = scoreboard ? scoreboard.storageKey("gomoku") : "fyelan:score:gomoku";
+    function freshScores() {
+      return scoreboard ? scoreboard.create([{ id: "you", name: "you" }, { id: "ai", name: "ai" }]) : null;
+    }
+    let scores = (scoreboard && scoreStore && scoreboard.load(scoreStore, scoreKey)) || freshScores();
 
     // ── Audio: a synthesized loop + stone/win/lose SFX, created on the first gesture ──
     // No asset files and no network: oscillators + a noise buffer, so the fallback game works offline.
@@ -823,6 +836,53 @@
       }
     }
 
+    function updateEndVisibility() {
+      if (!endBtn) return;
+      endBtn.hidden = state.phase !== "playing";
+    }
+
+    function renderScores() {
+      if (scoreMatches) scoreMatches.textContent = scores ? `${t("gomoku.matches")}: ${scores.matches}` : "";
+      if (!scoreList) return;
+      scoreList.replaceChildren();
+      if (!scoreboard || !scores) return;
+      for (const entry of scoreboard.sorted(scores)) {
+        const row = doc.createElement("li");
+        row.className = "gomoku-score-row";
+        const name = doc.createElement("span");
+        name.className = "gomoku-score-name";
+        name.textContent = entry.id === "you" ? t("gomoku.you") : entry.id === "ai" ? t("gomoku.ai") : entry.name;
+        const stats = doc.createElement("span");
+        stats.className = "gomoku-score-stats";
+        stats.textContent = `${entry.wins} ${t("gomoku.wins")} · ${entry.played} ${t("gomoku.played")} · ${scoreboard.formatRate(entry.winRate)}`;
+        row.append(name, stats);
+        scoreList.append(row);
+      }
+    }
+
+    function recordResult(winnerId) {
+      if (!scoreboard || !scores) return;
+      scores = scoreboard.record(scores, { playerIds: ["you", "ai"], winnerId });
+      if (scoreStore) scoreboard.save(scoreStore, scoreKey, scores);
+      renderScores();
+    }
+
+    function resetScores() {
+      if (!scoreboard) return;
+      if (win.confirm && !win.confirm(t("gomoku.confirmReset"))) return;
+      scores = freshScores();
+      if (scoreStore) scoreboard.save(scoreStore, scoreKey, scores);
+      renderScores();
+    }
+
+    /** End the current game at any time — it is treated as a resignation and counts as a loss. */
+    function resign() {
+      if (state.phase !== "playing") return;
+      if (win.confirm && !win.confirm(t("gomoku.confirmEnd"))) return;
+      state = { ...state, phase: "over", winner: AI, winLine: null, finishedReason: "resign", finishedAt: clock() };
+      finish("resign");
+    }
+
     function showResult(textKey, modifier) {
       if (!resultPanel) return;
       resultPanel.classList.remove("is-win", "is-lose", "is-draw");
@@ -834,14 +894,18 @@
       }
     }
 
-    function finish() {
+    function finish(reason) {
       stopMusic();
+      const drew = state.winner === EMPTY;
       const won = state.winner === HUMAN;
-      if (state.winner === EMPTY) showResult("gomoku.draw", "is-draw");
+      if (reason === "resign") showResult("gomoku.resigned", "is-lose");
+      else if (drew) showResult("gomoku.draw", "is-draw");
       else if (won) showResult("gomoku.win", "is-win");
       else showResult("gomoku.lose", "is-lose");
       setStatus(null);
       playJingle(won);
+      updateEndVisibility();
+      recordResult(drew ? null : won ? "you" : "ai");
     }
 
     function newGame(nextDifficulty) {
@@ -856,6 +920,7 @@
       }
       setStatus("gomoku.yourTurn");
       updateDiffButtons();
+      updateEndVisibility();
       startMusic();
     }
 
@@ -896,7 +961,10 @@
     // link. The page learns the runtime URL from /api/play/config, exactly like the room page does.
     async function createRoom() {
       if (!win.fetch || !win.location) return;
+      // Leaving a game in progress needs a confirmation before we create a room and navigate away.
+      if (state.phase === "playing" && win.confirm && !win.confirm(t("gomoku.confirmInvite"))) return;
       if (inviteBtn) inviteBtn.disabled = true;
+      setStatus("gomoku.creating");
       try {
         let base = win.location.origin;
         try {
@@ -965,6 +1033,18 @@
         if (event.currentTarget.blur) event.currentTarget.blur();
       });
     }
+    if (endBtn) {
+      endBtn.addEventListener("click", (event) => {
+        resign();
+        if (event.currentTarget.blur) event.currentTarget.blur();
+      });
+    }
+    if (scoreReset) {
+      scoreReset.addEventListener("click", (event) => {
+        resetScores();
+        if (event.currentTarget.blur) event.currentTarget.blur();
+      });
+    }
     if (soundBtn) {
       soundBtn.addEventListener("click", (event) => {
         toggleSound();
@@ -999,6 +1079,8 @@
 
     updateSoundButton();
     updateDiffButtons();
+    renderScores();
+    updateEndVisibility();
     raf = win.requestAnimationFrame(frame);
 
     return { getState: () => state, newGame, place: humanMove, hint: doHint, get difficulty() { return difficulty; } };

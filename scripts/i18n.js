@@ -167,7 +167,18 @@
       "room.gomokuSpectator": "Spectating — you can play from the next round.",
       "room.gomokuWin": "You win! Five in a row.",
       "room.gomokuLose": "Your opponent won.",
-      "room.gomokuDraw": "Draw — the board is full."
+      "room.gomokuDraw": "Draw — the board is full.",
+      "gomoku.scoreboard": "Scoreboard",
+      "gomoku.matches": "Games",
+      "gomoku.wins": "wins",
+      "gomoku.played": "played",
+      "gomoku.resetScores": "Reset scores",
+      "gomoku.confirmReset": "Reset the scoreboard? This cannot be undone.",
+      "gomoku.endGame": "End game",
+      "gomoku.confirmEnd": "End this game? It will count as a loss.",
+      "gomoku.resigned": "You resigned. The AI takes the win.",
+      "gomoku.confirmInvite": "Leave this game and create a room with a friend?",
+      "gomoku.creating": "Creating a room…"
     },
     sv: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Projekt",
@@ -329,7 +340,18 @@
       "room.gomokuSpectator": "Åskådare — du kan spela från nästa runda.",
       "room.gomokuWin": "Du vann! Fem i rad.",
       "room.gomokuLose": "Motståndaren vann.",
-      "room.gomokuDraw": "Oavgjort — brädet är fullt."
+      "room.gomokuDraw": "Oavgjort — brädet är fullt.",
+      "gomoku.scoreboard": "Resultattavla",
+      "gomoku.matches": "Matcher",
+      "gomoku.wins": "vinster",
+      "gomoku.played": "spelade",
+      "gomoku.resetScores": "Nollställ resultat",
+      "gomoku.confirmReset": "Nollställa resultattavlan? Det går inte att ångra.",
+      "gomoku.endGame": "Avsluta spelet",
+      "gomoku.confirmEnd": "Avsluta spelet? Det räknas som en förlust.",
+      "gomoku.resigned": "Du gav upp. AI:n tar segern.",
+      "gomoku.confirmInvite": "Lämna spelet och skapa ett rum med en vän?",
+      "gomoku.creating": "Skapar ett rum…"
     },
     no: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Prosjekter",
@@ -491,7 +513,18 @@
       "room.gomokuSpectator": "Tilskuer — du kan spille fra neste runde.",
       "room.gomokuWin": "Du vant! Fem på rad.",
       "room.gomokuLose": "Motstanderen vant.",
-      "room.gomokuDraw": "Uavgjort — brettet er fullt."
+      "room.gomokuDraw": "Uavgjort — brettet er fullt.",
+      "gomoku.scoreboard": "Resultattavle",
+      "gomoku.matches": "Kamper",
+      "gomoku.wins": "seire",
+      "gomoku.played": "spilt",
+      "gomoku.resetScores": "Nullstill resultater",
+      "gomoku.confirmReset": "Nullstille resultattavlen? Dette kan ikke angres.",
+      "gomoku.endGame": "Avslutt spillet",
+      "gomoku.confirmEnd": "Avslutte spillet? Det telles som et tap.",
+      "gomoku.resigned": "Du ga opp. AI-en får seieren.",
+      "gomoku.confirmInvite": "Forlate spillet og opprette et rom med en venn?",
+      "gomoku.creating": "Oppretter et rom…"
     },
     "zh-CN": {
       "nav.about": "关于我们", "nav.people": "团队", "nav.contact": "联系", "nav.ventures": "项目",
@@ -653,7 +686,18 @@
       "room.gomokuSpectator": "观战中 —— 下一局可以加入。",
       "room.gomokuWin": "你赢了！五子连珠。",
       "room.gomokuLose": "对手获胜。",
-      "room.gomokuDraw": "平局 —— 棋盘已满。"
+      "room.gomokuDraw": "平局 —— 棋盘已满。",
+      "gomoku.scoreboard": "记分板",
+      "gomoku.matches": "对局",
+      "gomoku.wins": "胜",
+      "gomoku.played": "局",
+      "gomoku.resetScores": "重置比分",
+      "gomoku.confirmReset": "重置记分板？此操作不可撤销。",
+      "gomoku.endGame": "结束本局",
+      "gomoku.confirmEnd": "结束本局？这将被计为一场失利。",
+      "gomoku.resigned": "你已认输，AI 获胜。",
+      "gomoku.confirmInvite": "离开本局并与好友创建房间？",
+      "gomoku.creating": "正在创建房间…"
     }
   };
 

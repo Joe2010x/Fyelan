@@ -620,7 +620,9 @@ if (require.main === module) {
   // container smoke test in CI uses, and what a plain `npm run game` gets.
   const store = process.env.DATABASE_URL ? createStore() : null;
   const server = createGameServer({ games, store });
-  server.listen().then(({ port, restored }) => {
+  // Local default is 8123 — the port `.dev.vars` advertises as PLAY_URL — so `npm run game` and the
+  // page agree out of the box. The container sets PORT=8080, which overrides this.
+  server.listen(Number(process.env.PORT ?? 8123)).then(({ port, restored }) => {
     console.log(`fyelan game runtime listening on http://127.0.0.1:${port}`);
     console.log(`games: ${games.map((game) => game.manifest.id).join(", ") || "none"}`);
     if (store) console.log(`persistence: ${store.path} (${restored} room(s) restored)`);
