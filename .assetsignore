@@ -5,6 +5,10 @@
 /database/
 /src/
 /tests/
+/docs/
+/game/
+/games/
+/docker/
 /README.md
 /package.json
 /package-lock.json

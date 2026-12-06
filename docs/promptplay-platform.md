@@ -1,0 +1,316 @@
+# PromptPlay Platform — design notes
+
+**Status:** draft for review · **Branch:** `feature/game-platform` · **Scope:** the portable game runtime behind Venture 01 (PromptPlay).
+
+This document records the decisions behind the game platform *before* any runtime code
+lands. It exists so each later step can be reviewed against something written down.
+
+## 1. What we are building
+
+The site already promises this on `/`:
+
+> Prompt an LLM to generate custom mechanics, twists, and scoring rules on demand.
+> Launch the game in an isolated sandbox or ephemeral container with one click.
+> Get an instant room link to invite friends, play together, or remix games shared by others.
+
+So the product is a **game host**, not a single game:
+
+- a **catalogue** of games, of which some are built in and some are authored by players,
+- a **room link** — `fyelan.com/r/<code>` — that anyone can open and play,
+- a **runtime** that runs one authoritative match per room and keeps every client in sync.
+
+Mastermind (from the earlier `Master-mind-frontend` / `Master-mind-backend` projects) is the
+first built-in game. It is *a* game in the catalogue, never *the* platform.
+
+### Non-goals for the first milestone
+
+- LLM game generation (PromptPlay's headline feature) — the contract it will plug into is
+  designed here, but nothing calls a model yet.
+- Player-authored code execution. Only built-in, trusted games run in milestone 1.
+- Match replay, leaderboards, achievements, 3D avatars, payments.
+
+## 2. Three layers
+
+| Layer | Owns | Changes | Lives in |
+| --- | --- | --- | --- |
+| **Rules** (a game plugin) | scoring, legality, win conditions | rarely; versioned per game | `games/<id>/` — immutable per version |
+| **Room** (session state machine) | who is in the room, which match, presence | every few seconds | `game/` runtime, memory + snapshots |
+| **Connection** (transport) | sockets, heartbeats, reconnect, fan-out | every few hundred ms | `game/server.js` |
+
+Keeping these apart is what makes both portability and the plugin catalogue possible:
+rules are pure data/functions, the room machine is pure state transitions, and only the
+transport layer knows about sockets.
+
+```
+browser ──wss──> game runtime (container, evroc) ──> session verify ──> fyelan.com/api/auth
+   │                     │
+   └──https──> Cloudflare Worker ──> static assets + Better Auth (D1)
+```
+
+## 3. Hosting and portability
+
+Target host: **evroc** (30-day credit). Azure student credit is the fallback.
+Cloudflare stays where it already is — static assets and Better Auth.
+
+The rule that makes migration a config change instead of a rewrite:
+
+> **The runtime must never import a cloud provider SDK.** It may only depend on these
+> three environment contracts.
+
+| Contract | Shape | Portable replacement |
+| --- | --- | --- |
+| `SESSION_VERIFY_URL` | `GET <url>` with the caller's cookie or `Authorization` header → `{ user: { id, name } }` or 401 | any auth service, incl. a local stub |
+| `DATABASE_URL` | `file:` SQLite path, or a Postgres URL | any host's disk / managed Postgres |
+| `PUBLIC_ORIGIN` | scheme+host the runtime is reachable at | any domain |
+
+Consequences, all deliberate:
+
+1. **No Durable Objects, KV, R2 or Queues for room state.** Rooms live in the container's
+   memory and are snapshotted to `DATABASE_URL`. That is what makes `docker compose up`
+   on a plain VM equivalent to production.
+2. **The frontend learns the runtime URL from one value.** `GET /api/play/config` on the
+   Worker returns `{ playUrl }`. Moving hosts = one `vars` entry in `wrangler.jsonc`, or
+   delete the Worker entirely and serve the same value from the runtime.
+3. **The Worker only proxies; it does not implement game logic.** If Cloudflare
+   disappears, only `src/index.js` changes.
+
+### dev / preview / production matrix
+
+| | runtime location | database | auth |
+| --- | --- | --- | --- |
+| local | `docker compose up` (or `npm run game`) | SQLite in a named volume | session stub, or `wrangler dev` |
+| preview | evroc VM, one container | SQLite volume | `BETTER_AUTH_URL` = preview worker |
+| production | evroc VM (or k8s later), N replicas behind a room→instance table | Postgres or SQLite volume | `https://fyelan.com` |
+
+## 4. The game plugin contract
+
+A game is a directory. No rebuild, no new deploy, no schema migration to add one:
+
+```
+games/mastermind/
+  manifest.json      metadata, limits, config defaults, player count
+  engine.js          the rules — pure functions, no IO, no clock, no randomness
+  ui.json            what the client renders (v1: declarative, no scripts)
+```
+
+`manifest.json`:
+
+```json
+{
+  "id": "mastermind",
+  "runtime": 1,
+  "name": "Code Breaker",
+  "summary": "Guess the hidden four-colour code in as few attempts as possible.",
+  "author": { "type": "builtin", "id": "fyelan" },
+  "players": { "min": 1, "max": 8 },
+  "limits": { "maxAttempts": 10, "matchSeconds": 300, "rematchSeconds": 5 },
+  "config": { "slots": 4, "colors": 6, "allowRepeats": true },
+  "ui": "ui.json"
+}
+```
+
+`engine.js` exports exactly this surface. Everything is a pure function of
+`(state, input, now, rng)` so a whole match can be exercised in milliseconds:
+
+```js
+createState(config, rng, now)                 // -> state (includes the secret)
+applyMove(state, { playerId, move, now })     // -> { state, events } | { error }
+view(state, viewerId)                         // -> client-safe projection
+isFinished(state)                             // -> boolean
+summary(state)                                // -> result for history / replay
+```
+
+**`view()` is the security boundary.** The secret never leaves the server; the old
+`Master-mind-backend` only revealed `Combination` when a winner existed, and we keep that
+rule but enforce it in one place instead of in the status endpoint. A rule that ships a
+new field cannot leak it by accident.
+
+`runtime: 1` versions the contract. A game declaring a version the runtime does not
+implement is refused at load time rather than being run in a half-working state.
+
+## 5. Isolation tiers
+
+Three tiers, escalated only as far as the trust level requires. This is where the
+`VultreAgentRuntime` hardening is borrowed — for tier 3 only, because paying container
+startup on every trusted room is waste.
+
+| Tier | Source | Runs as | Guards |
+| --- | --- | --- | --- |
+| 1 | built-in (`author.type: "builtin"`) | in-process, pure functions | move validation, `maxAttempts`, match deadline, output size caps |
+| 2 | declarative (`manifest.json` + `ui.json` only) | in-process, data only | JSON schema validation, no code paths |
+| 3 | player-authored / LLM-generated engine code | **own container per game version** | the full Vultre set, below |
+
+Tier 3 container flags, copied from `VultreAgentRuntime/runner/run.sh` and adapted (a game
+needs an inbound socket, so `--network none` becomes an internal network reachable only by
+the room gateway):
+
+```
+--read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+--memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 64
+--cap-drop ALL --security-opt no-new-privileges --user 65532:65532
+--log-driver none          # logs are captured by the gateway, capped at 12 KB
+--network room-internal    # no egress, no docker.sock, no provider credentials
+timeout --kill-after=2s 300s   # hard wall clock per match
+```
+
+Two guards worth copying verbatim:
+
+- **Credential whitelist at spawn.** `VultreAgentRuntime` builds the child environment from
+  an allow-list (`PATH`, `HOME`, `DOCKER_*`); the inference key never enters the container.
+  Our runtime does the same: a game container receives `PORT` and nothing else.
+- **`containment_check` self-proof.** A small script inside the image asserts non-root,
+  read-only root, loopback-only networking and no secret in `process.env`, and runs as a
+  test. "The sandbox is fine" becomes a green check instead of a belief.
+
+## 6. Room, match, attempt
+
+The old backend conflated these: `Game` was both the room and the match, and `User.Sets`
+was one player's guess history with no upper bound. Fixed vocabulary:
+
+| Term | Meaning | Lifetime |
+| --- | --- | --- |
+| **Room** | `5`-char code, one game id, the player list | until idle for `ROOM_TTL` |
+| **Match** | *一局* — one secret, one race to finish | one round of play |
+| **Attempt** | *一次猜* — the old `Sets` entry | one move |
+| **Phase** | `waiting → playing → finished` | inside a match |
+
+A match is only a match if it is **bounded**. All three exits are mandatory and configurable
+per game via `manifest.limits`:
+
+1. a player reaches a winning state (Mastermind: 4 exact hits) → winner recorded,
+2. every player spent `maxAttempts` (default `10`) → finished with **no winner**, secret revealed,
+3. `matchSeconds` (default `300`) elapsed → same as 2.
+
+After `finished`, a `rematchSeconds` (default `5`) countdown starts a fresh match
+automatically: new secret, `attempts` cleared, `wins` kept. That is what makes a room
+"playable for as long as people are around" instead of needing a manual `Reset` like the
+old `GET /Game/Reset`.
+
+Race mode (milestone 1) means every player guesses the *same* secret independently and the
+first to finish wins. The `Room` model keeps `mode` so turn-based play can be added later
+without touching the transport or presence layers.
+
+## 7. Presence, leaving, disconnecting
+
+Identity is a server-issued `playerId` + `token`, not a display name. The old backend
+authenticated with the name string alone, so anyone could post guesses as someone else.
+
+| Event | Behaviour |
+| --- | --- |
+| open `/r/<code>` | join; if a valid `playerId`+`token` is present, resume that player |
+| duplicate names | suffixed (`joe` → `joe1`), the assigned name is returned to the client |
+| socket closes | `presence = "disconnected"` — **not** removed; attempts and wins are kept |
+| reconnect within `GRACE_SECONDS` (30) | same player, full snapshot including history |
+| grace expires | `presence = "left"`; removed from the player list, score stays in room history |
+| explicit leave | `left` immediately |
+| host disconnects past grace | host passes to the earliest-joined online player |
+| nobody online | `idleSince` set; `ROOM_TTL` (30 min) later the room is dropped |
+| same token, second tab | the newer socket wins, the older gets `{ t: "error", code: "superseded" }` |
+
+Guests are allowed: an anonymous visitor gets a token too, so "instant room link to invite
+friends" does not require an account. Accounts add persistence and achievements later.
+
+**Clock injection is the key testability decision.** `tick(room, now)` is a pure function;
+heartbeat timeouts, grace expiry, match deadlines and room TTL are all derived from its
+`now` argument. Tests assert `tick(room, t0 + 31_000)` — no `setTimeout`, no flaky waits,
+the whole presence matrix runs in milliseconds.
+
+## 8. Wire protocol
+
+Server-authoritative, client is a reducer. JSON frames over one WebSocket, `version` bumps
+on every state change so a late frame can be dropped.
+
+```js
+// client -> server
+{ t: "hello",  roomCode, playerId?, token? }
+{ t: "guess",  move }            // shape defined by the game's manifest
+{ t: "leave" }
+{ t: "rematch" }                 // host only
+{ t: "pong",   seq }
+
+// server -> client
+{ t: "welcome", playerId, token, roomCode, snapshot, version }
+{ t: "state",   version, match, players }
+{ t: "event",   type, at, payload }   // player_joined | match_scored | match_finished
+                                      // host_changed | player_disconnected | match_started
+{ t: "error",   code, message }
+```
+
+Nothing in the protocol is Mastermind-specific: `move` is opaque to the transport and
+validated by `engine.applyMove`. That is what lets a new game appear without touching
+`game/server.js`.
+
+## 9. Storage split
+
+| Data | Where | Why |
+| --- | --- | --- |
+| users, sessions | D1 via Better Auth (existing) | already there, Cookie-based |
+| game catalogue, game versions | `games/` directory (+ checksum in DB when user games land) | deploy-time, immutable |
+| room + match state | runtime memory | too hot for a round trip per move |
+| room snapshots | `DATABASE_URL` every `SNAPSHOT_SECONDS` (5) and on every match end | crash recovery |
+| finished-match history | `DATABASE_URL` | replay, scores, "wins" |
+
+A crash costs at most one snapshot interval of a match (attempts replayed from the last
+snapshot). Rooms are not critical data; accounts are, and they stay in D1.
+
+## 10. Security checklist
+
+| Risk | Guard |
+| --- | --- |
+| secret leaked to clients | only `engine.view()` output crosses the wire; a test asserts the secret is absent from every frame |
+| impersonation | server-issued `playerId`+`token`; a move is attributed by socket, never by a name in the payload |
+| move flooding | per-socket rate limit (5 moves/s), same `deque` window idea as the Vultre demo |
+| oversized frames | max 2 KB per client frame, connection closed on violation |
+| room-code guessing | 5 chars from a 32-char alphabet excluding `0/O/1/l/I` ≈ 33M combos + join rate limit |
+| XSS through names | names validated to 1–10 chars, escaped on render (site already uses `textContent` for i18n) |
+| SSRF / RCE from game definitions | tiering in §5; never fetch a game from a user-supplied URL at request time |
+| credential leakage into containers | spawn-time allow-list, `containment_check` in CI |
+| cross-origin abuse | `Origin` allow-list checked on the WebSocket upgrade, mirroring `check_origin` in `web/app.py` |
+
+## 11. Test matrix
+
+Every layer is testable without a network, a container or a real clock until L4:
+
+| Level | File | Asserts |
+| --- | --- | --- |
+| L1 rules | `tests/game-rules.test.js` | scoring incl. **repeated colours** (`secret [1,1,2,3]` vs `[1,2,1,1]` → 1 exact, 2 misplaced — the classic bug the old C# `CheckEntrySet` got right), slot count, colour range |
+| L2 match | `tests/game-match.test.js` | `waiting→playing→finished`; win on 4 exact; `maxAttempts` exhaustion reveals the secret and names no winner; `matchSeconds` deadline; `view()` never contains the secret |
+| L3 presence | `tests/game-presence.test.js` | disconnect keeps attempts; reconnect inside grace restores them; past grace → `left`; host hand-off; all-offline → idle → `ROOM_TTL` drop; second tab supersedes the first — all via `tick(room, now + Δ)` |
+| L4 transport | `tests/game-server.test.js` | real server on port 0, two sockets: broadcast consistency, reconnect snapshot, foreign-token move rejected, frame-size and rate limits |
+| L5 containment | `tests/containment.test.js` | non-root, read-only root, no `docker.sock`, no secret in env, single listening port |
+| L6 e2e | `scripts/smoke-docker.js` | `docker build` → `docker run` → `/healthz` → two fake clients finish a match |
+
+`npm test` runs `node --test tests/*.test.js`, so L1–L3 join the existing suite with no
+script changes. L4+ add `npm run test:server` / `npm run test:container` once they need a
+socket or Docker.
+
+## 12. Roadmap
+
+Each step ends with a reviewable diff and a command that proves it works.
+
+| Step | Deliverable | Proof | Status |
+| --- | --- | --- | --- |
+| 0 | this document + branch | `git diff --stat` | **done** |
+| 1 | `games/mastermind/` + `game/rules.js` + L1/L2 tests + `scripts/play.js` CLI | `npm test` · `npm run play -- --demo` | next |
+| 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` | |
+| 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | |
+| 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |
+| 5 | `docker/Dockerfile` + `compose.yaml` + L5/L6, deploy to evroc, point `playUrl` at it | `docker compose up` · live room link | |
+| 6 | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
+| 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
+
+Steps 1–3 are pure Node with zero infrastructure, which is why they come first: the rules and
+the disconnect semantics get nailed down by fast tests before any socket or container is in
+the loop.
+
+## 13. Open questions
+
+1. **evroc surface** — VM with Docker, or their Kubernetes/managed container product? Affects
+   step 5 only; `compose.yaml` is written so both are reachable without code changes.
+2. **Runtime database** — start on SQLite volume, or Postgres from day one on evroc?
+   Suggestion: SQLite for step 3–5, switch behind `store.js` when history matters.
+3. **Rematch trigger** — automatic countdown (current design) vs host-only `rematch`?
+   Automatic is friendlier for "instant room link"; host control avoids surprise starts.
+4. **Account requirement** — guests allowed (current design). Should a *game author* need an
+   account? Suggestion: yes, from step 6.
+
