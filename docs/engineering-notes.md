@@ -396,6 +396,19 @@ and costs a 40 s cold start on every test cycle.
 question is not this VM, it is **tier-3 sandbox containers**, which will be created per generated
 game and must be reaped on a TTL.
 
+**P32 — a deploy host that checks out a feature branch silently stops updating.**
+Symptom: `git pull` on the VM printed nothing, `docker compose up -d` recreated the container, and
+the new `compose.yaml` (with the database volume) was nowhere to be found — `DATABASE_URL` missing,
+no volume, so persistence was silently off in production while all the tests passed.
+Cause: the first deploy cloned `--branch feature/game-platform`, everything after that was merged
+to `main`, so the VM was tracking a branch nobody pushed to any more.
+*Fix:* the runbook now clones `--branch main`, and the VM was moved over with
+`git fetch origin main && git switch -C main FETCH_HEAD` (a shallow clone has no `origin/main`
+ref, so `git switch main` alone fails).
+*Rule:* after changing which branch is deployed, prove it — `git log --oneline -1` on the host must
+show the commit you think you deployed, and the effect of the change must be visible in
+`docker compose config` or the logs.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
