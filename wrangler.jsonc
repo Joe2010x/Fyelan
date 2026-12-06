@@ -26,7 +26,8 @@
   "previews": {
     "vars": {
       "BETTER_AUTH_URL": "https://feature-game-platform-fyelan.aijo26se.workers.dev",
-      "BETTER_AUTH_TRUSTED_ORIGINS": "https://feature-game-platform-fyelan.aijo26se.workers.dev"
+      "BETTER_AUTH_TRUSTED_ORIGINS": "https://feature-game-platform-fyelan.aijo26se.workers.dev",
+      "PLAY_URL": "https://play.fyelan.com"
     },
     "d1_databases": [
       {
