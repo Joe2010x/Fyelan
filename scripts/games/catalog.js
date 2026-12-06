@@ -1,0 +1,71 @@
+/**
+ * The client-side games catalogue: the one list `/play` renders from.
+ *
+ * Two kinds of game live here, told apart by `host`:
+ *   - `host: "room"`     — a server game: the rules run in the portable runtime (`game/`) and
+ *                          players join a room at the runtime URL. The hub only links to it.
+ *   - `host: "browser"`  — a built-in fallback game: `manifest` + a pure engine that runs
+ *                          entirely in the browser (`scripts/games/<id>/`). No runtime, no docker,
+ *                          no network — these are what keep `/play` usable when everything else is
+ *                          down (see docs/promptplay-platform.md §4 "Client runtime").
+ *
+ * Adding a browser game is: drop a package under `scripts/games/<id>/` and add one entry here.
+ * The catalogue is a menu, not a loader: it never imports a game engine, it only carries pointers.
+ *
+ * Require-able from `node --test` (it touches no DOM at load), so the catalogue can be validated
+ * as it grows toward the 10–20 built-in games the fallback tier is meant to hold.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root) root.FyelanGames = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  const games = [
+    {
+      id: "mastermind",
+      host: "room",
+      runtime: "1",
+      href: "/r",
+      i18n: {
+        title: "play.mastermind.title",
+        lead: "play.mastermind.lead",
+        cta: "play.mastermind.cta",
+        tag: "play.mastermind.tag",
+      },
+    },
+    {
+      id: "dino",
+      host: "browser",
+      runtime: "browser-1",
+      href: "/dino",
+      // Kept identical to `manifest` in scripts/games/dino/dino.js; tests/game-catalog.test.js
+      // fails if the two drift, the same way the workflow test guards the two `ws` versions.
+      manifest: {
+        id: "dino",
+        host: "browser",
+        runtime: "browser-1",
+        name: "Dino Run",
+        summary: "Jump over obstacles and chase a high score in a solo browser run.",
+        author: { type: "builtin", id: "fyelan" },
+        players: { min: 1, max: 1 },
+        mode: "solo",
+      },
+      i18n: {
+        title: "play.dino.title",
+        lead: "play.dino.lead",
+        cta: "play.dino.cta",
+        tag: "play.dino.tag",
+      },
+    },
+  ];
+
+  function listGames() {
+    return games.map((game) => ({ ...game }));
+  }
+
+  function getGame(id) {
+    return games.find((game) => game.id === id) || null;
+  }
+
+  return { games, listGames, getGame };
+});

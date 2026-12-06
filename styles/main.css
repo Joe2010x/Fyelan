@@ -1236,3 +1236,99 @@ img {
   }
 }
 
+
+/* ── /play hub ─────────────────────────────────────────────── */
+/* Cards in a grid row share a height, so pinning the button to the bottom of each card lines the
+   two buttons up regardless of how long the descriptions above them are. */
+.game-card a.btn {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+/* ── /dino game ────────────────────────────────────────────── */
+.dino-section .section-header {
+  margin-bottom: 28px;
+}
+
+.dino-card {
+  gap: 16px;
+  max-width: 820px;
+}
+
+.dino-hud {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.dino-hud strong {
+  color: var(--text);
+  font-size: 1.15rem;
+  margin-left: 4px;
+}
+
+.dino-stage {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-muted);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.dino-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dino-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.dino-overlay[hidden] {
+  display: none;
+}
+
+.dino-guide-title {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+.dino-guide-body {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.dino-guide-hint {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--accent);
+}
+
+.dino-result {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+.dino-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+

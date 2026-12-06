@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dino Run — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="dino.title">
+  <meta name="description" content="A solo one-button runner: jump over obstacles and rack up a score.">
+  <meta name="fyelan-description" content="dino.description">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/play" data-i18n="nav.play" aria-current="page">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="dino">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="dino.eyebrow">PROMPTPLAY · SOLO RUN</span>
+          <h1 class="section-title" data-i18n="dino.heading">Dino Run</h1>
+          <p class="section-lead" data-i18n="dino.lead">Jump over every obstacle. One hit ends the run.</p>
+        </div>
+
+        <div class="card dino-card">
+          <div class="dino-hud">
+            <span class="dino-stat"><span data-i18n="dino.score">Score</span> <strong id="dino-score">0</strong></span>
+            <span class="dino-stat"><span data-i18n="dino.best">Best</span> <strong id="dino-best">0</strong></span>
+          </div>
+
+          <div class="dino-stage" id="dino-stage">
+            <canvas id="dino-canvas" class="dino-canvas" role="img" data-i18n-attr="aria-label:dino.heading" aria-label="Dino Run"></canvas>
+
+            <div class="dino-overlay dino-guide" id="dino-guide">
+              <p class="dino-guide-title" data-i18n="dino.guideTitle">How to play</p>
+              <p class="dino-guide-body" data-i18n="dino.guideBody">Press any key or tap to jump. Clear obstacles to score.</p>
+              <p class="dino-guide-hint" data-i18n="dino.guideDismiss">Press any key to start</p>
+            </div>
+
+            <div class="dino-overlay dino-result" id="dino-result" hidden>
+              <p class="dino-guide-title" data-i18n="dino.gameOver">Run over</p>
+              <p class="dino-guide-body"><span data-i18n="dino.finalScore">Your score</span>: <strong id="dino-result-score">0</strong></p>
+            </div>
+          </div>
+
+          <div class="dino-controls">
+            <button class="btn btn-primary" id="dino-jump" type="button" data-i18n="dino.jump">Jump</button>
+            <button class="btn btn-outline" id="dino-restart" type="button" data-i18n="dino.restart">Play again</button>
+            <button class="btn btn-outline" id="dino-sound" type="button" data-i18n="dino.soundOn" aria-pressed="true">Sound: on</button>
+            <a class="btn btn-outline" href="/play" data-i18n="dino.back">All games</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/account" data-i18n="nav.account">Account</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/games/dino/dino.js"></script>
+</body>
+</html>
