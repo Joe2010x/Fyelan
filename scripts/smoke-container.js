@@ -60,7 +60,10 @@ async function main() {
 
   const catalogue = await fetch(`${base}/catalogue`);
   const { games } = await catalogue.json();
-  const palette = (games[0] && games[0].ui && games[0].ui.palette) || [];
+  // This smoke plays a Mastermind round (guesses / attempts), so pick that game by id: the catalogue
+  // is ordered alphabetically and gomoku (which has no colour palette) now sorts first.
+  const game = games.find((entry) => entry.id === "mastermind") || games[0];
+  const palette = (game.ui && game.ui.palette) || [];
   console.log(`GET /catalogue       ${catalogue.status} ${games.length} game(s), ${palette.length} colours`);
   if (palette.length === 0) throw new Error("the catalogue has no palette");
 
@@ -85,7 +88,7 @@ async function main() {
   );
   console.log(`match started        ${ann.state().snapshot.matchIndex} (version ${ann.state().version})`);
 
-  ann.send({ t: "guess", move: palette.map((_, index) => index % palette.length).slice(0, games[0].config.slots) });
+  ann.send({ t: "guess", move: palette.map((_, index) => index % palette.length).slice(0, game.config.slots) });
 
   await waitFor(() => {
     const state = bob.state();
