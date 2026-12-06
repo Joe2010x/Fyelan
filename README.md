@@ -11,6 +11,7 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 - `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
 - `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
+- `/docs` — internal engineering docs (not served publicly): `promptplay-platform.md` (design of the game platform) and `engineering-notes.md` (decisions, pitfalls, per-step acceptance checklists).
 
 ## Account API (setup in progress)
 

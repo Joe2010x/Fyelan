@@ -5,6 +5,9 @@
 This document records the decisions behind the game platform *before* any runtime code
 lands. It exists so each later step can be reviewed against something written down.
 
+Operational counterpart: **`docs/engineering-notes.md`** — decisions `D1`–`D14`, the pitfall
+list, per-step acceptance checklists, and the procedure for resuming after a context switch.
+
 ## 1. What we are building
 
 The site already promises this on `/`:
@@ -348,5 +351,3 @@ Verified working on this machine: `node v26.14.0`, `git 2.39.5`, `curl 8.7.1`,
 That constraint is a feature for portability: because the image is built in CI and the
 container only ever runs on the server, the runtime is forced to stay a plain, self-contained
 Node program — exactly the property §3 asks for.
-
-
