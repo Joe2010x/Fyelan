@@ -1,0 +1,478 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const net = require("node:net");
+
+const { WebSocket } = require("ws");
+
+const {
+  createGameServer,
+  MAX_FRAME_BYTES,
+  CLOSE_SUPERSEDED,
+  MOVES_PER_WINDOW,
+} = require("../game/server.js");
+const registry = require("../game/registry.js");
+
+const ORIGIN = "https://fyelan.test";
+
+async function start(t, options = {}) {
+  const server = createGameServer({
+    games: [registry.loadGame("mastermind")],
+    allowedOrigins: [ORIGIN],
+    tickMs: 20,
+    heartbeatMs: 60_000,
+    ...options,
+  });
+  const { port, url } = await server.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await server.close();
+  });
+  return { server, url, wsUrl: url.replace("http://", "ws://"), port };
+}
+
+/** A tiny client: queues frames and lets a test await the next one it cares about. */
+function client(url, { origin = ORIGIN } = {}) {
+  const socket = new WebSocket(url, origin === null ? {} : { origin });
+  const inbox = [];
+  const waiters = [];
+
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString("utf8"));
+    const index = waiters.findIndex((waiter) => waiter.match(message));
+    if (index === -1) {
+      inbox.push(message);
+      return;
+    }
+    const [waiter] = waiters.splice(index, 1);
+    waiter.resolve(message);
+  });
+
+  const closed = new Promise((resolve) => {
+    socket.on("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+  });
+  const failed = new Promise((resolve) => {
+    socket.on("error", (error) => resolve(error));
+  });
+
+  return {
+    socket,
+    closed,
+    failed,
+    send(message) {
+      socket.send(typeof message === "string" ? message : JSON.stringify(message));
+    },
+    next(match, timeout = 4000) {
+      const predicate =
+        typeof match === "string" ? (message) => message.t === match : match;
+      const found = inbox.findIndex(predicate);
+      if (found !== -1) return Promise.resolve(inbox.splice(found, 1)[0]);
+
+      return new Promise((resolve, reject) => {
+        const waiter = { match: predicate, resolve };
+        waiters.push(waiter);
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) waiters.splice(index, 1);
+          reject(new Error(`timed out waiting for a frame; inbox=${JSON.stringify(inbox)}`));
+        }, timeout);
+        timer.unref?.();
+      });
+    },
+    close() {
+      socket.close();
+    },
+  };
+}
+
+async function newRoomCode(url) {
+  const response = await fetch(`${url}/rooms`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(response.status, 201);
+  return (await response.json()).code;
+}
+
+async function joined(t, wsUrl, code, name) {
+  const player = client(`${wsUrl}/r/${code}`);
+  await player.next("ready");
+  player.send({ t: "join", name });
+  const welcome = await player.next("welcome");
+  return { ...player, welcome, playerId: welcome.player.id, token: welcome.player.token };
+}
+
+test("the http surface answers, creates rooms and reports them", async (t) => {
+  const { url } = await start(t);
+
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).ok, true);
+
+  const created = await fetch(`${url}/rooms`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: "{}",
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get("access-control-allow-origin"), ORIGIN);
+  const { code } = await created.json();
+  assert.match(code, /^[0-9A-Za-z]{5}$/);
+
+  const info = await fetch(`${url}/rooms/${code}`);
+  assert.equal(info.status, 200);
+  const snapshot = await info.json();
+  assert.equal(snapshot.code, code);
+  assert.equal(snapshot.phase, "waiting");
+  assert.equal(snapshot.match, null);
+  assert.deepEqual(snapshot.players, []);
+
+  assert.equal((await fetch(`${url}/rooms/00000`)).status, 404);
+  assert.equal((await fetch(`${url}/nope`)).status, 404);
+});
+
+test("the catalogue exposes the ui description the room page renders from", async (t) => {
+  const { url } = await start(t);
+
+  const response = await fetch(`${url}/catalogue`);
+  assert.equal(response.status, 200);
+
+  const { games } = await response.json();
+  const mastermind = games.find((game) => game.id === "mastermind");
+  assert.ok(mastermind, "mastermind should be in the catalogue");
+  assert.equal(mastermind.config.slots, 4);
+  assert.equal(mastermind.ui.palette.length, mastermind.config.colors);
+  assert.equal(mastermind.ui.slots, mastermind.config.slots);
+  assert.equal(mastermind.ui.feedback.exact.color, "#111111");
+});
+
+test("two players join and both see the same room", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  const bob = await joined(t, wsUrl, code, "bob");
+
+  assert.equal(ann.welcome.player.name, "ann");
+  assert.match(ann.token, /^[0-9a-f]{32}$/);
+
+  const room = await bob.next((message) => message.t === "state" && message.snapshot.players.length === 2);
+  assert.deepEqual(
+    room.snapshot.players.map((player) => player.name).sort(),
+    ["ann", "bob"],
+  );
+  assert.equal(room.snapshot.hostId, ann.playerId, "the first player hosts");
+  assert.equal(room.snapshot.you.name, "bob");
+  assert.equal(room.snapshot.you.token, undefined, "tokens never leave the server");
+});
+
+test("the scheduler starts a match and both clients receive the same version", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  const bob = await joined(t, wsUrl, code, "bob");
+
+  const isPlaying = (message) => message.t === "state" && message.snapshot.phase === "playing";
+  await ann.next(isPlaying);
+  await bob.next(isPlaying);
+
+  ann.send({ t: "guess", move: [0, 1, 2, 3] });
+
+  const afterAnn = await ann.next((message) => message.t === "state" && message.snapshot.match);
+  const afterBob = await bob.next((message) => message.t === "state" && message.snapshot.match);
+
+  assert.equal(afterAnn.version, afterBob.version, "one version per state change");
+
+  const annBoard = afterBob.snapshot.match.players.find((player) => player.id === ann.playerId);
+  assert.equal(annBoard.attempts.length, 1, "bob sees ann's attempt");
+  assert.equal(afterBob.snapshot.match.secret, null, "the code stays on the server");
+});
+
+test("an origin outside the allow-list cannot open a socket", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const evil = client(`${wsUrl}/r/${code}`, { origin: "https://evil.test" });
+  const error = await evil.failed;
+  assert.match(String(error.message), /403/);
+});
+
+test("an unknown room code cannot be upgraded", async (t) => {
+  const { wsUrl } = await start(t);
+
+  const lost = client(`${wsUrl}/r/00000`);
+  const error = await lost.failed;
+  assert.match(String(error.message), /404/);
+});
+
+test("a frame over the size limit closes the socket", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const player = client(`${wsUrl}/r/${code}`);
+  await player.next("ready");
+  player.send({ t: "join", name: "x".repeat(MAX_FRAME_BYTES + 100) });
+
+  const { code: closeCode } = await player.closed;
+  assert.equal(closeCode, 1009);
+});
+
+test("a client sending moves too fast is rate limited", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  await ann.next((message) => message.t === "state" && message.snapshot.phase === "playing");
+
+  for (let index = 0; index < MOVES_PER_WINDOW + 1; index += 1) {
+    ann.send({ t: "guess", move: [0, 1, 2, 3] });
+  }
+
+  const limited = await ann.next((message) => message.t === "error" && message.code === "rate_limited");
+  assert.equal(limited.code, "rate_limited");
+});
+
+
+
+test("a second connection with the same token supersedes the first", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+  const first = await joined(t, wsUrl, code, "ann");
+
+  const second = client(`${wsUrl}/r/${code}`);
+  await second.next("ready");
+  second.send({ t: "hello", playerId: first.playerId, token: first.token });
+
+  const welcome = await second.next("welcome");
+  assert.equal(welcome.player.id, first.playerId, "the same player, not a new one");
+
+  const kicked = await first.next((message) => message.t === "error" && message.code === "superseded");
+  assert.equal(kicked.code, "superseded");
+
+  const { code: closeCode } = await first.closed;
+  assert.equal(closeCode, CLOSE_SUPERSEDED);
+});
+
+test("a wrong token is refused", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+  const ann = await joined(t, wsUrl, code, "ann");
+
+  const impostor = client(`${wsUrl}/r/${code}`);
+  await impostor.next("ready");
+  impostor.send({ t: "hello", playerId: ann.playerId, token: "0".repeat(32) });
+
+  const error = await impostor.next((message) => message.t === "error");
+  assert.equal(error.code, "bad_token");
+});
+
+test("leaving is announced to the rest of the room", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  const bob = await joined(t, wsUrl, code, "bob");
+  await bob.next((message) => message.t === "state" && message.snapshot.players.length === 2);
+
+  ann.send({ t: "leave" });
+  await ann.next("left");
+
+  const after = await bob.next(
+    (message) =>
+      message.t === "state" &&
+      message.snapshot.players.some(
+        (player) => player.id === ann.playerId && player.presence === "left",
+      ),
+  );
+  assert.ok(after.snapshot.players.some((player) => player.presence === "online"));
+});
+
+test("a malformed frame is reported without closing the socket", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const player = client(`${wsUrl}/r/${code}`);
+  await player.next("ready");
+
+  player.send("{ this is not json");
+  const error = await player.next((message) => message.t === "error" && message.code === "bad_frame");
+  assert.equal(error.code, "bad_frame");
+
+  player.send({ t: "ping", seq: 7 });
+  const pong = await player.next("pong");
+  assert.equal(pong.seq, 7, "the socket is still usable");
+});
+
+test("a reconnect keeps the attempt history and comes back online", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  await ann.next((message) => message.t === "state" && message.snapshot.phase === "playing");
+
+  ann.send({ t: "guess", move: [0, 1, 2, 3] });
+  await ann.next(
+    (message) =>
+      message.t === "state" &&
+      message.snapshot.match &&
+      message.snapshot.match.players.some(
+        (player) => player.id === ann.playerId && player.attempts.length === 1,
+      ),
+  );
+
+  ann.socket.close();
+
+  // Wait for the server to notice, instead of guessing a duration: the health endpoint reports
+  // live connections, so the test has an observable state to poll (a fixed sleep here was flaky).
+  let connections = -1;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    connections = (await (await fetch(`${url}/healthz`)).json()).connections;
+    if (connections === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(connections, 0, "the server never processed the socket close");
+
+  const back = client(`${wsUrl}/r/${code}`);
+  await back.next("ready");
+  back.send({ t: "hello", playerId: ann.playerId, token: ann.token });
+
+  const welcome = await back.next("welcome");
+  assert.equal(welcome.player.id, ann.playerId);
+  assert.equal(welcome.snapshot.you.presence, "online");
+
+  const board = welcome.snapshot.match.players.find((player) => player.id === ann.playerId);
+  assert.equal(board.attempts.length, 1, "the attempt survived the reconnect");
+
+  const health = await (await fetch(`${url}/healthz`)).json();
+  assert.equal(health.rooms, 1);
+  assert.equal(health.connections, 1);
+});
+
+test("the allowed origins describe the pages, not the runtime host", async (t) => {
+  // Production shape: the room page is served from fyelan.com and connects to play.fyelan.com.
+  // Listing only the runtime's own host would reject every browser.
+  const { url, wsUrl } = await start(t, { allowedOrigins: ["https://fyelan.com"] });
+  const code = await newRoomCode(url);
+
+  const fromSite = client(`${wsUrl}/r/${code}`, { origin: "https://fyelan.com" });
+  await fromSite.next("ready");
+
+  const fromRuntime = client(`${wsUrl}/r/${code}`, { origin: "https://play.fyelan.com" });
+  const error = await fromRuntime.failed;
+  assert.match(String(error.message), /403/);
+});
+
+test("the page's reducer understands the frames the server actually sends", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+  const page = require("../scripts/room.js");
+
+  const socket = new WebSocket(`${wsUrl}/r/${code}`, { origin: ORIGIN });
+  let state = page.initialState();
+  socket.on("message", (raw) => {
+    state = page.applyFrame(state, JSON.parse(raw.toString("utf8")));
+  });
+
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
+
+  await waitFor(() => state.connected, "the ready frame");
+  socket.send(JSON.stringify({ t: "join", name: "ann" }));
+
+  await waitFor(() => state.snapshot !== null, "the welcome frame");
+  assert.equal(state.identity.name, "ann");
+  assert.equal(state.identity.token.length, 32);
+
+  await waitFor(() => state.snapshot.phase === "playing", "the first match");
+  assert.equal(page.attemptsLeft(state.snapshot, state.identity.playerId), 10);
+  assert.equal(state.snapshot.match.secret, null, "the page never sees the code");
+  assert.equal(page.describeFinish(state.snapshot), null);
+  assert.equal(state.snapshot.you.presence, "online");
+
+  socket.send(JSON.stringify({ t: "guess", move: [0, 1, 2, 3] }));
+  await waitFor(
+    () => page.playerBoard(state.snapshot, state.identity.playerId).attempts.length === 1,
+    "the guess to come back",
+  );
+
+  const attempt = page.playerBoard(state.snapshot, state.identity.playerId).attempts[0];
+  assert.equal(attempt.colors.length, 4);
+  assert.equal(attempt.exact + attempt.misplaced <= 4, true);
+  assert.equal(page.attemptsLeft(state.snapshot, state.identity.playerId), 9);
+
+  socket.close();
+});
+
+
+/** Send a literal request line, so a path can be tested that a normal client would normalise. */
+function rawRequest(port, requestText) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1", () => {
+      socket.write(requestText);
+    });
+    let data = "";
+    socket.setTimeout(4000, () => {
+      socket.destroy();
+      resolve(data);
+    });
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+    });
+    socket.on("end", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
+
+test("a path that breaks URL parsing is refused instead of killing the process", async (t) => {
+  const { url, port } = await start(t);
+
+  // This is what scanners sent at the live deployment within minutes: an encoded ../.env probe.
+  // `new URL("//%2e%2e%2f%2eenv", base)` throws ERR_INVALID_URL, and an unhandled throw in a
+  // request handler takes the whole server (and every room) down with it (P29).
+  const response = await rawRequest(
+    port,
+    "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: play.fyelan.com:443\r\nConnection: close\r\n\r\n",
+  );
+  assert.match(response, /^HTTP\/1\.1 400/, `expected a 400, got: ${response.slice(0, 60)}`);
+
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200, "the server must still be alive");
+});
+
+test("the same broken path in a WebSocket upgrade is refused, not fatal", async (t) => {
+  const { url, port } = await start(t);
+
+  const response = await rawRequest(
+    port,
+    "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: play.fyelan.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+  );
+  assert.match(response, /^HTTP\/1\.1 400/);
+
+  const health = await fetch(`${url}/healthz`);
+  assert.equal(health.status, 200, "the server must still be alive");
+});
+
+test("a normal room still works after a hostile request", async (t) => {
+  const { url, wsUrl, port } = await start(t);
+  await rawRequest(port, "GET //%2e%2e%2f%2eenv HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+
+  const code = await newRoomCode(url);
+  const ann = await joined(t, wsUrl, code, "ann");
+  await ann.next((message) => message.t === "state" && message.snapshot.phase === "playing");
+
+  ann.send({ t: "guess", move: [0, 1, 2, 3] });
+  const state = await ann.next(
+    (message) =>
+      message.t === "state" &&
+      message.snapshot.match &&
+      message.snapshot.match.players.some((player) => player.id === ann.playerId && player.attempts.length === 1),
+  );
+  assert.ok(state.snapshot.match);
+});
+

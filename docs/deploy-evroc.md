@@ -1,0 +1,253 @@
+# Deploying the game runtime to evroc
+
+Step 5b of `docs/promptplay-platform.md`. Everything here is copy-paste; the values are the ones
+this project actually has (checked with the CLI on 2026-12-06).
+
+> **Deployed 2026-12-06** — `https://play.fyelan.com` serves the runtime behind Caddy with a
+> Let's Encrypt certificate valid to 2027-03-06.
+>
+> | | |
+> | --- | --- |
+> | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm |
+> | Public IP | `fyelan-game-ip` → `194.14.81.212` |
+> | Image | `ghcr.io/joe2010x/fyelan-game:3c68b912aadf` in `docker/.env` (the P29 fix) |
+> | Containers | `caddy` (80/443, the only published ports) + `game` (8080, compose network only, healthy) |
+> | Still open | the site serves `main`, so `fyelan.com/r/<code>` 404s until this branch is merged and deployed |
+
+**Shape of the deployment:** one VM, two containers. Caddy terminates TLS for
+`play.fyelan.com` on 80/443 and is the only thing reachable from the internet; the runtime
+container has no published port at all.
+
+```
+browser ──wss/https──> Caddy (VM :80/:443) ──> game:8080 (compose network only)
+```
+
+## 0. Prerequisites — already true on this machine
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| CLI installed | `evroc version` | prints `OS: darwin`, `Architecture: amd64` |
+| Logged in | `evroc config current-profile` | `Current profile: default` |
+| Project | `evroc config current-project` | `game-hub-a15b` |
+| SSH key | `ssh-keygen -lf ~/.ssh/id_ed25519.pub` | `256 SHA256:2zA9… fyelan game-hub-a15b (ED25519)` |
+| Subnets | `evroc networking subnet list` | `default-se-sto-a`, `-b`, `-c` |
+| Security groups | `evroc networking securitygroup list` | includes `default-allow-web-protocols` |
+
+`default-allow-web-protocols` already opens **TCP 80 and 443** (v4 + v6), so Caddy can obtain a
+certificate without a custom security group. That is the one thing worth re-checking if TLS
+misbehaves:
+
+```bash
+evroc networking securitygroup get default-allow-web-protocols | sed -n '/name: allowH/,+3p'
+```
+
+Nothing else needs to exist first: no VM, no disk, no public IP, no container registry login.
+
+## 1. The GHCR package (public)
+
+The image lives at `ghcr.io/joe2010x/fyelan-game:<sha>` and was **private** by default, which would
+mean managing a `read:packages` token on the VM. It has been switched to public, so nothing on the
+server needs a registry login.
+
+> **Decision (temporary):** make the package public and pull it without credentials.
+> The runtime image contains no secrets — everything is read from the environment, and
+> `game/containment.js` fails the build if a credential-looking variable is present.
+>
+> **Improvement to revisit before this is a real product:** keep the package private and give the
+> VM a GitHub App / PAT with `read:packages` only, stored in `/etc/docker/` on the server. Tracked
+> as an open item in `docs/engineering-notes.md` §7.
+
+### It is a package, not a repository
+
+`fyelan-game` lives under **Packages**, never under Repositories. Direct link:
+
+**https://github.com/Joe2010x/Fyelan/pkgs/container/fyelan-game**
+
+(or the profile list: `https://github.com/Joe2010x?tab=packages`).
+
+The package is **public**, so the VM pulls without credentials. To read the registry the way a
+container runtime does, fetch an anonymous token first — GHCR answers `401` to a bare `/v2/…`
+request **even for public packages**, so a `401` on its own proves nothing (P26):
+
+```bash
+TOKEN=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:joe2010x/fyelan-game:pull" \
+  | tr ',' '\n' | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  https://ghcr.io/v2/joe2010x/fyelan-game/tags/list
+# {"name":"joe2010x/fyelan-game","tags":["1bd5ae74413e", … ,"0dbe6aed64cd"]}
+```
+
+`200` and a tag list mean the package is readable by anyone; the last entry is the newest image.
+That is also how to find the tag for `docker/.env`:
+
+```bash
+TAG=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  https://ghcr.io/v2/joe2010x/fyelan-game/tags/list | tr ',' '\n' | tail -1 | cut -d'"' -f2)
+echo "GAME_IMAGE=ghcr.io/joe2010x/fyelan-game:$TAG"
+```
+
+If it is ever private again, the same request returns `401` after the token step, and the real
+proof is the VM: `docker pull ghcr.io/joe2010x/fyelan-game:<tag>` must succeed without a login.
+
+Changing visibility lives on the package page, **not** in the repository's Settings (there is no
+Packages section there): **Package settings** → **Danger Zone** → **Change visibility**.
+
+
+## 2. Boot disk and public IP
+
+```bash
+# Stockholm, zone a. The stock Ubuntu image already has the compose plugin available via cloud-init.
+evroc compute disk create fyelan-game-boot --zone=a --image=ubuntu.24-04.1
+
+# A public IP is its own object; the VM references it by name.
+evroc networking publicip create fyelan-game-ip
+evroc networking publicip list          # note the address, e.g. 192.0.2.10
+```
+
+## 3. DNS
+
+In Cloudflare, for `fyelan.com`, add:
+
+| Type | Name | Content | Proxy |
+| --- | --- | --- | --- |
+| A | `play` | the public IP from step 2 | **DNS only** (grey cloud) |
+
+Keep it DNS-only: Caddy validates `play.fyelan.com` over HTTP-01 and a Cloudflare proxy in front
+of it changes what Caddy sees. Once the certificate exists you may turn the orange cloud on if you
+prefer, but there is no need.
+
+Verify before starting Caddy:
+
+```bash
+dig +short play.fyelan.com
+```
+
+## 4. The VM
+
+`a1a.s` is 2 vCPU / 8 GB — far more than the 256 MB the container is allowed, which leaves room for
+Caddy and the image build cache.
+
+```bash
+evroc compute virtualmachine create fyelan-game \
+  --zone=a \
+  --subnet=default-se-sto-a \
+  --running=true \
+  --compute-profile-ref=a1a.s \
+  --disk=fyelan-game-boot \
+  --boot-from=true \
+  --public-ip=fyelan-game-ip \
+  --ssh-authorized-key="$(cat ~/.ssh/id_ed25519.pub)" \
+  --security-group=default-allow-ssh \
+  --security-group=default-allow-egress \
+  --security-group=default-allow-intra-vpc \
+  --security-group=default-allow-web-protocols \
+  --cloud-init-user-data="$(cat docker/cloud-init.yaml)"
+```
+
+Then wait for it:
+
+```bash
+evroc compute virtualmachine get fyelan-game | grep -E 'Ready|VirtualMachineStatus|publicIp'
+```
+
+`Ready: True` **and** `VirtualMachineStatus: Running`. Cloud-init then installs Docker in the
+background; the first boot takes a minute or two.
+
+> Skipping `--security-group` entirely means **all traffic is dropped**, including SSH. If the VM
+> was created without the four groups above, recreate it — there is no partial fix worth doing.
+
+## 5. Deploy
+
+```bash
+ssh ubuntu@play.fyelan.com          # the cloud-init key is already authorised
+docker --version && docker compose version   # if this says "permission denied", log in again
+                                             # (cloud-init added ubuntu to the docker group)
+
+git clone --depth 1 --branch feature/game-platform https://github.com/Joe2010x/Fyelan.git
+cd Fyelan/docker
+cp .env.example .env
+vi .env      # GAME_IMAGE: newest tag from the Image run summary; ALLOWED_ORIGINS already correct
+docker compose up -d
+docker compose ps
+docker compose logs -f caddy        # watch it obtain the certificate
+```
+
+Caddy needs 10–30 seconds and a correct A record. When it works the log shows
+`certificate obtained successfully` and `serving initial configuration`.
+
+## 6. Verify from the Mac
+
+```bash
+curl -sS https://play.fyelan.com/healthz                     # {"ok":true,...}
+curl -sS https://play.fyelan.com/catalogue | head -c 200      # {"games":[{"id":"mastermind",...}
+curl -sS -X POST https://play.fyelan.com/rooms               # {"code":"XXXXX"}
+```
+
+Then the real one: open `https://fyelan.com/r/<code>` in **two different browsers** (a normal
+window and a private window — two tabs share `localStorage` and the second one supersedes the
+first), join with two names, and play a round.
+
+The site only reaches the runtime once the Worker knows the URL: `wrangler.jsonc` already sets
+`vars.PLAY_URL = "https://play.fyelan.com"`, so deploying the Worker (merge to `main`, or
+`npx wrangler deploy`) is enough. Preview deployments deliberately have no `PLAY_URL` and fall back
+to their own origin.
+
+## 7. Updating the deployment
+
+```bash
+# on the Mac: push, let the Image workflow publish a new tag
+ssh ubuntu@play.fyelan.com
+cd Fyelan && git pull
+cd docker && vi .env        # new GAME_IMAGE tag
+docker compose pull && docker compose up -d
+docker image prune -f
+```
+
+## 8. Cost and teardown
+
+The credit covers 30 days. A `a1a.s` VM plus a boot disk runs for as long as it exists, whether or
+not anyone is playing, so tear it down when the experiment is over:
+
+```bash
+evroc compute virtualmachine delete fyelan-game
+evroc compute disk delete fyelan-game-boot
+evroc networking publicip delete fyelan-game-ip
+```
+
+Also remove the DNS record. Rooms are in memory, so nothing is lost that was not already gone.
+
+## 9. Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `ssh: connect … Connection refused` right after creating the VM | sshd has not started yet; cloud-init is still running | wait 30–60 s, then `cloud-init status --wait` once inside |
+| `nc -z` says 22/80/443 are open but `curl` gets `Connection reset` | the public IP answers the handshake for allowed ports even when nothing listens | trust an application-level check (`curl`), never a port probe (P27) |
+| a manual WebSocket test returns `404` | `curl` negotiated HTTP/2, where `Upgrade` means nothing | add `--http1.1`; with the right `Origin` it answers `101` (P28) |
+| `curl: Could not resolve host` just after adding the record | the resolver cached the earlier NXDOMAIN | check with `dig @1.1.1.1`, test with `curl --resolve play.fyelan.com:443:<ip>` |
+| `ssh: connect … Connection refused` | no security group / VM not running | check the four `--security-group` flags, `evroc compute virtualmachine get` |
+| `permission denied (publickey)` | wrong key, or the VM was made with a different one | the key is fixed at creation; recreate the VM with `~/.ssh/id_ed25519.pub` |
+| Caddy: `no such host` | A record missing or not propagated | `dig +short play.fyelan.com` |
+| Caddy: timeout during the ACME challenge | TCP 80 blocked, or Cloudflare proxy is on | use the DNS-only (grey cloud) record; confirm `default-allow-web-protocols` |
+| `pull access denied … fyelan-game` | the package went private again | step 1, then `docker login` on the VM |
+| `error: required variable GAME_IMAGE is missing` | no `docker/.env` next to `compose.yaml` | `cp .env.example .env` in `docker/` |
+| Room page loads but has no colours | `/catalogue` blocked, or the Worker has no `PLAY_URL` | check `curl https://play.fyelan.com/catalogue`, then redeploy the Worker |
+| Handshake fails with 403 in devtools | `ALLOWED_ORIGINS` missing the page origin | the browser's `Origin` is `https://fyelan.com`, not the runtime host |
+| Container restarts in a loop | `read_only` root and something wants to write | `docker compose logs game`; the runtime only needs `/tmp` |
+
+## 10. Acceptance (step 5b)
+
+Verified on 2026-12-06 against the live deployment:
+
+- [x] `https://play.fyelan.com/healthz` answers with a valid certificate (Let's Encrypt, to 2027-03-06)
+- [x] `POST /rooms` over HTTPS returns a code (`{"code":"LQLDC"}`)
+- [x] `docker compose ps` reports `game` healthy and `caddy` up, both `restart: unless-stopped`
+- [x] the runtime publishes no host port: `game` shows only `8080/tcp`
+- [x] a WebSocket upgrade over TLS with `Origin: https://fyelan.com` returns `101 Switching Protocols`
+- [x] the same upgrade with `Origin: https://evil.test` returns `403` (P24 holds in production)
+- [x] a full two-player round runs inside the compose network (L6 smoke, `ok`)
+- [ ] two browsers join the same room and finish a round — needs two human browsers
+- [ ] `sudo reboot` → both containers come back on their own (rooms are in-memory, so an in-flight
+      match is lost — accepted until step 6)
+- [ ] `fyelan.com/r/<code>` works end to end — blocked on merging this branch and deploying the
+      Worker, which is where `PLAY_URL` lives

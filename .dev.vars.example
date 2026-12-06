@@ -2,3 +2,6 @@
 BETTER_AUTH_SECRET=replace-with-at-least-32-random-characters
 BETTER_AUTH_URL=http://localhost:8787
 BETTER_AUTH_TRUSTED_ORIGINS=http://localhost:8787,http://127.0.0.1:8787,http://fyelan.com
+
+# Where the gameplay runtime listens. Leave it out and the room page talks to its own origin.
+PLAY_URL=http://localhost:8123

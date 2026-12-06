@@ -1,0 +1,65 @@
+# Runs on the evroc VM (step 5b). See docs/deploy-evroc.md for the whole sequence.
+#
+#   cd docker && cp .env.example .env && vi .env
+#   docker compose up -d
+#
+# Two services:
+#   caddy — terminates TLS for play.fyelan.com on 80/443, the only thing exposed to the internet;
+#   game  — the runtime image, reachable only from the compose network as `game:8080`.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - game
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  game:
+    image: ${GAME_IMAGE:?set GAME_IMAGE in docker/.env}
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      # Where the runtime itself is reachable.
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in docker/.env}
+      # Where the *pages* are served from — the browser sends this as `Origin` when it opens the
+      # socket and fetches /catalogue across origins. Omitting it rejects every real browser.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in docker/.env}
+    # No `ports:` here on purpose — the runtime must not be reachable except through Caddy.
+    expose:
+      - "8080"
+
+    # The same hardening the CI containment check asserts (docker/Dockerfile, P23).
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz')
+          .then((response) => process.exit(response.ok ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  caddy_data:
+  caddy_config:

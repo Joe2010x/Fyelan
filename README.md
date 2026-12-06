@@ -11,6 +11,24 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 - `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
 - `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
+- `/docs` — internal engineering docs (not served publicly): `promptplay-platform.md` (design of the game platform) and `engineering-notes.md` (decisions, pitfalls, per-step acceptance checklists).
+
+## Game runtime (PromptPlay)
+
+The portable gameplay server lives in `game/` and is started with `npm run game` (honours `PORT`,
+`HOST`, `PUBLIC_ORIGIN`). It speaks plain HTTP plus one WebSocket per room:
+
+- `POST /rooms` → `{ code }`, `GET /rooms/<code>` → public snapshot, `GET /catalogue` → the UI
+  description the room page renders from, `GET /healthz` → liveness;
+- `WS /r/<code>` → `join` / `hello` / `guess` / `leave`, broadcast as `state` frames.
+
+The site side is `r/index.html` + `scripts/room.js`; the Worker routes `/r/<code>` and
+`/api/play/config` (see `run_worker_first` in `wrangler.jsonc`). Set `PLAY_URL` to point the page at
+a runtime on another host. `npm run smoke:worker` boots `wrangler dev` and checks that routing;
+`npm run play -- --demo` plays a scripted match in the terminal.
+
+Design and decisions: `docs/promptplay-platform.md` (what and why) and `docs/engineering-notes.md`
+(decisions D1–D14, pitfalls, per-step acceptance checklists).
 
 ## Account API (setup in progress)
 

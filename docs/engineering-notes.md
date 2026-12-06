@@ -1,0 +1,492 @@
+# Engineering notes — decisions, pitfalls, acceptance
+
+**Purpose:** the operating manual for the PromptPlay work. `docs/promptplay-platform.md`
+answers *what we are building and why*; this file answers *how it is built, what has already
+bitten us, and how to accept a step* — so a new session (or a different task) can pick the work
+up without rediscovering anything.
+
+Keep it short, factual and current. When a decision changes, edit the row instead of appending
+a second opinion.
+
+---
+
+## 0. How to resume after a context switch
+
+Run this before writing any code:
+
+```bash
+git status --short --branch      # expect: clean, on feature/game-platform
+git log --oneline -5             # what was the last accepted step?
+npm test                         # must be green BEFORE touching anything
+```
+
+Then read, in this order:
+
+1. this file — §2 for the state, §3 for the decisions that constrain new work;
+2. `docs/promptplay-platform.md` §4–§8 for the rules/protocol contract;
+3. §5 below for the acceptance checklist of the step you are about to do.
+
+Rules of engagement:
+
+- one step = one commit, and the commit only lands when `npm test` is green;
+- update the `Status` column in `docs/promptplay-platform.md` §12 and §2 here in the same commit;
+- if a new pitfall is found, add it to §4 with symptom → cause → fix, in the same commit.
+
+## 1. Repository map (what lives where, and why)
+
+| Path | Role | Served publicly? |
+| --- | --- | --- |
+| `index.html`, `joe/`, `privacy/`, `account/`, `r/`, `styles/`, `scripts/` | the static multi-page site, no bundler; `r/index.html` + `scripts/room.js` are the room client | yes |
+| `src/index.js`, `src/auth.js` | Worker entry: `/api/auth/*` → Better Auth, everything else → assets | no (`/src/`) |
+| `database/schema/*.sql` | D1 migrations (Better Auth tables) | no (`/database/`) |
+| `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
+| `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
+| `docs/` | `promptplay-platform.md` (design), `engineering-notes.md` (this file), `deploy-evroc.md` (the VM runbook) | no (`/docs/`) |
+| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport), `containment.js` (L5 self-proof) | no (`/game/`) |
+| `game/package.json` | the runtime's own dependency set — only `ws` (D15) | no |
+| `docker/` | `Dockerfile` (the runtime image) + `compose.yaml` (what runs on the VM) | no (`/docker/`) |
+| `.github/workflows/` | `tests.yml` (npm test + demo), `image.yml` (build → L5 → L6 → push GHCR) | no (`/.github/`) |
+| `scripts/smoke-container.js` | L6: plays a match against a running container with Node's built-in `WebSocket` | yes, like the other scripts |
+| `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
+| `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
+
+## 2. Current state
+
+**Branch** `feature/game-platform`, forked from `feature/user-management` (the runtime needs
+Better Auth sessions, and that branch is not merged yet). Pushed to
+`origin/feature/game-platform` at `d4f60ad`; no pull request opened yet.
+
+| Step | State | Commit |
+| --- | --- | --- |
+| 0 — design + branch | **accepted** | `7b21bf9` |
+| 0b — machine limits, CI-first image build | **accepted** | `db24520` |
+| 0c — this file: decisions, pitfalls, acceptance | **accepted** | see `git log docs/engineering-notes.md` |
+| 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
+| 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
+| 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
+| 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
+| 5a — runtime image, L5 containment, L6 smoke, GHCR push | **accepted** | see `git log -- docker/Dockerfile` |
+| 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
+| 6–7 | not started | — |
+
+**Live:** `https://play.fyelan.com` (Caddy → runtime) on VM `fyelan-game`, public IP
+`194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:3c68b912aadf`. Verified over the public
+internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket upgrade with
+`Origin: https://fyelan.com`, a `403` for a foreign origin, and a two-player round in the compose
+network.
+
+`fyelan.com/r/<code>` still returns 404 on purpose of sequencing: production serves `main`, so the
+room page, `/api/play/config` and `PLAY_URL` only exist once this branch is merged and the Worker
+is deployed.
+
+Verified on the dev machine: `npm test` → **110 tests pass** (9 site + 101 runtime/config, ~1.5 s);
+`npm run play -- --demo` exits 0; `npm run game` serves `/healthz`; `npm run smoke:worker` passes.
+`node v26.14.0`. CI runs all of it on every push and PR.
+
+Not runnable on this machine by design: the image build, the L5 check inside the container and the
+L6 smoke. They run in `.github/workflows/image.yml` (D13/P8) — the local substitute for L6 is
+`node scripts/smoke-container.js <url>` pointed at `npm run game`, which does pass.
+
+Registry state: `ghcr.io/joe2010x/fyelan-game` is **public**; an anonymous token followed by a tag
+listing returns `200` with five tags (P26 explains why the naive `curl` says otherwise).
+
+The Worker's `/r/<code>` rewrite is verified locally as well: `npm run smoke:worker` boots
+`wrangler dev` (workerd ships with wrangler and *is* installed here) and checks the room link, the
+trailing-slash form, `/api/play/config`, and that an untouched page still serves.
+
+`docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
+it did before this branch.
+
+## 3. Decisions
+
+Each row records the choice **and the consequence** — the consequence is what future work has
+to respect.
+
+| # | Decision | Consequence (what must stay true) |
+| --- | --- | --- |
+| D1 | The game runtime is a **separate portable Node container**, not Cloudflare Durable Objects. | No DO / KV / R2 / Queues for room state. Rooms live in memory + snapshots. The Worker never implements game logic. |
+| D2 | The runtime may depend on exactly **three external contracts**: `SESSION_VERIFY_URL`, `DATABASE_URL`, `PUBLIC_ORIGIN`. | Never `import` a cloud SDK. Migration to another host is an env-var change. |
+| D3 | A game is a **directory** (`manifest.json` + `engine.js` + `ui.json`), not code inside the server. | Adding a game must not require editing `game/server.js`, a migration, or a redeploy of the transport. |
+| D4 | `engine.view(state, viewerId)` is the **only** place that redacts server-only state. | The secret never crosses the wire. Any new field is safe by default. L2 asserts this. |
+| D5 | Isolation is **tiered**: built-in (in-process) → declarative JSON (in-process) → authored/LLM code (own hardened container). | The Vultre hardening set is used for tier 3 only; do not pay container startup for trusted games. |
+| D6 | Time is **injected**: `tick(room, now)`, `applyMove(state, { …, now })`, seeded `rng`. | No `Date.now()` / `Math.random()` inside rules or room code. Tests assert time jumps instead of sleeping. |
+| D7 | A match is **bounded**: win, `maxAttempts` (10), or `matchSeconds` (300); then `rematchSeconds` (5) auto-starts the next one. | There is no unbounded match. Manual reset does not exist. |
+| D8 | Identity is a server-issued **`playerId` + `token`**, never the display name. | A move is attributed by socket. Reconnect with the token resumes attempts and wins. |
+| D9 | Presence: `online → disconnected` (grace 30 s, state kept) `→ left`; host passes to the earliest-joined online player; empty room dies after `ROOM_TTL` (30 min). | Disconnecting is not leaving. The player list shows disconnected players. |
+| D10 | Transport is **one WebSocket with JSON frames** (`ws@8`, the only runtime dependency added so far), client is a reducer keyed by `version`. | Adds a dependency. Frames are capped (2 KB) and rate-limited (5 moves/s). SSE stays the fallback if `ws` becomes a problem. |
+| D11 | First game mode is **race** (same secret, first to finish wins); `Room.mode` exists for turn-based later. | Do not hard-code race semantics into transport or presence. |
+| D12 | Runtime storage starts as **SQLite behind `store.js`**. | Nothing outside `store.js` may know the DB engine. Postgres later is a driver swap. |
+| D13 | Container images are built **in GitHub Actions and pushed to GHCR**; the dev machine never runs Docker. | `docker/Dockerfile` must build on `ubuntu-latest` with no host-specific steps. L5/L6 run in CI. |
+| D14 | Guests may play (anonymous token); an account only adds persistence. | Joining must never require the auth API to be reachable. |
+| D15 | The image builds from **`game/package.json`** (only `ws`), not the root package. | Two lockfiles exist; the `ws` version must match the root one, and `tests/workflow.test.js` fails if it drifts. The runtime never ships `better-auth`. |
+| D16 | The GHCR package is **public** so the VM can pull without credentials. *(Temporary — revisit before launch.)* | The image holds no secrets and the runtime refuses credential-looking env vars. The improvement is a private package plus a `read:packages` token on the server; tracked in §7. |
+| D17 | `ALLOWED_ORIGINS` lists **where the pages live** (`fyelan.com`), not where the runtime lives. | A browser on `fyelan.com` sends `Origin: https://fyelan.com` to `play.fyelan.com`. Listing only the runtime host rejects every real client (P24). `tests/workflow.test.js` guards the compose file. |
+
+## 4. Pitfalls
+
+Format: **symptom → cause → fix**. Everything here was either hit for real or read out of the
+provider docs; nothing is speculative.
+
+### 4.1 Repository and Cloudflare
+
+**P1 — every file in the repository is a public static asset.**
+`wrangler.jsonc` sets `assets.directory: "."`, so *every* file is downloadable unless excluded.
+`/src/`, `/tests/`, `/database/`, `/docs/` are covered by `.assetsignore`; `game/`, `games/`,
+`docker/` are reserved there in advance.
+*Verify:* `curl -sI https://fyelan.com/docs/engineering-notes.md | head -1` → expect `404`.
+Note that on `main` this is trivially true (the file does not exist there); the meaningful check
+is on a **preview build of this branch** (see P16), where the file exists but must still 404.
+*When adding a directory that must stay private, add it to `.assetsignore` in the same commit.*
+
+**P2 — the room link `/r/<code>` returns 404.**
+The homepage already promises `fyelan.com/r/k9x2`, but `run_worker_first` only listed `/api/*`
+and a static site has no file at `/r/k9x2`.
+*Fix:* `"run_worker_first": ["/api/*", "/r/*"]`, and the Worker rewrites `/r/…` to `/r/` before
+asking the asset handler.
+*Resolved in step 4*, and guarded twice: `tests/workflow.test.js` reads the config, and
+`npm run smoke:worker` boots `wrangler dev` and fetches the link for real.
+
+**P3 — `require()` of an ES module fails.**
+`package.json` has no `"type": "module"`, and `npm test` uses CommonJS `require`. Anything
+imported by a test must be CommonJS (`module.exports`).
+*Fix:* `game/*.js` and `games/*/engine.js` are CommonJS; `src/index.js` stays ESM (wrangler
+bundles it) and must never import the game runtime. Mixing gives `ERR_REQUIRE_ESM`.
+
+**P4 — a new test file is silently not run.**
+`npm test` is `node --test tests/*.test.js` — a flat glob.
+*Fix:* keep test files directly in `tests/` (`tests/game-rules.test.js`), not a subdirectory.
+
+**P5 — SQL ends up in the wrong folder.**
+Two candidate directories exist: `migrations/` (present, empty, unused) and
+`database/schema/` (the real `migrations_dir` of the D1 binding).
+*Fix:* always add migrations to `database/schema/NNNN_name.sql`.
+
+**P6 — preview deploy has an empty or missing database.**
+Cloudflare Worker Previews use the isolated `fyelan-auth-preview` D1, not production.
+*Fix:* `npm run db:migrate:preview`, and keep `previews.vars.BETTER_AUTH_URL` equal to the real
+preview URL. A mismatch shows up as a 503 "Authentication database is not configured." from
+`src/index.js`, or as broken sign-in.
+*Live defect:* `wrangler.jsonc` used to pin `previews.vars.BETTER_AUTH_URL` to the
+`feature-user-management` preview, so every other branch's preview inherited that host and its
+cookies/redirect mismatched.
+*Resolved in step 4* for this branch (it now names `feature-game-platform-fyelan.aijo26se.workers.dev`).
+The rule stands: **when a new preview alias is created, update `previews.vars` in the same commit**,
+and `tests/workflow.test.js` fails if the preview URL is ever equal to the production one.
+
+**P7 — secrets leak or the session breaks.**
+`.dev.vars` is gitignored; never paste its contents into a commit, a log, or a browser file.
+`BETTER_AUTH_SECRET` must be at least 32 random characters. Browser code must never read it.
+
+### 4.2 The development machine
+
+**P8 — this Mac cannot run containers.**
+`iMac13,2` (2012), `i7-3770`, OpenCore Legacy Patcher macOS 15.3.2: no brew install, OrbStack is
+Apple-Silicon-only, Docker Desktop is unreliable. Details in `promptplay-platform.md` §14.
+*Fix:* images are built in GitHub Actions → GHCR; the local loop is `node` only. Any step that
+assumes local Docker is a design bug, not a setup problem.
+
+**P9 — modern binaries may refuse this hardware.**
+Pre-2013 CPUs lack AVX2, and installers that check `hw.model` see an unsupported iMac.
+*Fix:* prefer single-binary distribution (`curl … | bash`) or a runtime that already works
+(`node v26.14.0` does). Do not introduce tooling that needs a package manager on the dev box.
+
+### 4.3 evroc
+
+**P10 — the VM is unreachable after creation.**
+Without `--security-group` the VM firewall **drops all traffic** (evroc docs, verbatim), including
+SSH — there is no partial fix, the VM has to be recreated.
+*Fix:* pass `default-allow-ssh`, `default-allow-egress`, `default-allow-intra-vpc` and
+`default-allow-web-protocols`.
+*Checked on this project:* `default-allow-web-protocols` already allows ingress **TCP 80 and 443**
+(v4 and v6), so no custom security group is needed for Caddy. Verify with
+`evroc networking securitygroup get default-allow-web-protocols`.
+
+**P11 — `virtualmachine create` rejects the call.**
+`--subnet` is required and must be in the same zone; zones are `a|b|c` (short for
+`se-sto-a|b|c`); `--disk` and `--boot-from` are required, so a boot disk must exist first.
+*Fix:* `evroc compute disk create <name> --zone=a --image=ubuntu.24-04.1`, then the VM, then
+attach a public IP object.
+
+**P12 — assumed platform services do not exist.**
+evroc offers compute, S3-compatible object storage, file store, an L4 load balancer, IAM and
+hosted inference — **no** managed container registry, **no** managed Kubernetes, **no** managed
+Postgres. Self-managed K8s exists only via Cluster API / CSI.
+*Fix:* GHCR for images, one VM + `docker compose` for the runtime, SQLite for data (D12).
+
+**P13 — waiting for an API token that does not exist.**
+evroc user authentication is email + password (+ MFA), not "user API tokens"; the CLI stores a
+session in `~/.evroc/config.yaml`. Non-interactive use (CI) requires a **service account
+credential** (`evroc iam serviceaccount credential create`).
+*Fix:* local work uses `evroc login`; only automated deployment needs a service account, kept in
+GitHub Secrets. Nobody has to hand a token to anyone.
+
+**P14 — the credit is not applied.**
+The 30-day credit must be redeemed in the console (Billing → redeem a credit code) before
+resources start being billable.
+
+**P15 — installing the CLI with a package manager.**
+Not needed and not possible here: `curl -fsSL https://docs.evroc.com/install.sh | bash` handles
+`darwin_amd64` and writes the binary to `/usr/local/bin`.
+
+### 4.4 Do not inherit these from the old projects
+
+| From | Trap | What we do instead |
+| --- | --- | --- |
+| `Master-mind-backend` | identity = display name → impersonation | `playerId` + `token` (D8) |
+| `Master-mind-backend` | unbounded match + manual `Reset` | three exit conditions + auto rematch (D7) |
+| `Master-mind-backend` | `static List<Game>`, lost on restart | in-memory + snapshot to `DATABASE_URL` |
+| `Master-mind-backend` | `AllowAnyOrigin` CORS | `Origin` allow-list on the WS upgrade |
+| `Master-mind-frontend` | polls `Status` every 2 s, misses events | server push over one socket (D10) |
+| `Master-mind-frontend` | CRA + `react-beautiful-dnd` (archived, dead on React 19) | plain DOM on the existing static site |
+| `Master-mind-frontend` | base URL hard-coded to a LAN IP | `playUrl` from one config value |
+| `VultreAgentRuntime` | `--network none`, 20 s batch lifetime | `--internal` network + idle TTL; hardening kept for tier 3 (D5) |
+
+### 4.5 Previews and CI
+
+**P16 — pushing a branch does not create a preview.**
+`git push` uploads code only; there is no GitHub-connected Worker build. The existing preview at
+`feature-user-management-fyelan.aijo26se.workers.dev` was produced by hand.
+*Fact:* the `previews` section of `wrangler.jsonc` is consumed by
+`npx wrangler versions upload --preview-alias <name>`, which creates
+`https://<name>-fyelan.<subdomain>.workers.dev`.
+*Consequence:* step 4 acceptance must name the command that produced the URL it was checked on,
+otherwise "it works on the preview" is unverifiable. Pushing still matters — it is what a
+reviewer and CI act on.
+
+**P17 — a workflow file that is not valid YAML fails in 0 seconds.**
+Symptom: the Actions run shows `X … 0s`, `gh run view` shows no steps, and GitHub says "This run
+likely failed because of a workflow file issue".
+Cause: `.github/workflows/*.yml` is YAML. A JavaScript-style header (`/** … */`, copied by habit
+from the source files in this repo) makes the whole document unparseable.
+*Fix:* use `#` comments, and parse the file before pushing:
+`ruby -ryaml -e 'YAML.load_file(".github/workflows/tests.yml")'`.
+`npm test` says nothing about YAML, so this is invisible locally.
+
+**P18 — Actions action versions drift.**
+`actions/checkout@v4` and `actions/setup-node@v4` emit a "Node.js 20 is deprecated" warning (the
+runner forces them onto Node 24). Latest releases are `v7`. Bump both next time the workflow is
+touched, and check with `gh api repos/actions/<name>/releases/latest --jq .tag_name` rather than
+guessing.
+
+### 4.6 Transport code
+
+**P19 — an unhandled `error` event on a socket kills the runtime.**
+Symptom: the test file passes every case, then the runner reports
+*A resource generated asynchronous activity after the test ended… "RangeError: Max payload size
+exceeded"* — or, in production, the process exits.
+Cause: `ws` rejects a frame larger than `maxPayload` by emitting `error` on that socket and closing
+with `1009`. An `error` event with no listener is rethrown by Node.
+*Fix:* always `ws.on("error", () => {})` (or log) on every accepted socket. A misbehaving client
+must lose its own connection and nothing else. The same applies to `http.on("error")` for the
+server socket, and to any promise nobody awaits.
+
+**P20 — the frame-size guard is not the one that fires.**
+`WebSocketServer({ maxPayload })` closes oversized frames before the `message` handler runs, so an
+explicit `if (data.length > MAX_BYTES)` check is defence in depth, not the primary guard.
+Keep both, but do not expect the `message` handler to be reached for a huge frame.
+
+**P21 — every `/r/…` path serves the room page, deliberately.**
+`/r/TOOLONGCODE` returns 200 with the room page; the page then finds no valid code and offers to
+create a room. This is a product decision, not a routing bug: a broken shared link should land
+somewhere useful instead of on a 404. Do not "fix" it into a 404 without changing the page too.
+
+**P22 — an npm "install scripts not approved" warning does not mean the binary is missing.**
+Wrangler's log printed `npm warn install-scripts workerd@… (postinstall: node install.js)` and the
+warning is easy to read as "workerd never downloaded, `wrangler dev` cannot run".
+Reality on this machine: `node_modules/@cloudflare/workerd-darwin-64/bin/workerd` was present
+(159 MB) and `wrangler dev` booted fine.
+*Rule:* before writing a limitation into the docs, check the artifact
+(`ls node_modules/@cloudflare/workerd-*/bin`) or run the command — a warning is not a fact.
+
+**P23 — `access("/", W_OK)` cannot detect a read-only root.**
+Symptom: a containment check "passes" with the hardening removed, so it is testing nothing.
+Cause: `/` is owned by root with mode 0755, so an unprivileged uid fails `W_OK` on a **writable**
+filesystem too. The probe answers "not writable" either way.
+*Fix:* read the mount flags (`/proc/mounts`, second field `/,` fourth field contains `ro`), and
+treat "cannot determine" as a failure. Ship a **negative control** next to the positive one: in CI
+the same check runs without `--read-only` and must exit non-zero, otherwise the check is theatre.
+
+**P24 — the Origin allow-list is about the pages, not the runtime.**
+Symptom: every browser handshake is refused with 403 while `curl` and the test suite pass — because
+neither of those sends an `Origin` header at all.
+Cause: the room page is served from `https://fyelan.com` and connects to `wss://play.fyelan.com`,
+so the browser sends `Origin: https://fyelan.com`. Configuring the runtime with only its own host
+(`PUBLIC_ORIGIN=https://play.fyelan.com`) leaves the list missing the origin that actually arrives.
+*Fix:* put the site origins in `ALLOWED_ORIGINS` (D17). Guarded by `tests/workflow.test.js` (the
+compose file must pass it) and by a server test that reproduces the production shape.
+*Lesson:* an allow-list that is only ever exercised by requests **without** the header passes its
+tests while rejecting all real traffic.
+
+**P25 — a fixed `sleep()` in a socket test is a flake waiting to happen.**
+Symptom: `npm test` passes three times, then fails once in CI on a test with a bare assertion.
+Cause: `await sleep(50)` after `socket.close()` assumes the server processes the close within 50 ms.
+On a loaded runner it does not, so the reconnect races the disconnect.
+*Fix:* wait for an observable **state**, never for time — `/healthz` reports live connections, so
+the test polls until `connections === 0` and then asserts it. The same rule that makes `tick(room,
+now)` testable (D6) applies to the transport: if a behaviour is worth asserting, it is worth
+exposing a fact to poll.
+
+**P26 — GHCR answers `401` to an unauthenticated `/v2/…` request even for public packages.**
+Symptom: the package shows **Public** in GitHub's UI, yet
+`curl -o /dev/null -w '%{http_code}' https://ghcr.io/v2/<owner>/<name>/tags/list` prints `401`, so
+the "check" declares it private and sends everyone chasing a non-problem.
+Cause: the registry is token-gated for every client. The flow is: request an anonymous token from
+`https://ghcr.io/token?service=ghcr.io&scope=repository:<owner>/<name>:pull`, then send it as a
+bearer token. A bare request proves nothing about visibility.
+*Fix:* do the two-step flow (`docs/deploy-evroc.md` §1 has a copy-paste version); `200` plus a tag
+list is what public means, and the real proof is `docker pull` without a login.
+*Lesson:* a verification that returns the same answer in both states is worse than none — it
+manufactures confidence. Check what the runtime actually does, not what a proxy endpoint says.
+
+**P27 — a port probe is not a service check, and "Connection refused" right after boot means "wait".**
+Two separate traps, both seen during the step 5b deploy:
+- `ssh` immediately after `virtualmachine create` prints **Connection refused**. That is not a
+  firewall problem (a dropped packet times out instead); sshd simply is not up yet. Wait 30–60 s,
+  then `cloud-init status --wait`.
+- `nc -z 194.14.81.212 80` reports **open** while nothing listens on 80 at all; the same second,
+  `curl` gets `Connection reset by peer`. evroc's public IP answers the TCP handshake for ports the
+  security group allows, whether or not a process is behind it.
+*Fix:* trust an application-level answer (`curl -o /dev/null -w '%{http_code}'`) and read the
+container's own `health` status; treat any bare port probe as a hint at most.
+
+**P28 — a WebSocket upgrade needs HTTP/1.1, so an h2 test looks like a routing bug.**
+Symptom: a manual handshake test returns `404` for a room that clearly exists.
+Cause: `curl` negotiated HTTP/2 by default; `Connection: Upgrade` / `Upgrade: websocket` have no
+meaning in h2, so the request took the ordinary HTTP route and hit the runtime's 404.
+*Fix:* `--http1.1` on the probe (`101 Switching Protocols`), and remember that the same request
+without `--http1.1` still exercises the `Origin` check — which is how the `403` for a foreign
+origin was confirmed in production.
+
+**P29 — `new URL(req.url)` in a handler is a remote crash.**
+Symptom (live, minutes after the port opened):
+`TypeError: Invalid URL … input: '//%2e%2e%2f%2eenv' … at Server.<anonymous> (game/server.js:305)`.
+The process exits, Docker restarts the container, and **every room is lost** — from one
+unauthenticated request.
+Cause: a scanner sent an encoded `../.env` probe. `new URL("//%2e%2e%2f%2eenv", base)` raises
+`ERR_INVALID_URL`, the handler is `async` so the throw became an unhandled rejection, and Node
+treats that as fatal.
+*Fix (three layers, all cheap):*
+1. parse defensively — `safeUrl()` returns `null` and the caller answers `400`;
+2. wrap the request handler so a throw becomes a `500`, never an exit;
+3. wrap the WebSocket frame dispatcher so a bad frame costs one socket, not the process.
+*Lesson:* the internet starts probing a new port within minutes, so treat **every** byte that
+arrives from a socket as hostile. Any parser that can throw (`new URL`, `JSON.parse`,
+`structuredClone` on odd input) needs a boundary around it. The regression tests replay the exact
+path with a raw socket, because normal clients normalise it away and never reproduce the crash.
+
+## 5. Acceptance checklists
+
+A step is accepted only when **every box is ticked and the command was actually run**. Copy the
+list into the commit message or the PR description so the next session can see what was proven.
+
+### Step 1 — Mastermind engine (pure, no IO)
+
+- [x] `games/mastermind/manifest.json` loads, declares `runtime: 1`, `slots: 4`, `colors: 6`
+- [x] `game/registry.js` **refuses** a manifest with an unknown `runtime` version (test)
+- [x] scoring: 4 exact / all wrong / **repeated colours** `[1,1,2,3]` vs `[1,2,1,1]` → 1 exact, 2 misplaced
+- [x] reject: wrong slot count, colour out of range, repeats when disabled, move after `finished`,
+      move after the deadline, guess by an exhausted player, guess by a non-player
+- [x] `view()` never exposes `secret` while playing (asserted on `JSON.stringify`), reveals it when over
+- [x] match ends on win, on `maxAttempts` (only when **every** player is spent), and on the deadline
+- [x] `applyMove` does not mutate its input (asserted by deep-comparing the state before/after)
+- [x] `npm test` green (43) · `npm run play -- --demo` plays two matches and exits 0
+- [x] `.github/workflows/tests.yml` runs `npm test` on push and pull request — green, run `47638083483` (22 s)
+
+### Step 2 — Room and presence (pure, clock-injected)
+
+- [x] join creates `playerId` + `token`; rejoining with a token resumes the same player
+- [x] a wrong token is refused (`bad_token`), a left player cannot resume (`player_gone`)
+- [x] duplicate names get a suffix and never exceed 10 chars; bad names are refused
+- [x] room is capped by `manifest.players.max` (`room_full`)
+- [x] `tick(room, t0 + 29_000)` after a disconnect → still `disconnected`; `t0 + 30_000` → `left`
+- [x] attempts and wins survive a disconnect/reconnect cycle
+- [x] host hand-off goes to the earliest-joined **online** player, immediately on leaving and after grace
+- [x] empty room → `idleSince` stamped once → dropped after `ROOM_TTL`, not before
+- [x] second connection with the same token → older connection comes back in `superseded`
+- [x] leaving retires the player from the running match (`finishReason: "abandoned"` when last out)
+- [x] a player joining mid-match is enlisted with a full attempt budget
+- [x] the next match starts by itself after `rematchSeconds`; wins carry over
+- [x] `tick` with the same clock is a no-op: same object back, no events
+- [x] the whole suite runs in ~0.37 s (proves nothing sleeps)
+
+### Step 3 — Transport
+
+- [x] `npm run game` serves `GET /healthz` → 200 and upgrades `/r/<code>`
+- [x] `POST /rooms` creates a room; `GET /rooms/<code>` returns its public snapshot; unknown → 404
+- [x] an `Origin` outside the allow-list is rejected on upgrade (403), unknown room → 404
+- [x] a frame over 2 KB closes the socket with `1009`
+- [x] more than 5 moves/s is rate-limited (`rate_limited`), not disconnected
+- [x] two clients end up on the same `version` after every move, and see each other's attempts
+- [x] a `hello` with a foreign token is rejected (`bad_token`)
+- [x] a second connection with the same token gets `superseded` and the first socket is closed `4001`
+- [x] `leave` is announced to the rest of the room
+- [x] a malformed frame returns `bad_frame` and leaves the socket usable
+- [x] a reconnect restores the attempt history and reports `presence: "online"`
+- [x] `/healthz` reports room and connection counts
+
+### Step 4 — Room page
+
+- [x] `run_worker_first` includes `/r/*`; `/r/AB12C` returns the room page — `npm run smoke:worker`
+- [x] `/api/play/config` answers `{ playUrl, gameId }`; the page falls back to its own origin
+- [x] the palette comes from `GET /catalogue` on the runtime, not a copy of `ui.json`
+- [x] every new UI string exists in `en`, `sv`, `no`, `zh-CN` (the i18n test now covers `r/index.html`)
+- [x] the frame reducer is exercised against the server's **real** frames, not fixtures
+- [x] identity is stored per room; a corrupt entry is ignored; `player_gone` clears it
+- [ ] two browser tabs complete a match with no page reload — needs a human in a real browser
+- [ ] closing a tab and reopening inside the grace window restores the attempt list — same
+
+### Step 5a — Image built in CI
+
+- [x] CI builds the image and pushes to GHCR with the commit SHA as a tag
+- [x] the image installs production dependencies only (`game/package.json`, `ws` alone) and runs as `65532`
+- [x] L5 containment passes inside the image: non-root, read-only root, no `docker.sock`, no credential-looking variables
+- [x] a **negative control** runs the same check without `--read-only` and requires it to fail
+- [x] L6 smoke: two standard `WebSocket` clients (Node's built-in, not our `ws`) join and exchange a guess
+- [x] `.dockerignore` keeps `.git`, `tests/`, `docs/`, `node_modules/` and `.dev.vars` out of the build context
+- [x] `npm test` green (110 tests), which is also where the Dockerfile/compose/ws-parity guards live
+
+### Step 5b — Running on evroc
+
+Verified on 2026-12-06 (details and the evidence in `docs/deploy-evroc.md` §10):
+
+- [x] VM reachable over 443 with a valid Let's Encrypt certificate (to 2027-03-06)
+- [x] `docker compose up -d` with `restart: unless-stopped`; both services up, `game` healthy
+- [x] the runtime publishes no host port — only Caddy is reachable
+- [x] `POST /rooms` over HTTPS returns a code; `/catalogue` carries the palette
+- [x] WebSocket upgrade returns `101` for `Origin: https://fyelan.com` and `403` for a foreign one
+- [x] a two-player round finishes inside the compose network
+- [ ] two human browsers in one room — needs a person in front of two browsers
+- [ ] `reboot` → both containers come back by themselves (in-flight matches are lost until step 6)
+
+### Steps 6–7
+
+Defined when reached; the contract they must satisfy is D3 (a new game needs no server change)
+and D5 (tier-3 code never runs in-process).
+
+## 6. Conventions
+
+| Area | Rule |
+| --- | --- |
+| commits | imperative, sentence case, no `feat:` prefix (matches `Add user accounts with Better Auth and D1`) |
+| commits | one step per commit; the tree must be green at every commit |
+| tests | `node --test`, CommonJS, flat in `tests/`, name the behaviour not the function |
+| code style | 2-space indent, double quotes in JS (matches `src/`, `scripts/`), no semicolon-free style debates |
+| dependencies | a new dependency needs a row in §3 explaining why, and must not require local Docker or brew |
+| docs | touch §2 here and §12 of the design doc in the same commit as the step |
+| secrets | `.dev.vars` never leaves the machine; no key in browser code; no key in a container env |
+
+## 7. Next action
+
+**Step 5b — the deploy itself**, which needs a human at the evroc console. The full sequence,
+including the DNS step and the teardown, is written out in `docs/deploy-evroc.md`.
+
+Open items to pick up later (none of them block the deploy):
+
+| # | Item | Why it matters |
+| --- | --- | --- |
+| 1 | Make the GHCR package private again and give the VM a `read:packages` token (D16) | public works today, but it is not a launch posture |
+| 2 | Room snapshots to `DATABASE_URL` (step 6) | a restart currently loses in-flight matches |
+| 3 | Rematch policy: automatic countdown vs host-only | `docs/promptplay-platform.md` §13 |
+| 4 | `play.fyelan.com` behind the Cloudflare proxy once the certificate exists | optional; DNS-only is fine |
+
+Product questions still open are tracked in `docs/promptplay-platform.md` §13.

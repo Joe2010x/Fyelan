@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Play a room — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="room.title">
+  <meta name="fyelan-description" content="room.description">
+  <meta name="description" content="Play a PromptPlay room with your friends.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/" class="btn btn-outline btn-sm" data-i18n="nav.home">Home</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section room-section">
+      <div class="container room-container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="room.eyebrow">PROMPTPLAY · LIVE ROOM</span>
+          <h1 class="section-title">
+            <span data-i18n="room.heading">Code Breaker</span>
+            <span class="room-code" id="room-code"></span>
+          </h1>
+          <p class="section-lead" data-i18n="room.lead">Everyone in the room races to crack the same hidden code.</p>
+        </div>
+
+        <p id="room-message" class="account-message" role="status" aria-live="polite"></p>
+
+        <section id="room-create" class="card account-form" hidden>
+          <h2 data-i18n="room.createTitle">No room code</h2>
+          <p class="section-lead" data-i18n="room.createLead">Create a room, then share the link with your friends.</p>
+          <button id="create-room" class="btn btn-primary" type="button" data-i18n="room.create">Create a room</button>
+        </section>
+
+        <section id="join-panel" class="card account-form" hidden>
+          <h2 data-i18n="room.joinTitle">Join this room</h2>
+          <form id="join-form">
+            <label>
+              <span data-i18n="room.nameLabel">Your name</span>
+              <input id="player-name" name="name" type="text" maxlength="10" autocomplete="nickname" required>
+            </label>
+            <button class="btn btn-primary" type="submit" data-i18n="room.join">Join</button>
+          </form>
+        </section>
+
+        <div id="game-panel" class="room-grid" hidden>
+          <section class="card room-board">
+            <div class="room-board-head">
+              <h2 data-i18n="room.attempts">Attempts</h2>
+              <span class="status-pill status-amber" id="attempts-left"></span>
+            </div>
+            <ol class="room-attempts" id="attempt-list"></ol>
+            <p class="section-lead" id="room-status" data-i18n="room.waiting">Waiting for the first guess…</p>
+            <div class="room-result" id="result-panel" hidden>
+              <p id="result-text"></p>
+              <p class="room-revealed" id="revealed"></p>
+            </div>
+          </section>
+
+          <section class="card room-input">
+            <h2 data-i18n="room.yourGuess">Your guess</h2>
+            <div class="room-slots" id="guess-slots"></div>
+            <div class="room-palette" id="palette" data-i18n-attr="aria-label:room.yourGuess"></div>
+            <div class="room-actions">
+              <button class="btn btn-primary" id="submit-guess" type="button" data-i18n="room.submit">Submit guess</button>
+              <button class="btn btn-outline" id="clear-guess" type="button" data-i18n="room.clear">Clear</button>
+            </div>
+          </section>
+
+          <section class="card room-players">
+            <h2 data-i18n="room.players">Players</h2>
+            <ul class="room-player-list" id="player-list"></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/room.js"></script>
+</body>
+</html>

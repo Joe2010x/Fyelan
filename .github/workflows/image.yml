@@ -1,0 +1,119 @@
+# Builds the runtime image, proves it is contained, plays a match against it, then pushes it.
+#
+# The development machine cannot run containers (engineering-notes P8), so this job is the only
+# place the image is ever built. `deploy` on the VM only pulls what this job pushed.
+name: Image
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Work out the image reference
+        id: meta
+        run: |
+          # GHCR requires a lowercase repository name; GitHub logins are case sensitive.
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=ghcr.io/${owner}/fyelan-game" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: docker build --file docker/Dockerfile --tag "$IMAGE:$TAG" .
+
+      - name: Show what ended up in the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker image inspect "$IMAGE:$TAG" \
+            --format 'size={{.Size}} user={{.Config.User}} entrypoint={{.Config.Cmd}}'
+          docker run --rm "$IMAGE:$TAG" ls -la /app /app/game
+
+      - name: Containment check inside the image (L5)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker run --rm \
+            --read-only \
+            --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777" \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --user 65532:65532 \
+            "$IMAGE:$TAG" node game/containment.js
+
+      - name: Containment check refuses a writable root
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          # Negative control: the same check must fail when the hardening is taken away.
+          if docker run --rm --cap-drop ALL --user 65532:65532 \
+            "$IMAGE:$TAG" node game/containment.js; then
+            echo "the containment check passed on a writable root, it is not checking anything"
+            exit 1
+          fi
+          echo "the check correctly refused a writable root filesystem"
+
+      - name: Smoke test the running container (L6)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker run --detach --name game \
+            --read-only \
+            --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777" \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --user 65532:65532 \
+            --publish 8080:8080 \
+            --env PORT=8080 \
+            "$IMAGE:$TAG"
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+
+          node scripts/smoke-container.js http://127.0.0.1:8080
+
+      - name: Container logs
+        if: always()
+        run: |
+          docker logs game || true
+          docker rm -f game || true
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker push "$IMAGE:$TAG"
+          echo "pushed $IMAGE:$TAG"
+          echo "deploy with: GAME_IMAGE=$IMAGE:$TAG PUBLIC_ORIGIN=https://... docker compose -f docker/compose.yaml up -d" >> "$GITHUB_STEP_SUMMARY"

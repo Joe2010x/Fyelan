@@ -1,0 +1,36 @@
+# Runs the test suite on every push and pull request.
+#
+# The local machine cannot run containers (docs/engineering-notes.md §4.2), so this is also
+# where container checks will live from step 5a on, on a runner that has Docker.
+name: Tests
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run tests
+        run: npm test
+
+      - name: Play a demo match (exercises the engine end to end)
+        run: npm run play -- --demo
