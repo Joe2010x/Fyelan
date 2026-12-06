@@ -83,6 +83,7 @@ Rules of engagement:
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
+| Gomoku — browser solo (rule-based AI, end-anytime, scoreboard) + turn-based room game | **ready (tests green)** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku`, `scripts/scoreboard.js` (D20) |
 | 6b — catalogue + sandboxes | not started | — |
 | 7 — PromptPlay (LLM authoring) | not started | — |
 
@@ -148,6 +149,8 @@ to respect.
 | D16 | The GHCR package is **public** so the VM can pull without credentials. *(Temporary — revisit before launch.)* | The image holds no secrets and the runtime refuses credential-looking env vars. The improvement is a private package plus a `read:packages` token on the server; tracked in §7. |
 | D17 | `ALLOWED_ORIGINS` lists **where the pages live** (`fyelan.com`), not where the runtime lives. | A browser on `fyelan.com` sends `Origin: https://fyelan.com` to `play.fyelan.com`. Listing only the runtime host rejects every real client (P24). `tests/workflow.test.js` guards the compose file. |
 | D18 | Built-in **fallback** games are packaged, pure and **browser-hosted** (`host: "browser"`, `runtime: "browser-1"`), listed in `scripts/games/catalog.js`; server room games keep `runtime: 1`. | A new browser game = a package under `scripts/games/<id>/` (manifest + pure `step(dt, rng)` engine + `mount()`) plus one catalogue entry — never an edit to shared code. These are what `/play` can still offer when the docker runtime and the LLM are down. `tests/game-catalog.test.js` keeps the catalogue and each engine's manifest from drifting. |
+| D19 | A **turn-based** room game keeps turn order inside its engine; the room stays game-agnostic. Mastermind-only manifest fields (`config.slots/colors`, `limits.maxAttempts`) are **optional** in `game/registry.js`. | Adding Gomoku touched no transport or room code — only the manifest validation was relaxed. An engine's `summary()` must still return `players[].attempts` (possibly `[]`) because `room.recordMatchEnd` reads it. |
+| D20 | The **scoreboard standard** is one shape for every game: `{ matches, players: [{ id, name, wins, played, winRate }] }`, in `scripts/scoreboard.js`. | Solo persists it in `localStorage` (`fyelan:score:<game>`); the room's `GET /rooms/<code>/board` already returns it (keyed `playerId`) and the client normalises it via `scoreboard.fromRoomBoard`. A future account profile aggregates by the same fields — do not invent a per-game result shape. |
 
 ## 4. Pitfalls
 
@@ -216,6 +219,15 @@ assumes local Docker is a design bug, not a setup problem.
 Pre-2013 CPUs lack AVX2, and installers that check `hw.model` see an unsupported iMac.
 *Fix:* prefer single-binary distribution (`curl … | bash`) or a runtime that already works
 (`node v26.14.0` does). Do not introduce tooling that needs a package manager on the dev box.
+
+**P34 — `npm run game` came up on a random port, so "create room" failed locally.**
+Symptom: clicking "Play with a friend" on `/gomoku` (or "Create a room" on `/r`) reported an error
+and created no room, even though the runtime was running.
+Cause: the standalone `listen()` defaulted to `PORT 0` (an ephemeral port), while `.dev.vars` sets
+`PLAY_URL=http://localhost:8123`, so `/api/play/config` pointed the page at a port nothing answered on.
+*Fix:* the `require.main` entry now defaults to `PORT 8123` (the container still sets `PORT=8080`).
+Run `npm run game` (8123) and `npx wrangler dev` (8787) together; `POST /rooms {gameId:"gomoku"}`
+then returns `{ code }`, proven live on 2026-12-06.
 
 ### 4.3 evroc
 

@@ -1,0 +1,7 @@
+{
+  "layout": "grid",
+  "size": 15,
+  "win": 5,
+  "black": { "label": "black", "color": "#141922" },
+  "white": { "label": "white", "color": "#f7f8fb" }
+}

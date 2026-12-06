@@ -15,7 +15,7 @@
   const grid = document.getElementById("play-grid");
   if (!catalog || !grid) return;
 
-  const icons = { mastermind: "🔐", dino: "🦖" };
+  const icons = { mastermind: "🔐", dino: "🦖", gomoku: "⚫" };
   const t = (key) => (i18n ? i18n.translate(document.documentElement.lang, key) : key);
 
   function labelled(tag, kind, key) {

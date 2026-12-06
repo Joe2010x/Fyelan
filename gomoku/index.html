@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gomoku — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="gomoku.title">
+  <meta name="description" content="A solo five-in-a-row board game with three difficulty levels, right in your browser.">
+  <meta name="fyelan-description" content="gomoku.description">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/play" data-i18n="nav.play" aria-current="page">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="gomoku">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="gomoku.eyebrow">PROMPTPLAY · SOLO BOARD</span>
+          <h1 class="section-title" data-i18n="gomoku.heading">Gomoku</h1>
+          <p class="section-lead" data-i18n="gomoku.lead">Place five stones in an unbroken line — row, column or diagonal — before the AI does.</p>
+        </div>
+
+        <div class="card gomoku-card">
+          <div class="gomoku-hud">
+            <span class="gomoku-side"><span class="gomoku-dot gomoku-dot--black" aria-hidden="true"></span><span data-i18n="gomoku.you">You</span></span>
+            <span class="gomoku-side"><span class="gomoku-dot gomoku-dot--white" aria-hidden="true"></span><span data-i18n="gomoku.ai">AI</span></span>
+          </div>
+
+          <div class="gomoku-difficulty" role="group" data-i18n-attr="aria-label:gomoku.difficulty">
+            <span class="gomoku-difficulty-label" data-i18n="gomoku.difficulty">Difficulty</span>
+            <button type="button" class="gomoku-diff" data-difficulty="easy" data-i18n="gomoku.easy" aria-pressed="false">Easy</button>
+            <button type="button" class="gomoku-diff" data-difficulty="medium" data-i18n="gomoku.medium" aria-pressed="true">Medium</button>
+            <button type="button" class="gomoku-diff" data-difficulty="hard" data-i18n="gomoku.hard" aria-pressed="false">Hard</button>
+          </div>
+
+          <div class="gomoku-stage" id="gomoku-stage">
+            <canvas id="gomoku-canvas" class="gomoku-canvas" role="img" data-i18n-attr="aria-label:gomoku.heading" aria-label="Gomoku"></canvas>
+
+            <div class="gomoku-overlay gomoku-guide" id="gomoku-guide">
+              <p class="gomoku-guide-title" data-i18n="gomoku.guideTitle">How to play</p>
+              <p class="gomoku-guide-body" data-i18n="gomoku.guideBody">Tap any intersection to place a stone. Line up five to win. Pick a difficulty to start.</p>
+            </div>
+
+            <div class="gomoku-overlay gomoku-result" id="gomoku-result" hidden>
+              <p class="gomoku-guide-title" id="gomoku-result-text"></p>
+              <button class="btn btn-primary" id="gomoku-restart" type="button" data-i18n="gomoku.restart">Play again</button>
+            </div>
+          </div>
+
+          <p class="gomoku-status" id="gomoku-status" role="status" aria-live="polite"></p>
+
+          <div class="gomoku-controls">
+            <button class="btn btn-accent" id="gomoku-invite" type="button" data-i18n="gomoku.invite">Play with a friend →</button>
+            <button class="btn btn-outline" id="gomoku-hint" type="button" data-i18n="gomoku.hint">Hint</button>
+            <button class="btn btn-outline" id="gomoku-sound" type="button" data-i18n="gomoku.soundOn" aria-pressed="true">Sound: on</button>
+            <button class="btn btn-outline" id="gomoku-end" type="button" data-i18n="gomoku.endGame" hidden>End game</button>
+            <a class="btn btn-outline" href="/play" data-i18n="gomoku.back">All games</a>
+          </div>
+        </div>
+
+        <div class="card gomoku-scoreboard-card">
+          <div class="gomoku-hud">
+            <h2 class="gomoku-score-title" data-i18n="gomoku.scoreboard">Scoreboard</h2>
+            <span class="gomoku-score-matches" id="gomoku-score-matches"></span>
+          </div>
+          <ul class="gomoku-score-list" id="gomoku-score-list"></ul>
+          <button class="btn btn-outline btn-sm" id="gomoku-score-reset" type="button" data-i18n="gomoku.resetScores">Reset scores</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/account" data-i18n="nav.account">Account</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/scoreboard.js"></script>
+  <script src="/scripts/games/gomoku/gomoku.js"></script>
+</body>
+</html>

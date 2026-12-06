@@ -35,7 +35,7 @@ test("home labels avoid the word company and game concept copy is localized", ()
   assert.notEqual(translate("sv", "home.game.title"), "PromptPlay — Custom AI Party Game Arena");
   assert.notEqual(translate("no", "resume.job.backend.description"), "Backend development on a large event-management platform (C#, .NET, ASP.NET, Entity Framework, SQL Server).");
   assert.notEqual(translate("zh-CN", "resume.job.system.description"), "Full-stack development for a product platform across payments, logistics and analytics.");
-  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "r/index.html"]) {
+  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "gomoku/index.html", "r/index.html"]) {
     const html = fs.readFileSync(path.join(__dirname, "..", page), "utf8");
     assert.doesNotMatch(html, /Company Home|公司首页/);
   }
@@ -75,7 +75,7 @@ test("applying a language updates page text, metadata, document language, and ac
 });
 
 test("all site pages expose the same four-language selector and load the shared language module", () => {
-  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "r/index.html"]) {
+  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "gomoku/index.html", "r/index.html"]) {
     const html = fs.readFileSync(path.join(__dirname, "..", page), "utf8");
     for (const language of ["en", "sv", "no", "zh-CN"]) {
       assert.match(html, new RegExp(`data-language="${language}"`), `${page} should offer ${language}`);
@@ -86,7 +86,7 @@ test("all site pages expose the same four-language selector and load the shared 
 
 test("every translation key used by a page exists in Swedish, Norwegian, and Chinese", () => {
   const { messages } = require("../scripts/i18n.js");
-  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "r/index.html"]) {
+  for (const page of ["index.html", "about/index.html", "create/index.html", "joe/index.html", "privacy/index.html", "play/index.html", "dino/index.html", "gomoku/index.html", "r/index.html"]) {
     const html = fs.readFileSync(path.join(__dirname, "..", page), "utf8");
     const keys = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((match) => match[1]);
     for (const key of new Set(keys)) {

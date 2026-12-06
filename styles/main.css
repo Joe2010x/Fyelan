@@ -1332,3 +1332,254 @@ img {
   gap: 10px;
 }
 
+/* ── /gomoku game ──────────────────────────────────────────── */
+.gomoku-card {
+  gap: 14px;
+  max-width: 560px;
+}
+
+.gomoku-hud {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.gomoku-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gomoku-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(80, 90, 110, 0.5);
+}
+
+.gomoku-dot--black {
+  background: radial-gradient(circle at 35% 35%, #4a5568, #141922);
+}
+
+.gomoku-dot--white {
+  background: radial-gradient(circle at 35% 35%, #ffffff, #cbd3e0);
+}
+
+.gomoku-difficulty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gomoku-difficulty-label {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.gomoku-diff {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-muted);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.gomoku-diff:hover {
+  border-color: var(--accent);
+}
+
+.gomoku-diff.is-active,
+.gomoku-diff[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.gomoku-stage {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-muted);
+  touch-action: none;
+}
+
+.gomoku-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: pointer;
+}
+
+.gomoku-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.gomoku-overlay[hidden] {
+  display: none;
+}
+
+.gomoku-guide-title {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+.gomoku-guide-body {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.gomoku-result {
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  animation: gomokuPop 0.28s ease-out;
+}
+
+.gomoku-result.is-win #gomoku-result-text {
+  color: var(--accent);
+}
+
+.gomoku-status {
+  min-height: 1.2em;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.gomoku-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@keyframes gomokuPop {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* ── /r Gomoku room board ──────────────────────────────────── */
+.room-gomoku {
+  grid-column: 1 / -1;
+}
+
+.room-gomoku-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--gomoku-size, 15), 1fr);
+  width: 100%;
+  max-width: 560px;
+  margin: 8px auto 0;
+  padding: 6px;
+  background: var(--gomoku-board, #e7c88c);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.room-gomoku-cell {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid rgba(125, 91, 50, 0.22);
+  background: transparent;
+  cursor: pointer;
+}
+
+.room-gomoku-cell.cell-black::after,
+.room-gomoku-cell.cell-white::after {
+  content: "";
+  position: absolute;
+  inset: 7%;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.room-gomoku-cell.cell-black::after {
+  background: radial-gradient(circle at 35% 35%, #4a5568, #141922);
+}
+
+.room-gomoku-cell.cell-white::after {
+  background: radial-gradient(circle at 35% 35%, #ffffff, #cbd3e0);
+}
+
+.room-gomoku-cell.cell-win::after {
+  box-shadow: 0 0 0 2px var(--accent), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.room-gomoku-cell.cell-last::before {
+  content: "";
+  position: absolute;
+  inset: 41%;
+  z-index: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ── scoreboard (shared by the solo game and the room leaderboard) ── */
+.gomoku-scoreboard-card {
+  gap: 10px;
+  max-width: 560px;
+  margin-top: 16px;
+}
+
+.gomoku-score-title {
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+.gomoku-score-matches {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.gomoku-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gomoku-score-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+}
+
+.gomoku-score-name {
+  font-weight: 600;
+}
+
+.gomoku-score-stats {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
