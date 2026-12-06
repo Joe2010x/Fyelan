@@ -303,6 +303,15 @@ compose file must pass it) and by a server test that reproduces the production s
 *Lesson:* an allow-list that is only ever exercised by requests **without** the header passes its
 tests while rejecting all real traffic.
 
+**P25 — a fixed `sleep()` in a socket test is a flake waiting to happen.**
+Symptom: `npm test` passes three times, then fails once in CI on a test with a bare assertion.
+Cause: `await sleep(50)` after `socket.close()` assumes the server processes the close within 50 ms.
+On a loaded runner it does not, so the reconnect races the disconnect.
+*Fix:* wait for an observable **state**, never for time — `/healthz` reports live connections, so
+the test polls until `connections === 0` and then asserts it. The same rule that makes `tick(room,
+now)` testable (D6) applies to the transport: if a behaviour is worth asserting, it is worth
+exposing a fact to poll.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the

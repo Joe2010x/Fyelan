@@ -320,7 +320,16 @@ test("a reconnect keeps the attempt history and comes back online", async (t) =>
   );
 
   ann.socket.close();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  // Wait for the server to notice, instead of guessing a duration: the health endpoint reports
+  // live connections, so the test has an observable state to poll (a fixed sleep here was flaky).
+  let connections = -1;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    connections = (await (await fetch(`${url}/healthz`)).json()).connections;
+    if (connections === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(connections, 0, "the server never processed the socket close");
 
   const back = client(`${wsUrl}/r/${code}`);
   await back.next("ready");
