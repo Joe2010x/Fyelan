@@ -861,6 +861,11 @@
     }
 
     function recordResult(winnerId) {
+      // Report to the player's account too (D21): same-origin, silent when signed out or offline.
+      if (win.FyelanProfile) {
+        const result = winnerId === "you" ? "win" : winnerId === "ai" ? "loss" : "draw";
+        win.FyelanProfile.record({ gameId: "gomoku", result, detail: difficulty });
+      }
       if (!scoreboard || !scores) return;
       scores = scoreboard.record(scores, { playerIds: ["you", "ai"], winnerId });
       if (scoreStore) scoreboard.save(scoreStore, scoreKey, scores);

@@ -1,4 +1,5 @@
 import { createAuth } from "./auth.js";
+import { handleProfile } from "./profile.js";
 
 export default {
   async fetch(request, env) {
@@ -14,6 +15,16 @@ export default {
       }
 
       return createAuth(env).handler(request);
+    }
+
+    // Player profile: aggregates per-user game records. Same bindings as auth, because reading the
+    // session needs the same secret and D1 database.
+    if (url.pathname.startsWith("/api/profile/")) {
+      if (!env.DB || !env.BETTER_AUTH_SECRET || !env.BETTER_AUTH_URL) {
+        return Response.json({ error: "Authentication environment is not configured." }, { status: 503 });
+      }
+
+      return handleProfile(request, env);
     }
 
     // The room page is a real file (`r/index.html`), but the link people share carries a room
