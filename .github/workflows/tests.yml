@@ -1,9 +1,7 @@
-/**
- * Runs the test suite on every push and pull request.
- *
- * The local machine cannot run containers (docs/engineering-notes.md §4.2), so this is also
- * where container checks will live from step 5a on, on a runner that has Docker.
- */
+# Runs the test suite on every push and pull request.
+#
+# The local machine cannot run containers (docs/engineering-notes.md §4.2), so this is also
+# where container checks will live from step 5a on, on a runner that has Docker.
 name: Tests
 
 on:
