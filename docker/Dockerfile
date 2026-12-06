@@ -16,7 +16,11 @@ WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY game/*.js ./game/
+COPY game/migrations ./game/migrations
 COPY games ./games
+
+# The database lives on a volume; the image only has to make the mount point writable for uid 65532.
+RUN mkdir -p /data && chown 65532:65532 /data && chmod 755 /data
 
 USER 65532:65532
 EXPOSE 8080

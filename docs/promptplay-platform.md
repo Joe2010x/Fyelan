@@ -267,11 +267,14 @@ validated by `engine.applyMove`. That is what lets a new game appear without tou
 | users, sessions | D1 via Better Auth (existing) | already there, Cookie-based |
 | game catalogue, game versions | `games/` directory (+ checksum in DB when user games land) | deploy-time, immutable |
 | room + match state | runtime memory | too hot for a round trip per move |
-| room snapshots | `DATABASE_URL` every `SNAPSHOT_SECONDS` (5) and on every match end | crash recovery |
-| finished-match history | `DATABASE_URL` | replay, scores, "wins" |
+| room snapshots | SQLite on the `fyelan-data` volume, written when the room version moves (checked every tick) | survives a restart or a redeploy |
+| finished-match history | same database: `matches` + `match_players` | replayed matches, room boards, "who did I play with" |
 
-A crash costs at most one snapshot interval of a match (attempts replayed from the last
-snapshot). Rooms are not critical data; accounts are, and they stay in D1.
+A crash now costs at most the changes of the last second, and a restart costs nothing: rooms are
+loaded back from the snapshot at boot (`game/store.js`). The room object stays JSON-serialisable
+(D1/D12), so a snapshot is `JSON.stringify(room)` and a restore is a parse — no ORM, no mapping.
+`recordMatch` is idempotent, so a replayed event or a restored snapshot can never double-count a
+win. Rooms are still not critical data; accounts are, and they stay in D1.
 
 ## 10. Security checklist
 
@@ -323,7 +326,8 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | `npm run smoke:worker` · two tabs play a full match | **done** |
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | **done** |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | `https://play.fyelan.com/healthz` · `docs/deploy-evroc.md` | **done** |
-| 6 | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
+| 6a | persistence: `node:sqlite` store, room snapshots, match history, room board query | a restart keeps a room with players (tests + live VM) | **done** |
+| 6b | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
 | 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
 
 Steps 1–3 are pure Node with zero infrastructure, which is why they come first: the rules and

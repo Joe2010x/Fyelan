@@ -131,6 +131,19 @@ test("the docker build context excludes the site, the tests and the secrets", ()
   }
 });
 
+test("the deployment keeps rooms on a volume instead of losing them on restart", () => {
+  const compose = read("docker/compose.yaml");
+  const dockerfile = read("docker/Dockerfile");
+
+  assert.match(compose, /DATABASE_URL: file:\/data\/fyelan\.db/, "the runtime needs a database path");
+  assert.match(compose, /fyelan-data:\/data/, "and a volume for it, or every redeploy wipes the rooms");
+  assert.match(compose, /^\s+fyelan-data:$/m, "the volume must be declared");
+
+  // The root filesystem is read-only, so the mount point has to exist and belong to the runtime uid.
+  assert.match(dockerfile, /mkdir -p \/data && chown 65532:65532 \/data/);
+  assert.match(dockerfile, /COPY game\/migrations/, "migrations have to be in the image");
+});
+
 test("the compose file keeps the same hardening as the image", () => {
   const compose = read("docker/compose.yaml");
 

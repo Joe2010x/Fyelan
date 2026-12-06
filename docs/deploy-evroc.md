@@ -164,7 +164,7 @@ ssh ubuntu@play.fyelan.com          # the cloud-init key is already authorised
 docker --version && docker compose version   # if this says "permission denied", log in again
                                              # (cloud-init added ubuntu to the docker group)
 
-git clone --depth 1 --branch feature/game-platform https://github.com/Joe2010x/Fyelan.git
+git clone --depth 1 --branch main https://github.com/Joe2010x/Fyelan.git
 cd Fyelan/docker
 cp .env.example .env
 vi .env      # GAME_IMAGE: newest tag from the Image run summary; ALLOWED_ORIGINS already correct
@@ -175,6 +175,21 @@ docker compose logs -f caddy        # watch it obtain the certificate
 
 Caddy needs 10–30 seconds and a correct A record. When it works the log shows
 `certificate obtained successfully` and `serving initial configuration`.
+
+### Where the rooms live
+
+`game` writes to `file:/data/fyelan.db`, which is the `fyelan-data` volume: rooms and finished
+matches survive a restart, a redeploy and a `docker compose down`. Two things to know:
+
+```bash
+# back the database up (the file is small)
+docker run --rm -v docker_fyelan-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/fyelan-db-$(date +%F).tgz -C /data .
+
+# DANGER: `down -v` deletes the volume, and with it every room and every recorded match
+docker compose down          # keeps the data
+docker compose down -v       # wipes it
+```
 
 ## 6. Verify from the Mac
 

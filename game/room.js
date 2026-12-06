@@ -247,8 +247,11 @@ function recordMatchEnd(room, game, now) {
     winner: summary.winner,
     finishReason: summary.finishReason,
     secret: summary.secret,
+    startedAt: room.match.state.startedAt,
+    finishedAt: room.match.state.finishedAt,
     players: summary.players.map((player) => ({
       id: player.id,
+      name: (findPlayer(room, player.id) || {}).name || player.id,
       attempts: player.attempts.length,
       solvedAt: player.solvedAt,
     })),
