@@ -45,12 +45,31 @@ mean managing a `read:packages` token on the VM.
 > VM a GitHub App / PAT with `read:packages` only, stored in `/etc/docker/` on the server. Tracked
 > as an open item in `docs/engineering-notes.md` §7.
 
+### It is a package, not a repository
+
+`fyelan-game` lives under **Packages**, never under Repositories. Direct link:
+
+**https://github.com/Joe2010x/Fyelan/pkgs/container/fyelan-game**
+
+(or the profile list: `https://github.com/Joe2010x?tab=packages`).
+
+The authoritative check is anonymous access to the registry — GitHub's own pages render for
+private packages too, so do not trust the UI alone:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ghcr.io/v2/joe2010x/fyelan-game/tags/list
+# 401 -> still private      200 -> public, the VM can pull without credentials
+```
+
 Do it once in the browser:
 
-1. GitHub → your avatar → **Your packages** → `fyelan-game`
-2. **Package settings** → **Danger Zone** → **Change visibility** → **Public**
-3. Confirm with: `curl -s -o /dev/null -w '%{http_code}\n' https://ghcr.io/v2/joe2010x/fyelan-game/tags/list`
-   → `200` means anonymous access works (a `401` still means private).
+1. Open the package URL above.
+2. **Package settings** (right hand side, *not* the repository's Settings — there is no Packages
+   section there).
+3. Scroll to **Danger Zone** → **Change visibility** → **Public** → type `fyelan-game` to confirm.
+4. Re-run the `curl` above: it must print `200`.
+
+The tags are the commit SHAs that the Image workflow prints (`pushed ghcr.io/…:<tag>`).
 
 ## 2. Boot disk and public IP
 
