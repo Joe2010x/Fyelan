@@ -83,6 +83,7 @@ Rules of engagement:
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
+| Gomoku — browser solo (rule-based AI) + turn-based room game | **in progress** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku` |
 | 6b — catalogue + sandboxes | not started | — |
 | 7 — PromptPlay (LLM authoring) | not started | — |
 

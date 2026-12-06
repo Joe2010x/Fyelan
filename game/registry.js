@@ -66,8 +66,11 @@ function validateManifest(manifest, source = "manifest") {
   if (!isPositiveInt(players.max)) throw invalid(`${source}: players.max must be an integer >= 1`);
   if (players.max < players.min) throw invalid(`${source}: players.max must be >= players.min`);
 
+  // Limits are shared by every game; `maxAttempts` is Mastermind-specific, so it is optional here.
   const limits = manifest.limits ?? {};
-  if (!isPositiveInt(limits.maxAttempts)) throw invalid(`${source}: limits.maxAttempts must be >= 1`);
+  if (limits.maxAttempts !== undefined && !isPositiveInt(limits.maxAttempts)) {
+    throw invalid(`${source}: limits.maxAttempts must be an integer >= 1`);
+  }
   if (!isNonNegativeNumber(limits.matchSeconds) || limits.matchSeconds === 0) {
     throw invalid(`${source}: limits.matchSeconds must be > 0`);
   }
@@ -75,15 +78,24 @@ function validateManifest(manifest, source = "manifest") {
     throw invalid(`${source}: limits.rematchSeconds must be >= 0`);
   }
 
+  // `slots` / `colors` describe the Mastermind board; a game that does not use them omits them,
+  // but if present they must still be sane. This is what lets `games/gomoku` load unchanged (D3).
   const config = manifest.config ?? {};
-  if (!isPositiveInt(config.slots)) throw invalid(`${source}: config.slots must be an integer >= 1`);
-  if (!isPositiveInt(config.colors) || config.colors < 2) {
+  if (config.slots !== undefined && !isPositiveInt(config.slots)) {
+    throw invalid(`${source}: config.slots must be an integer >= 1`);
+  }
+  if (config.colors !== undefined && (!isPositiveInt(config.colors) || config.colors < 2)) {
     throw invalid(`${source}: config.colors must be an integer >= 2`);
   }
   if (config.allowRepeats !== undefined && typeof config.allowRepeats !== "boolean") {
     throw invalid(`${source}: config.allowRepeats must be a boolean`);
   }
-  if (config.allowRepeats === false && config.colors < config.slots) {
+  if (
+    config.allowRepeats === false &&
+    isPositiveInt(config.slots) &&
+    isPositiveInt(config.colors) &&
+    config.colors < config.slots
+  ) {
     throw invalid(`${source}: config.colors must be >= config.slots when repeats are not allowed`);
   }
 

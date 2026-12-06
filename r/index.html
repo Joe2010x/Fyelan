@@ -73,7 +73,19 @@
         </section>
 
         <div id="game-panel" class="room-grid" hidden>
-          <section class="card room-board">
+          <section class="card room-gomoku" id="gomoku-panel" hidden>
+            <div class="room-board-head">
+              <h2 data-i18n="room.gomokuBoard">Board</h2>
+              <span class="status-pill status-indigo" id="gomoku-turn"></span>
+            </div>
+            <p class="section-lead" id="gomoku-color"></p>
+            <div class="room-gomoku-grid" id="gomoku-grid" role="grid"></div>
+            <div class="room-result" id="gomoku-result" hidden>
+              <p id="gomoku-result-text"></p>
+            </div>
+          </section>
+
+          <section class="card room-board" id="mastermind-board">
             <div class="room-board-head">
               <h2 data-i18n="room.attempts">Attempts</h2>
               <span class="status-pill status-amber" id="attempts-left"></span>
@@ -86,7 +98,7 @@
             </div>
           </section>
 
-          <section class="card room-input">
+          <section class="card room-input" id="mastermind-input">
             <h2 data-i18n="room.yourGuess">Your guess</h2>
             <div class="room-slots" id="guess-slots"></div>
             <div class="room-palette" id="palette" data-i18n-attr="aria-label:room.yourGuess"></div>

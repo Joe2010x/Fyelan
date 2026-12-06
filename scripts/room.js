@@ -187,6 +187,22 @@
     return { key: "room.lostAttempts", name: "" };
   }
 
+  /**
+   * What the Gomoku status line should say, as an i18n key. A gomoku match carries `yourColor`,
+   * `turn`, `phase` and `winnerColor`; returning null means "this is not a gomoku match".
+   */
+  function gomokuStatus(snapshot) {
+    const match = snapshot && snapshot.match;
+    if (!match || match.gameId !== "gomoku") return null;
+    if (match.phase === "finished") {
+      if (match.winnerColor === 0) return { key: "room.gomokuDraw" };
+      const won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
+      return { key: won ? "room.gomokuWin" : "room.gomokuLose" };
+    }
+    if (!match.yourColor) return { key: "room.gomokuSpectator" };
+    return { key: match.turn === match.yourColor ? "room.gomokuYourTurn" : "room.gomokuWaitTurn" };
+  }
+
   /** The only part that needs a DOM: rendering, wiring and reconnection. */
   function mount(doc, win) {
     const i18n = win.FyelanI18n;
@@ -208,6 +224,14 @@
     const boardList = byId("board-list");
     const boardMatches = byId("board-matches");
     const boardEmpty = byId("board-empty");
+    const mastermindBoard = byId("mastermind-board");
+    const mastermindInput = byId("mastermind-input");
+    const gomokuPanel = byId("gomoku-panel");
+    const gomokuGrid = byId("gomoku-grid");
+    const gomokuTurn = byId("gomoku-turn");
+    const gomokuColor = byId("gomoku-color");
+    const gomokuResult = byId("gomoku-result");
+    const gomokuResultText = byId("gomoku-result-text");
 
     const code = parseRoomCode(win.location.pathname);
     let state = initialState();
@@ -215,6 +239,9 @@
     let palette = [];
     let guess = [];
     let slots = 4;
+    let catalogue = [];
+    let uiGameId = "mastermind";
+    let gridSize = 0;
     let socket = null;
     let retryMs = 0;
     let playUrl = null;
@@ -373,6 +400,79 @@
       });
     }
 
+    /** Build the square grid once; later renders only toggle cell classes. */
+    function buildGrid(size) {
+      if (!gomokuGrid) return;
+      if (gridSize === size && gomokuGrid.childElementCount === size * size) return;
+      gomokuGrid.style.setProperty("--gomoku-size", String(size));
+      gomokuGrid.replaceChildren();
+      for (let i = 0; i < size * size; i += 1) {
+        const cell = doc.createElement("button");
+        cell.type = "button";
+        cell.className = "room-gomoku-cell";
+        cell.dataset.index = String(i);
+        cell.setAttribute("role", "gridcell");
+        cell.addEventListener("click", () => submitGomoku(i));
+        gomokuGrid.append(cell);
+      }
+      gridSize = size;
+    }
+
+    function submitGomoku(index) {
+      const match = state.snapshot && state.snapshot.match;
+      if (!match || match.phase !== "playing") return;
+      if (!match.yourColor || match.turn !== match.yourColor) return;
+      if (match.board[index] !== 0) return;
+      send({ t: "guess", move: index });
+    }
+
+    function updateGrid(match) {
+      if (!gomokuGrid) return;
+      const cells = gomokuGrid.children;
+      const winSet = new Set(match.winLine || []);
+      for (let i = 0; i < cells.length; i += 1) {
+        const value = match.board[i];
+        let className = "room-gomoku-cell";
+        if (value === 1) className += " cell-black";
+        else if (value === 2) className += " cell-white";
+        if (match.lastMove === i) className += " cell-last";
+        if (winSet.has(i)) className += " cell-win";
+        cells[i].className = className;
+      }
+    }
+
+    function renderGomoku(snapshot) {
+      const match = snapshot.match;
+      buildGrid(match.size || 15);
+      updateGrid(match);
+
+      if (gomokuColor) {
+        if (match.yourColor === 1) {
+          gomokuColor.dataset.i18n = "room.gomokuYouAreBlack";
+          gomokuColor.textContent = t("room.gomokuYouAreBlack");
+        } else if (match.yourColor === 2) {
+          gomokuColor.dataset.i18n = "room.gomokuYouAreWhite";
+          gomokuColor.textContent = t("room.gomokuYouAreWhite");
+        } else {
+          gomokuColor.textContent = "";
+        }
+      }
+
+      const status = gomokuStatus(snapshot);
+      if (gomokuTurn) {
+        gomokuTurn.dataset.i18n = status ? status.key : "";
+        gomokuTurn.textContent = status ? t(status.key) : "";
+      }
+
+      if (gomokuResult) {
+        gomokuResult.hidden = match.phase !== "finished";
+        if (match.phase === "finished" && status && gomokuResultText) {
+          gomokuResultText.dataset.i18n = status.key;
+          gomokuResultText.textContent = t(status.key);
+        }
+      }
+    }
+
     function renderResult() {
       const finish = describeFinish(state.snapshot);
       if (!resultPanel) return;
@@ -402,21 +502,32 @@
     function render() {
       const playerId = state.identity ? state.identity.playerId : null;
       const snapshot = state.snapshot;
+      const isGomoku = Boolean(snapshot && snapshot.match && snapshot.match.gameId === "gomoku");
+
+      open(gomokuPanel, isGomoku);
+      open(mastermindBoard, !isGomoku);
+      open(mastermindInput, !isGomoku);
 
       if (snapshot) {
-        renderAttempts(playerId);
+        if (isGomoku) {
+          renderGomoku(snapshot);
+        } else {
+          renderAttempts(playerId);
+          renderResult();
+        }
         renderPlayers();
-        renderResult();
         renderBoard(); // re-renders the labels too, so a language switch does not leave them behind
 
-        const left = attemptsLeft(snapshot, playerId);
-        if (attemptsLeftLabel) {
-          attemptsLeftLabel.textContent = left === null ? "" : `${t("room.attempts")}: ${left}`;
-        }
+        if (!isGomoku) {
+          const left = attemptsLeft(snapshot, playerId);
+          if (attemptsLeftLabel) {
+            attemptsLeftLabel.textContent = left === null ? "" : `${t("room.attempts")}: ${left}`;
+          }
 
-        if (snapshot.phase === "finished") setText(statusLabel, "room.nextRound");
-        else if (playerId) setText(statusLabel, "room.yourGuess");
-        else setText(statusLabel, "room.waiting");
+          if (snapshot.phase === "finished") setText(statusLabel, "room.nextRound");
+          else if (playerId) setText(statusLabel, "room.yourGuess");
+          else setText(statusLabel, "room.waiting");
+        }
       }
 
       if (state.error) setMessage(state.error.message);
@@ -455,6 +566,12 @@
         }
         if (frame.t === "welcome") {
           if (state.identity && state.identity.token) saveIdentity(win.localStorage, code, state.identity);
+          if (frame.snapshot && frame.snapshot.gameId) {
+            uiGameId = frame.snapshot.gameId;
+            applyCatalogue();
+            renderPalette();
+            renderSlots();
+          }
           open(panels.join, false);
           open(panels.game, true);
         }
@@ -512,18 +629,24 @@
       renderBoard();
     }
 
+    /** Pick the palette/slots for whichever game this room is playing. */
+    function applyCatalogue() {
+      const game = catalogue.find((entry) => entry.id === uiGameId) || catalogue[0];
+      if (!game) return;
+      slots = (game.config && game.config.slots) || slots;
+      palette = (game.ui && game.ui.palette) || [];
+    }
+
     async function loadCatalogue() {
       try {
         const response = await win.fetch(apiUrl(playUrl, "/catalogue", win.location.origin));
         if (!response.ok) return;
         const body = await response.json();
-        const game = (body.games || [])[0];
-        if (!game) return;
-        slots = (game.config && game.config.slots) || slots;
-        palette = (game.ui && game.ui.palette) || [];
+        catalogue = body.games || [];
       } catch {
-        /* the board still renders, just without colours */
+        catalogue = []; // the board still renders, just without colours
       }
+      applyCatalogue();
     }
 
     async function boot() {
@@ -619,6 +742,7 @@
     applyFrame,
     initialState,
     describeFinish,
+    gomokuStatus,
     mount,
   };
 });

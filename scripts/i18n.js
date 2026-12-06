@@ -156,7 +156,18 @@
       "gomoku.hint": "Hint",
       "gomoku.back": "All games",
       "gomoku.soundOn": "Sound: on",
-      "gomoku.soundOff": "Sound: off"
+      "gomoku.soundOff": "Sound: off",
+      "gomoku.invite": "Play with a friend →",
+      "gomoku.inviteError": "Could not create a room. Try again.",
+      "room.gomokuBoard": "Board",
+      "room.gomokuYouAreBlack": "You are black — you move first.",
+      "room.gomokuYouAreWhite": "You are white — waiting for black.",
+      "room.gomokuYourTurn": "Your turn",
+      "room.gomokuWaitTurn": "Waiting for your opponent…",
+      "room.gomokuSpectator": "Spectating — you can play from the next round.",
+      "room.gomokuWin": "You win! Five in a row.",
+      "room.gomokuLose": "Your opponent won.",
+      "room.gomokuDraw": "Draw — the board is full."
     },
     sv: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Projekt",
@@ -307,7 +318,18 @@
       "gomoku.hint": "Tips",
       "gomoku.back": "Alla spel",
       "gomoku.soundOn": "Ljud: på",
-      "gomoku.soundOff": "Ljud: av"
+      "gomoku.soundOff": "Ljud: av",
+      "gomoku.invite": "Spela med en vän →",
+      "gomoku.inviteError": "Kunde inte skapa ett rum. Försök igen.",
+      "room.gomokuBoard": "Bräde",
+      "room.gomokuYouAreBlack": "Du är svart — du börjar.",
+      "room.gomokuYouAreWhite": "Du är vit — väntar på svart.",
+      "room.gomokuYourTurn": "Din tur",
+      "room.gomokuWaitTurn": "Väntar på motståndaren…",
+      "room.gomokuSpectator": "Åskådare — du kan spela från nästa runda.",
+      "room.gomokuWin": "Du vann! Fem i rad.",
+      "room.gomokuLose": "Motståndaren vann.",
+      "room.gomokuDraw": "Oavgjort — brädet är fullt."
     },
     no: {
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Prosjekter",
@@ -458,7 +480,18 @@
       "gomoku.hint": "Hint",
       "gomoku.back": "Alle spill",
       "gomoku.soundOn": "Lyd: på",
-      "gomoku.soundOff": "Lyd: av"
+      "gomoku.soundOff": "Lyd: av",
+      "gomoku.invite": "Spill med en venn →",
+      "gomoku.inviteError": "Kunne ikke opprette et rom. Prøv igjen.",
+      "room.gomokuBoard": "Brett",
+      "room.gomokuYouAreBlack": "Du er svart — du begynner.",
+      "room.gomokuYouAreWhite": "Du er hvit — venter på svart.",
+      "room.gomokuYourTurn": "Din tur",
+      "room.gomokuWaitTurn": "Venter på motstanderen…",
+      "room.gomokuSpectator": "Tilskuer — du kan spille fra neste runde.",
+      "room.gomokuWin": "Du vant! Fem på rad.",
+      "room.gomokuLose": "Motstanderen vant.",
+      "room.gomokuDraw": "Uavgjort — brettet er fullt."
     },
     "zh-CN": {
       "nav.about": "关于我们", "nav.people": "团队", "nav.contact": "联系", "nav.ventures": "项目",
@@ -609,7 +642,18 @@
       "gomoku.hint": "提示",
       "gomoku.back": "全部游戏",
       "gomoku.soundOn": "声音：开",
-      "gomoku.soundOff": "声音：关"
+      "gomoku.soundOff": "声音：关",
+      "gomoku.invite": "邀请好友对弈 →",
+      "gomoku.inviteError": "创建房间失败，请重试。",
+      "room.gomokuBoard": "棋盘",
+      "room.gomokuYouAreBlack": "你执黑 —— 你先下。",
+      "room.gomokuYouAreWhite": "你执白 —— 等待黑方落子。",
+      "room.gomokuYourTurn": "轮到你",
+      "room.gomokuWaitTurn": "等待对手落子…",
+      "room.gomokuSpectator": "观战中 —— 下一局可以加入。",
+      "room.gomokuWin": "你赢了！五子连珠。",
+      "room.gomokuLose": "对手获胜。",
+      "room.gomokuDraw": "平局 —— 棋盘已满。"
     }
   };
 

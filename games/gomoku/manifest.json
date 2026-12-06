@@ -1,0 +1,11 @@
+{
+  "id": "gomoku",
+  "runtime": 1,
+  "name": "Gomoku",
+  "summary": "Take turns placing stones — be first to line up five, row, column or diagonal.",
+  "author": { "type": "builtin", "id": "fyelan" },
+  "players": { "min": 2, "max": 2 },
+  "limits": { "matchSeconds": 600, "rematchSeconds": 8 },
+  "config": { "size": 15, "win": 5 },
+  "ui": "ui.json"
+}

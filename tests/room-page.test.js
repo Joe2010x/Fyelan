@@ -199,3 +199,34 @@ test("a win rate is shown as a whole percentage, and an unknown one as a dash", 
   assert.equal(room.formatRate("0.5"), "—", "a string is not a rate");
 });
 
+test("the gomoku status projection describes turn, colour and result", () => {
+  const snap = (match) => ({ gameId: "gomoku", match });
+  assert.equal(room.gomokuStatus({ match: null }), null);
+  assert.equal(room.gomokuStatus({ match: { gameId: "mastermind" } }), null, "mastermind is not gomoku");
+
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "playing", turn: 1, yourColor: 1 })),
+    { key: "room.gomokuYourTurn" },
+  );
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "playing", turn: 2, yourColor: 1 })),
+    { key: "room.gomokuWaitTurn" },
+  );
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "playing", turn: 1, yourColor: 0 })),
+    { key: "room.gomokuSpectator" },
+  );
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "finished", winnerColor: 1, yourColor: 1 })),
+    { key: "room.gomokuWin" },
+  );
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "finished", winnerColor: 2, yourColor: 1 })),
+    { key: "room.gomokuLose" },
+  );
+  assert.deepEqual(
+    room.gomokuStatus(snap({ gameId: "gomoku", phase: "finished", winnerColor: 0, yourColor: 1 })),
+    { key: "room.gomokuDraw" },
+  );
+});
+

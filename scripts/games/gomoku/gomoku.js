@@ -483,6 +483,7 @@
     const soundBtn = doc.getElementById("gomoku-sound");
     const restartBtn = doc.getElementById("gomoku-restart");
     const hintBtn = doc.getElementById("gomoku-hint");
+    const inviteBtn = doc.getElementById("gomoku-invite");
     const guide = doc.getElementById("gomoku-guide");
     const stage = doc.getElementById("gomoku-stage") || canvas;
     const diffButtons = Array.from(doc.querySelectorAll("[data-difficulty]"));
@@ -891,6 +892,36 @@
       }
     }
 
+    // "Play with a friend": create a two-player Gomoku room on the runtime and open its shared
+    // link. The page learns the runtime URL from /api/play/config, exactly like the room page does.
+    async function createRoom() {
+      if (!win.fetch || !win.location) return;
+      if (inviteBtn) inviteBtn.disabled = true;
+      try {
+        let base = win.location.origin;
+        try {
+          const config = await win.fetch("/api/play/config", { headers: { accept: "application/json" } });
+          if (config.ok) {
+            const body = await config.json();
+            if (body && body.playUrl) base = body.playUrl;
+          }
+        } catch {
+          /* fall back to the page origin */
+        }
+        const response = await win.fetch(`${String(base).replace(/\/+$/, "")}/rooms`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ gameId: "gomoku" }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const created = await response.json();
+        win.location.href = `/r/${created.code}`;
+      } catch {
+        if (inviteBtn) inviteBtn.disabled = false;
+        setStatus("gomoku.inviteError");
+      }
+    }
+
     function onPointer(event) {
       if (state.phase === "ready") {
         newGame(difficulty);
@@ -925,6 +956,12 @@
     if (hintBtn) {
       hintBtn.addEventListener("click", (event) => {
         doHint();
+        if (event.currentTarget.blur) event.currentTarget.blur();
+      });
+    }
+    if (inviteBtn) {
+      inviteBtn.addEventListener("click", (event) => {
+        createRoom();
         if (event.currentTarget.blur) event.currentTarget.blur();
       });
     }

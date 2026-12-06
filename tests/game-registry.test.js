@@ -20,6 +20,20 @@ test("the bundled mastermind package loads with a complete engine", () => {
   }
 });
 
+test("the bundled gomoku package loads with a turn-based engine and no colour slots", () => {
+  const game = registry.loadGame("gomoku");
+
+  assert.equal(game.id, "gomoku");
+  assert.equal(game.manifest.runtime, registry.RUNTIME_API);
+  assert.equal(game.manifest.config.size, 15);
+  assert.equal(game.manifest.config.win, 5);
+  assert.equal(game.manifest.config.slots, undefined, "gomoku has no colour slots");
+  assert.equal(game.manifest.players.min, 2);
+  for (const name of registry.REQUIRED_ENGINE_EXPORTS) {
+    assert.equal(typeof game.engine[name], "function", `gomoku engine.${name} is missing`);
+  }
+});
+
 test("a package asking for an unknown runtime is refused instead of half-run", () => {
   assert.throws(
     () => registry.validateManifest(withManifest({ runtime: registry.RUNTIME_API + 1 })),
@@ -28,13 +42,14 @@ test("a package asking for an unknown runtime is refused instead of half-run", (
   assert.throws(() => registry.validateManifest(withManifest({ runtime: undefined })), /runtime/);
 });
 
-test("a manifest without an id, a name, limits or config is refused", () => {
+test("a manifest without an id, a name or the shared limits is refused", () => {
   assert.throws(() => registry.validateManifest(withManifest({ id: "" })), /"id"/);
   assert.throws(() => registry.validateManifest(withManifest({ name: 12 })), /"name"/);
-  assert.throws(() => registry.validateManifest(withManifest({ limits: {} })), /maxAttempts/);
+  assert.throws(() => registry.validateManifest(withManifest({ limits: {} })), /matchSeconds/);
   assert.throws(() => registry.validateManifest(withManifest({ limits: { maxAttempts: 1 } })), /matchSeconds/);
-  assert.throws(() => registry.validateManifest(withManifest({ config: {} })), /slots/);
   assert.throws(() => registry.validateManifest(withManifest({ config: { slots: 4, colors: 1 } })), /colors/);
+  // `slots`/`colors` are Mastermind-shaped, not required of every game, so an empty config is fine.
+  assert.doesNotThrow(() => registry.validateManifest(withManifest({ config: {} })));
 });
 
 test("a no-repeat configuration with fewer colours than slots is refused up front", () => {
@@ -71,6 +86,7 @@ test("the catalogue lists mastermind and nothing broken", () => {
   const { games, broken } = registry.loadCatalogue();
   assert.deepEqual(broken, []);
   assert.ok(games.some((game) => game.id === "mastermind"));
+  assert.ok(games.some((game) => game.id === "gomoku"));
 });
 
 /** HSL of a `#rrggbb` colour: hue in degrees, lightness 0–1. */

@@ -1480,3 +1480,59 @@ img {
   to { opacity: 1; transform: scale(1); }
 }
 
+/* ── /r Gomoku room board ──────────────────────────────────── */
+.room-gomoku {
+  grid-column: 1 / -1;
+}
+
+.room-gomoku-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--gomoku-size, 15), 1fr);
+  width: 100%;
+  max-width: 560px;
+  margin: 8px auto 0;
+  padding: 6px;
+  background: var(--gomoku-board, #e7c88c);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.room-gomoku-cell {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid rgba(125, 91, 50, 0.22);
+  background: transparent;
+  cursor: pointer;
+}
+
+.room-gomoku-cell.cell-black::after,
+.room-gomoku-cell.cell-white::after {
+  content: "";
+  position: absolute;
+  inset: 7%;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.room-gomoku-cell.cell-black::after {
+  background: radial-gradient(circle at 35% 35%, #4a5568, #141922);
+}
+
+.room-gomoku-cell.cell-white::after {
+  background: radial-gradient(circle at 35% 35%, #ffffff, #cbd3e0);
+}
+
+.room-gomoku-cell.cell-win::after {
+  box-shadow: 0 0 0 2px var(--accent), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.room-gomoku-cell.cell-last::before {
+  content: "";
+  position: absolute;
+  inset: 41%;
+  z-index: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
