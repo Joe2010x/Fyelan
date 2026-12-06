@@ -74,9 +74,48 @@
     return `${baseUrl(playUrl, origin).replace(/^http/, "ws")}/r/${code}`;
   }
 
+  function boardUrl(playUrl, code, origin, minMatches) {
+    const query = minMatches ? `?minMatches=${encodeURIComponent(minMatches)}` : "";
+    return apiUrl(playUrl, `/rooms/${code}/board${query}`, origin);
+  }
+
   function playerBoard(snapshot, playerId) {
     if (!snapshot || !snapshot.match) return null;
     return snapshot.match.players.find((player) => player.id === playerId) || null;
+  }
+
+  /**
+   * `GET /rooms/<code>/board` → `{ code, matches, players }`, defensively: the page renders what
+   * it can and drops anything that is not a well-formed row, so a stale runtime cannot break it.
+   */
+  function parseBoard(body) {
+    const empty = { code: null, matches: 0, players: [] };
+    if (!body || typeof body !== "object") return empty;
+
+    const rows = Array.isArray(body.players) ? body.players : [];
+    const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+    // A rate that is missing is unknown, not zero — `formatRate` renders it as a dash.
+    const rate = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+    return {
+      code: typeof body.code === "string" ? body.code : null,
+      matches: number(body.matches),
+      players: rows
+        .filter((row) => row && typeof row.playerId === "string" && typeof row.name === "string")
+        .map((row) => ({
+          playerId: row.playerId,
+          name: row.name,
+          wins: number(row.wins),
+          played: number(row.played),
+          winRate: rate(row.winRate),
+        })),
+    };
+  }
+
+  /** `0.666…` → `"67%"`; a rate that is not a finite number renders as a dash, never `NaN%`. */
+  function formatRate(rate) {
+    if (typeof rate !== "number" || !Number.isFinite(rate)) return "—";
+    return `${Math.round(rate * 100)}%`;
   }
 
   function attemptsLeft(snapshot, playerId) {
@@ -166,9 +205,13 @@
     const revealed = byId("revealed");
     const slotHost = byId("guess-slots");
     const paletteHost = byId("palette");
+    const boardList = byId("board-list");
+    const boardMatches = byId("board-matches");
+    const boardEmpty = byId("board-empty");
 
     const code = parseRoomCode(win.location.pathname);
     let state = initialState();
+    let board = parseBoard(null);
     let palette = [];
     let guess = [];
     let slots = 4;
@@ -302,6 +345,34 @@
       });
     }
 
+    /** The leaderboard card: wins / played / win rate, from the runtime's match history. */
+    function renderBoard() {
+      if (boardMatches) boardMatches.textContent = `${t("room.boardMatches")}: ${board.matches}`;
+      if (boardEmpty) boardEmpty.hidden = board.players.length > 0;
+      if (!boardList) return;
+
+      boardList.replaceChildren();
+      board.players.forEach((row, index) => {
+        const item = doc.createElement("li");
+        item.className = "room-board-row";
+
+        const rank = doc.createElement("span");
+        rank.className = "room-board-rank";
+        rank.textContent = String(index + 1);
+
+        const name = doc.createElement("span");
+        name.className = "room-player-name";
+        name.textContent = row.name; // names are data, never markup
+
+        const stats = doc.createElement("span");
+        stats.className = "room-board-stats";
+        stats.textContent = `${row.wins}★ · ${row.played} ${t("room.boardPlayed")} · ${formatRate(row.winRate)}`;
+
+        item.append(rank, name, stats);
+        boardList.append(item);
+      });
+    }
+
     function renderResult() {
       const finish = describeFinish(state.snapshot);
       if (!resultPanel) return;
@@ -336,6 +407,7 @@
         renderAttempts(playerId);
         renderPlayers();
         renderResult();
+        renderBoard(); // re-renders the labels too, so a language switch does not leave them behind
 
         const left = attemptsLeft(snapshot, playerId);
         if (attemptsLeftLabel) {
@@ -393,6 +465,12 @@
           open(panels.join, true);
         }
         render();
+
+        // Once on arrival, then after every finished match — no polling, no reload (D10).
+        const finished =
+          Array.isArray(frame.events) &&
+          frame.events.some((event) => event && event.type === "match_finished");
+        if (frame.t === "welcome" || finished) refreshBoard();
       });
 
       socket.addEventListener("close", () => {
@@ -413,6 +491,25 @@
       } catch {
         playUrl = null; // same origin is the default, which is what local development uses
       }
+    }
+
+    /**
+     * The board is fetched, never carried in the state frame: the snapshot is sent on every change,
+     * while the history only changes when a match ends. A failed fetch keeps the last board on
+     * screen — the game must not depend on the leaderboard being reachable.
+     */
+    async function refreshBoard() {
+      if (!code) return;
+      try {
+        const response = await win.fetch(boardUrl(playUrl, code, win.location.origin), {
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return;
+        board = parseBoard(await response.json());
+      } catch {
+        return;
+      }
+      renderBoard();
     }
 
     async function loadCatalogue() {
@@ -459,6 +556,7 @@
       await loadCatalogue();
       renderPalette();
       renderSlots();
+      renderBoard();
 
       state.identity = readIdentity(win.localStorage, code);
       open(panels.join, state.identity === null);
@@ -512,8 +610,11 @@
     baseUrl,
     apiUrl,
     socketUrl,
+    boardUrl,
     playerBoard,
     attemptsLeft,
+    parseBoard,
+    formatRate,
     guessReady,
     applyFrame,
     initialState,

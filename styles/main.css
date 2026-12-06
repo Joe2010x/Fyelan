@@ -966,6 +966,11 @@ img {
   grid-row: span 2;
 }
 
+/* The leaderboard is the width of the whole grid: it is a table, not a column. */
+.room-leaderboard {
+  grid-column: 1 / -1;
+}
+
 .room-board-head {
   display: flex;
   align-items: center;
@@ -1013,6 +1018,38 @@ img {
   display: inline-flex;
   gap: 4px;
   margin-left: auto;
+}
+
+.room-board-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.room-board-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+}
+
+.room-board-rank {
+  width: 1.6em;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.room-board-stats {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .swatch {
@@ -1165,6 +1202,10 @@ img {
 
   .room-board {
     grid-row: auto;
+  }
+
+  .room-leaderboard {
+    grid-column: auto;
   }
 }
 

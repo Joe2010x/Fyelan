@@ -8,6 +8,7 @@
  *   GET  /healthz          liveness
  *   POST /rooms            create a room -> { code }
  *   GET  /rooms/<code>     public snapshot of a room (no tokens, no secret)
+ *   GET  /rooms/<code>/board  the room's leaderboard: wins / played / win rate per player
  *   WS   /r/<code>         play
  */
 const { createServer } = require("node:http");
@@ -29,6 +30,22 @@ const MOVE_WINDOW_MS = 1000;
 const CLOSE_TOO_LARGE = 1009;
 const CLOSE_SUPERSEDED = 4001;
 const CLOSE_ROOM_GONE = 4004;
+
+/** The board is a read-only view of the match history, so it is capped like any other list. */
+const BOARD_ROW_LIMIT = 50;
+const BOARD_MIN_MATCHES = 1;
+
+/**
+ * `?minMatches=` is whatever the client typed. Anything that is not a positive whole number means
+ * "no filter", which is the same answer as the default — a bad query string must not 500.
+ */
+function readMinMatches(raw) {
+  if (raw === null || raw === undefined || raw === "") return BOARD_MIN_MATCHES;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return BOARD_MIN_MATCHES;
+  const whole = Math.floor(value);
+  return whole < BOARD_MIN_MATCHES ? BOARD_MIN_MATCHES : whole;
+}
 
 /** Origins allowed to open a socket, from `PUBLIC_ORIGIN` and `ALLOWED_ORIGINS`. */
 function readAllowedOrigins(env = process.env) {
@@ -441,6 +458,30 @@ function createGameServer({
       return json(res, 200, room.snapshot(entry.room, { game: entry.game }), cors);
     }
 
+    // The leaderboard is a projection of the finished-match history, never of the room state: it
+    // is read-only, it does not touch `persist()`, and the room code is the capability (exactly
+    // like the WebSocket). Without a database (`npm run game`, the CI container) it is empty
+    // rather than an error, because nothing has been written down to show.
+    const boardPath = /^\/rooms\/([0-9A-Za-z]{5})\/board$/.exec(url.pathname);
+    if (req.method === "GET" && boardPath) {
+      const code = boardPath[1];
+      if (!rooms.has(code)) return json(res, 404, { error: "no such room" }, cors);
+
+      const minMatches = readMinMatches(url.searchParams.get("minMatches"));
+      return json(
+        res,
+        200,
+        {
+          code,
+          matches: store ? store.roomMatchCount(code) : 0,
+          players: store
+            ? store.roomLeaderboard(code, { minMatches, limit: BOARD_ROW_LIMIT })
+            : [],
+        },
+        cors,
+      );
+    }
+
     // The UI description ({ palette, feedback, slots }) lives in the game package, which is not
     // served as a static asset, so the room page reads it from here instead of duplicating it.
     if (req.method === "GET" && url.pathname === "/catalogue") {
@@ -592,9 +633,12 @@ module.exports = {
   MAX_FRAME_BYTES,
   MOVES_PER_WINDOW,
   MOVE_WINDOW_MS,
+  BOARD_ROW_LIMIT,
+  BOARD_MIN_MATCHES,
   CLOSE_SUPERSEDED,
   CLOSE_ROOM_GONE,
   readAllowedOrigins,
+  readMinMatches,
   originAllowed,
   createGameServer,
 };
