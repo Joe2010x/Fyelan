@@ -28,7 +28,8 @@ a runtime on another host. `npm run smoke:worker` boots `wrangler dev` and check
 `npm run play -- --demo` plays a scripted match in the terminal.
 
 Design and decisions: `docs/promptplay-platform.md` (what and why) and `docs/engineering-notes.md`
-(decisions D1–D14, pitfalls, per-step acceptance checklists).
+(decisions D1–D17, pitfalls, per-step acceptance checklists, and — **start here when picking the
+work back up** — §0 "Starting a new task" and §7 "Next action").
 
 ## Account API (setup in progress)
 

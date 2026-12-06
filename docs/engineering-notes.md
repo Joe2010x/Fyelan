@@ -10,27 +10,37 @@ a second opinion.
 
 ---
 
-## 0. How to resume after a context switch
+## 0. Starting a new task
 
-Run this before writing any code:
+The project is complete and deployed through **M1-2**; the next unit of work is **M1-3** (§7).
+Run this first:
 
 ```bash
-git status --short --branch      # expect: clean, on feature/game-platform
-git log --oneline -5             # what was the last accepted step?
-npm test                         # must be green BEFORE touching anything
+cd /Users/js-tm/Projects/Fyelan
+git status --short --branch      # expect: clean, on main, level with origin/main
+npm test                         # expect 130 passing — green before you touch anything
+./scripts/vm.sh status           # expect VMIsRunning Ready + healthz {"ok":true}
+curl -sS https://www.fyelan.com/api/play/config   # expect {"playUrl":"https://play.fyelan.com",...}
 ```
 
 Then read, in this order:
 
-1. this file — §2 for the state, §3 for the decisions that constrain new work;
-2. `docs/promptplay-platform.md` §4–§8 for the rules/protocol contract;
-3. §5 below for the acceptance checklist of the step you are about to do.
+1. §2 (where things stand) and §3 (the decisions that constrain new work);
+2. §7 (what to build next, with its acceptance list);
+3. `docs/promptplay-platform.md` §4–§9 for the rules, protocol and storage contract.
+
+**Do not redo any of this** — it is done, tested and deployed:
+
+- the Mastermind engine, the room/presence scheduler, the WebSocket transport (`game/`);
+- the room page (`r/index.html`, `scripts/room.js`), the Worker routes and `PLAY_URL`;
+- the image built in CI and pushed to GHCR, the evroc VM behind Caddy, and persistence on a volume.
 
 Rules of engagement:
 
-- one step = one commit, and the commit only lands when `npm test` is green;
-- update the `Status` column in `docs/promptplay-platform.md` §12 and §2 here in the same commit;
-- if a new pitfall is found, add it to §4 with symptom → cause → fix, in the same commit.
+- one unit = one commit on a `feature/...` branch, merged with `--no-ff` once CI is green;
+- `npm test` green before every commit; update §2 here and §12 of the design doc in the same commit;
+- a new pitfall goes into §4 as symptom → cause → fix, in the same commit;
+- if this machine cannot do something (see §4.2), do not fake it — put it in CI or in the runbook.
 
 ## 1. Repository map (what lives where, and why)
 
@@ -54,51 +64,50 @@ Rules of engagement:
 
 ## 2. Current state
 
-**Branch** `feature/game-platform`, forked from `feature/user-management` (the runtime needs
-Better Auth sessions, and that branch is not merged yet). Pushed to
-`origin/feature/game-platform` at `d4f60ad`; no pull request opened yet.
+**Branch** `main`, level with `origin/main` at `b467aac`. The work landed on
+`feature/game-platform` and `feature/persistence`, both merged with `--no-ff`. `main` is the only
+branch that is ever deployed.
 
-| Step | State | Commit |
+| Step | State | Proof |
 | --- | --- | --- |
 | 0 — design + branch | **accepted** | `7b21bf9` |
 | 0b — machine limits, CI-first image build | **accepted** | `db24520` |
-| 0c — this file: decisions, pitfalls, acceptance | **accepted** | see `git log docs/engineering-notes.md` |
-| 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
-| 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
-| 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
-| 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
-| 5a — runtime image, L5 containment, L6 smoke, GHCR push | **accepted** | see `git log -- docker/Dockerfile` |
+| 0c — this file | **accepted** | `git log docs/engineering-notes.md` |
+| 1 — Mastermind engine, registry, CLI, CI | **accepted** | `git log -- games/mastermind` |
+| 2 — room, presence, scheduler (L3) | **accepted** | `git log -- game/room.js` |
+| 3 — transport (L4) | **accepted** | `git log -- game/server.js` |
+| 4 — room page, `/api/play/config`, `/r/*` | **accepted** | `git log -- r/index.html` |
+| 5a — image, L5 containment, L6 smoke, GHCR | **accepted** | `git log -- docker/Dockerfile` |
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
-| 6a — persistence (rooms, matches, room board) | **accepted** | see `git log -- game/store.js` |
-| 6b–7 | not started | — |
+| 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
+| 6b — catalogue + sandboxes | not started | — |
+| 7 — PromptPlay (LLM authoring) | not started | — |
 
-**Live:** `https://play.fyelan.com` (Caddy → runtime) on VM `fyelan-game`, public IP
-`194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:3c68b912aadf`. Verified over the public
-internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket upgrade with
-`Origin: https://fyelan.com`, a `403` for a foreign origin, and a two-player round in the compose
-network.
+**Live (verified 2026-12-06):**
 
-`fyelan.com/r/<code>` still returns 404 on purpose of sequencing: production serves `main`, so the
-room page, `/api/play/config` and `PLAY_URL` only exist once this branch is merged and the Worker
-is deployed.
+| What | Where / value |
+| --- | --- |
+| runtime | `https://play.fyelan.com` — Caddy → `game:8080`, Let's Encrypt cert to 2027-03-06 |
+| VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm, public IP `194.14.81.212` |
+| deployed image | `ghcr.io/joe2010x/fyelan-game:eeddfa9a889e` (later commits are docs/tests only) |
+| database | `docker_fyelan-data` volume → `/data/fyelan.db` (WAL) |
+| room link | `https://fyelan.com/r/<code>` — the Worker routes `/r/*` and serves `PLAY_URL` |
+| cost | ~€0.09 for the first 2.5 h ≈ €20–30/month (P31) |
 
-Verified on the dev machine: `npm test` → **130 tests pass** (9 site + 121 runtime/config, ~2 s);
-`npm run play -- --demo` exits 0; `npm run game` serves `/healthz`; `npm run smoke:worker` passes.
-`node v26.14.0`. CI runs all of it on every push and PR.
+Checked over the public internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket
+upgrade with `Origin: https://www.fyelan.com`, a `403` for a foreign origin, a two-player round in
+the compose network, and **a container restart restoring a room with its attempt history**
+(`persistence: /data/fyelan.db (1 room(s) restored)`).
 
-Not runnable on this machine by design: the image build, the L5 check inside the container and the
-L6 smoke. They run in `.github/workflows/image.yml` (D13/P8) — the local substitute for L6 is
-`node scripts/smoke-container.js <url>` pointed at `npm run game`, which does pass.
+Local loop: `npm test` → **130 tests pass** (~2 s), `npm run play -- --demo`, `npm run game`,
+`npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
 
-Registry state: `ghcr.io/joe2010x/fyelan-game` is **public**; an anonymous token followed by a tag
-listing returns `200` with five tags (P26 explains why the naive `curl` says otherwise).
+Not runnable on this machine by design (P8): the image build, L5 inside the container, L6. They run
+in `.github/workflows/image.yml`. The local substitute for L6 is
+`node scripts/smoke-container.js <url>` against `npm run game`, which passes.
 
-The Worker's `/r/<code>` rewrite is verified locally as well: `npm run smoke:worker` boots
-`wrangler dev` (workerd ships with wrangler and *is* installed here) and checks the room link, the
-trailing-slash form, `/api/play/config`, and that an untouched page still serves.
-
-`docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
-it did before this branch.
+CI runs on every push: `Tests` (`npm test` + the demo match) and `Image` (build → L5 → negative
+control → L6 → push to GHCR). Both are green on `main`.
 
 ## 3. Decisions
 
@@ -528,18 +537,49 @@ and D5 (tier-3 code never runs in-process).
 | docs | touch §2 here and §12 of the design doc in the same commit as the step |
 | secrets | `.dev.vars` never leaves the machine; no key in browser code; no key in a container env |
 
-## 7. Next action
+## 7. Next action — M1-3: the leaderboard, over HTTP and in the room
 
-**Step 5b — the deploy itself**, which needs a human at the evroc console. The full sequence,
-including the DNS step and the teardown, is written out in `docs/deploy-evroc.md`.
+`store.roomLeaderboard(code, { minMatches })` exists and is tested; **nothing exposes it yet**.
+This unit is small on purpose: it proves the persistence layer end-to-end through the product.
 
-Open items to pick up later (none of them block the deploy):
+### Build
 
-| # | Item | Why it matters |
-| --- | --- | --- |
-| 1 | Make the GHCR package private again and give the VM a `read:packages` token (D16) | public works today, but it is not a launch posture |
-| 2 | Room snapshots to `DATABASE_URL` (step 6) | a restart currently loses in-flight matches |
-| 3 | Rematch policy: automatic countdown vs host-only | `docs/promptplay-platform.md` §13 |
-| 4 | `play.fyelan.com` behind the Cloudflare proxy once the certificate exists | optional; DNS-only is fine |
+1. **`GET /rooms/<code>/board`** on the runtime:
+   `{ code, matches, players: [{ playerId, name, wins, played, winRate }] }`
+   - `?minMatches=` optional, default `1`; cap rows at 50; unknown room → `404`
+   - no auth: the room code is the capability, exactly like the WebSocket
+   - read-only, so it must not touch `persist()`
+2. **Do not put the board in the state frame.** The snapshot is sent on every change; the page
+   fetches the board once after `welcome` and again after each `match_finished` event.
+3. **Room page**: a third card, "Board", with wins / played / win rate, using the existing card
+   styling. New i18n keys ×4 languages (the i18n test enforces completeness; `r/index.html` is
+   already in its page list).
+4. **Tests** (in this order): server route shape + 404; a route test with `minMatches=2` proving the
+   filter; page helpers (`parseBoard`, `formatRate`) as pure functions with their own tests.
+5. **Docs**: §12 of the design doc (6a stays done; this becomes part of it), and a note in §5 here.
 
-Product questions still open are tracked in `docs/promptplay-platform.md` §13.
+### Acceptance
+
+- [ ] a finished match shows on the board without reloading the page
+- [ ] `?minMatches=2` hides one-off records; rows are capped
+- [ ] unknown room → `404`, and the process stays up (`/healthz` still answers)
+- [ ] four languages complete, `npm test` green, CI green, deployed and checked on `play.fyelan.com`
+
+### Then, in order
+
+| Unit | Scope | Size | Why it matters now |
+| --- | --- | --- | --- |
+| **M1-4 abuse guards** | `MAX_ROOMS` cap, per-IP room creation limit (Caddy forwards `X-Forwarded-For`), 429/503, never OOM | ½ day | the link is public; unbounded `POST /rooms` is the same class of outage as P29 |
+| **M1-5 identity** | runtime verifies a Better Auth session through `SESSION_VERIFY_URL` (D2); `match_players.user_id` starts filling; wins aggregate per user instead of per room | ½ day | without it a global leaderboard is meaningless; the column already exists |
+| **6b catalogue + sandboxes** | games from the database with sha256 + `runtime` version gate; tier-2 declarative games; tier-3 container per authored game with TTL reaping and the Vultre hardening | 2–3 days | "pick a game someone else made" |
+| **7 PromptPlay** | multi-turn prompt → manifest + engine + tests → sandboxed test run → publish | 3–4 days | the headline feature on the homepage |
+| **M4 profile** | avatar, signature, personal record page | 1 day | last, because it depends on M1-5 |
+
+Smaller items that can ride along with any unit:
+
+| Item | Note |
+| --- | --- |
+| Make the GHCR package private again (D16) | needs a `read:packages` token on the VM; public works today |
+| `play.fyelan.com` behind the Cloudflare proxy | optional, DNS-only is fine |
+| Rematch policy (automatic countdown vs host-only) | `docs/promptplay-platform.md` §13 |
+| `GET /` on the runtime returns a self-describing JSON | avoids "error not found" confusion when someone opens the host |
