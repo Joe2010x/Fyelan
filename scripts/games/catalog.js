@@ -57,6 +57,29 @@
         tag: "play.dino.tag",
       },
     },
+    {
+      id: "gomoku",
+      host: "browser",
+      runtime: "browser-1",
+      href: "/gomoku",
+      // Kept identical to `manifest` in scripts/games/gomoku/gomoku.js (test-guarded, like dino).
+      manifest: {
+        id: "gomoku",
+        host: "browser",
+        runtime: "browser-1",
+        name: "Gomoku",
+        summary: "Get five stones in a row against a rule-based AI — easy, medium or hard, all in your browser.",
+        author: { type: "builtin", id: "fyelan" },
+        players: { min: 1, max: 1 },
+        mode: "solo",
+      },
+      i18n: {
+        title: "play.gomoku.title",
+        lead: "play.gomoku.lead",
+        cta: "play.gomoku.cta",
+        tag: "play.gomoku.tag",
+      },
+    },
   ];
 
   function listGames() {

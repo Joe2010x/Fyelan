@@ -6,13 +6,19 @@ const path = require("node:path");
 const catalog = require("../scripts/games/catalog.js");
 
 const root = path.join(__dirname, "..");
-const REQUIRED_ENGINE_EXPORTS = ["createState", "start", "jump", "step", "isFinished", "score", "summary", "mount"];
+// Every browser game must expose these, and a per-game list adds the verbs that make it playable.
+const COMMON_ENGINE_EXPORTS = ["createState", "isFinished", "summary", "mount"];
+const REQUIRED_ENGINE_EXPORTS = {
+  dino: ["createState", "start", "jump", "step", "isFinished", "score", "summary", "mount"],
+  gomoku: ["createState", "start", "place", "aiTurn", "isFinished", "winnerLine", "score", "summary", "bestMove", "mount"],
+};
 
 test("the catalogue lists the built-in games with the fields the hub renders", () => {
   const games = catalog.listGames();
   const ids = games.map((game) => game.id);
   assert.ok(ids.includes("mastermind"));
   assert.ok(ids.includes("dino"));
+  assert.ok(ids.includes("gomoku"));
 
   for (const game of games) {
     assert.equal(typeof game.id, "string");
@@ -32,7 +38,8 @@ test("a browser game ships a pure engine that matches the catalogue manifest", (
     assert.ok(fs.existsSync(enginePath), `${game.id}: engine exists at ${enginePath}`);
     const engine = require(enginePath);
 
-    for (const name of REQUIRED_ENGINE_EXPORTS) {
+    const required = [...COMMON_ENGINE_EXPORTS, ...(REQUIRED_ENGINE_EXPORTS[game.id] || [])];
+    for (const name of new Set(required)) {
       assert.equal(typeof engine[name], "function", `${game.id}: engine exports ${name}()`);
     }
     assert.deepEqual(engine.manifest, game.manifest, `${game.id}: catalogue and engine manifests must not drift`);
