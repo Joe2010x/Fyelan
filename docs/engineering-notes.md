@@ -63,7 +63,7 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 2–7 | not started | — |
 
 Verified on the dev machine: `npm test` → **43 tests pass** (9 site tests + 34 game tests, ~360 ms);
-`npm run play -- --demo` exits 0. `node v26.14.0`.
+`npm run play -- --demo` exits 0. `node v26.14.0`. CI (`Tests`) runs both on every push and PR.
 
 `docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
 it did before this branch.
@@ -136,17 +136,6 @@ preview URL. A mismatch shows up as a 503 "Authentication database is not config
 inherits that host and its cookies/redirect will mismatch. Fix it to the current branch's URL,
 or move the value into an environment-specific config, before step 4 is accepted.
 
-**P16 — pushing a branch does not create a preview.**
-`git push` uploads code only; there is no GitHub-connected Worker build (the repo has zero
-Actions workflows and zero deployments). The existing preview at
-`feature-user-management-fyelan.aijo26se.workers.dev` was produced by hand.
-*Fact:* the `previews` section of `wrangler.jsonc` is consumed by
-`npx wrangler versions upload --preview-alias <name>`, which creates
-`https://<name>-fyelan.<subdomain>.workers.dev`.
-*Consequence:* step 4 acceptance must name the command that produced the URL it was checked on,
-otherwise "it works on the preview" is unverifiable. Pushing still matters — it is what a
-reviewer and CI act on.
-
 **P7 — secrets leak or the session breaks.**
 `.dev.vars` is gitignored; never paste its contents into a commit, a log, or a browser file.
 `BETTER_AUTH_SECRET` must be at least 32 random characters. Browser code must never read it.
@@ -211,6 +200,33 @@ Not needed and not possible here: `curl -fsSL https://docs.evroc.com/install.sh 
 | `Master-mind-frontend` | base URL hard-coded to a LAN IP | `playUrl` from one config value |
 | `VultreAgentRuntime` | `--network none`, 20 s batch lifetime | `--internal` network + idle TTL; hardening kept for tier 3 (D5) |
 
+### 4.5 Previews and CI
+
+**P16 — pushing a branch does not create a preview.**
+`git push` uploads code only; there is no GitHub-connected Worker build. The existing preview at
+`feature-user-management-fyelan.aijo26se.workers.dev` was produced by hand.
+*Fact:* the `previews` section of `wrangler.jsonc` is consumed by
+`npx wrangler versions upload --preview-alias <name>`, which creates
+`https://<name>-fyelan.<subdomain>.workers.dev`.
+*Consequence:* step 4 acceptance must name the command that produced the URL it was checked on,
+otherwise "it works on the preview" is unverifiable. Pushing still matters — it is what a
+reviewer and CI act on.
+
+**P17 — a workflow file that is not valid YAML fails in 0 seconds.**
+Symptom: the Actions run shows `X … 0s`, `gh run view` shows no steps, and GitHub says "This run
+likely failed because of a workflow file issue".
+Cause: `.github/workflows/*.yml` is YAML. A JavaScript-style header (`/** … */`, copied by habit
+from the source files in this repo) makes the whole document unparseable.
+*Fix:* use `#` comments, and parse the file before pushing:
+`ruby -ryaml -e 'YAML.load_file(".github/workflows/tests.yml")'`.
+`npm test` says nothing about YAML, so this is invisible locally.
+
+**P18 — Actions action versions drift.**
+`actions/checkout@v4` and `actions/setup-node@v4` emit a "Node.js 20 is deprecated" warning (the
+runner forces them onto Node 24). Latest releases are `v7`. Bump both next time the workflow is
+touched, and check with `gh api repos/actions/<name>/releases/latest --jq .tag_name` rather than
+guessing.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
@@ -227,7 +243,7 @@ list into the commit message or the PR description so the next session can see w
 - [x] match ends on win, on `maxAttempts` (only when **every** player is spent), and on the deadline
 - [x] `applyMove` does not mutate its input (asserted by deep-comparing the state before/after)
 - [x] `npm test` green (43) · `npm run play -- --demo` plays two matches and exits 0
-- [ ] `.github/workflows/tests.yml` runs `npm test` on push and pull request — first green run pending
+- [x] `.github/workflows/tests.yml` runs `npm test` on push and pull request — green, run `47638083483` (22 s)
 
 ### Step 2 — Room and presence (pure, clock-injected)
 
