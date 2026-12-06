@@ -201,9 +201,17 @@ docker compose down -v       # wipes it
 
 ```bash
 curl -sS https://play.fyelan.com/healthz                     # {"ok":true,...}
-curl -sS https://play.fyelan.com/catalogue | head -c 200      # {"games":[{"id":"mastermind",...}
-curl -sS -X POST https://play.fyelan.com/rooms               # {"code":"XXXXX"}
+curl -sS https://play.fyelan.com/catalogue | head -c 200      # lists gomoku AND mastermind
+curl -sS -X POST https://play.fyelan.com/rooms               # {"code":"XXXXX"}  (Mastermind default)
+curl -sS -X POST https://play.fyelan.com/rooms \
+     -H 'content-type: application/json' -d '{"gameId":"gomoku"}'   # {"code":"XXXXX"}  (Gomoku)
 ```
+
+Every game a page links to has to answer. An image built **before** a game was added keeps
+returning `400 {"code":"unknown_game"}` for it, so `/gomoku`'s "Play with a friend" fails while
+`/r` (Mastermind) still works — that is how a stale image hides. See **P35** in
+`engineering-notes.md`. The container smoke (`scripts/smoke-container.js`) now creates and plays a
+Gomoku room as well as a Mastermind one, so CI catches a missing game before it is deployed.
 
 Then the real one: open `https://fyelan.com/r/<code>` in **two different browsers** (a normal
 window and a private window — two tabs share `localStorage` and the second one supersedes the
@@ -224,6 +232,11 @@ cd docker && vi .env        # new GAME_IMAGE tag
 docker compose pull && docker compose up -d
 docker image prune -f
 ```
+
+> A new game reaches production **only when a fresh image is built and pulled** — the VM never
+> rebuilds on its own, and `GAME_IMAGE` in `docker/.env` is pinned to one tag. After merging a game,
+> wait for the Image workflow to publish the tag, bump `GAME_IMAGE`, then re-run the section 6
+> checks and confirm `/catalogue` lists **every** game (e.g. `gomoku` *and* `mastermind`).
 
 ## 8. Cost, pausing and teardown
 
@@ -268,6 +281,7 @@ Also remove the DNS record. Rooms are in memory, so nothing is lost that was not
 | `pull access denied … fyelan-game` | the package went private again | step 1, then `docker login` on the VM |
 | `error: required variable GAME_IMAGE is missing` | no `docker/.env` next to `compose.yaml` | `cp .env.example .env` in `docker/` |
 | Room page loads but has no colours | `/catalogue` blocked, or the Worker has no `PLAY_URL` | check `curl https://play.fyelan.com/catalogue`, then redeploy the Worker |
+| "Play with a friend" on `/gomoku` shows "Could not create a room", but `/r` still makes rooms | the runtime image predates `games/gomoku`, so `POST /rooms {gameId:"gomoku"}` answers `400 unknown_game` | rebuild the image from `main` and redeploy (P35); `/catalogue` must list `gomoku` |
 | Handshake fails with 403 in devtools | `ALLOWED_ORIGINS` missing the page origin | the browser's `Origin` is `https://fyelan.com`, not the runtime host |
 | Container restarts in a loop | `read_only` root and something wants to write | `docker compose logs game`; the runtime only needs `/tmp` |
 

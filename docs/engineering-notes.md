@@ -230,6 +230,20 @@ Cause: the standalone `listen()` defaulted to `PORT 0` (an ephemeral port), whil
 Run `npm run game` (8123) and `npx wrangler dev` (8787) together; `POST /rooms {gameId:"gomoku"}`
 then returns `{ code }`, proven live on 2026-12-06.
 
+**P35 — the live `/gomoku` "Play with a friend" button failed with "Could not create a room".**
+Symptom: on `fyelan.com/gomoku`, clicking "Play with a friend" showed the generic invite error and
+opened no room, while "Create a room" on `/r` (Mastermind) still worked.
+Cause: the deployed runtime answered `POST /rooms {gameId:"gomoku"}` with `400
+{"code":"unknown_game","message":"no game called gomoku"}` — its image had been built **before**
+`games/gomoku` existed and was never rebuilt, so `/catalogue` listed only `mastermind`. The site
+code was correct: the transport, CORS preflight (`204` for `Origin: https://fyelan.com`) and the
+client fetch all worked; the game simply was not in the running image.
+*Fix:* rebuild the runtime image from `main` and redeploy (`docker compose pull && docker compose up
+-d`, section 7 of `docs/deploy-evroc.md`). To stop it recurring, the container smoke
+(`scripts/smoke-container.js`) now **creates and plays a Gomoku room** as well as a Mastermind one,
+so an image that cannot host a published game fails CI instead of shipping. Verify live with
+`curl https://play.fyelan.com/catalogue` — it must list `gomoku` before `/gomoku` can invite.
+
 ### 4.3 evroc
 
 **P10 — the VM is unreachable after creation.**

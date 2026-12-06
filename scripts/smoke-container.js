@@ -48,24 +48,86 @@ function player(code, name) {
   };
 }
 
+/**
+ * A two-player Gomoku round, started exactly the way the `/gomoku` page's "Play with a friend"
+ * button does it: `POST /rooms {gameId:"gomoku"}`, two sockets join, black drops a stone.
+ *
+ * This is the guard that was missing when the live `/gomoku` invite shipped broken: the deployed
+ * runtime image had no `games/gomoku`, so the request answered `400 unknown_game` while the site
+ * showed "Could not create a room". The old smoke only ever proved Mastermind, so nobody noticed
+ * until a user tried to invite a friend. Building, playing and asserting a Gomoku room here means
+ * an image that cannot host Gomoku now fails CI instead of reaching `play.fyelan.com`.
+ */
+async function gomokuRound() {
+  const created = await fetch(`${base}/rooms`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ gameId: "gomoku" }),
+  });
+  if (created.status !== 201) {
+    throw new Error(`POST /rooms {gameId:"gomoku"} returned ${created.status} — the runtime cannot host Gomoku`);
+  }
+  const { code } = await created.json();
+  console.log(`POST /rooms gomoku   ${created.status} ${code}`);
+
+  const black = player(code, "black");
+  const white = player(code, "white");
+
+  await waitFor(() => black.ready() && white.ready(), "both gomoku sockets to be ready");
+  black.send({ t: "join", name: "black" });
+  white.send({ t: "join", name: "white" });
+
+  await waitFor(() => black.welcomed() && white.welcomed(), "both gomoku players to be welcomed");
+  const failure = black.error() || white.error();
+  if (failure) throw new Error(`gomoku join failed: ${failure.code} ${failure.message}`);
+
+  // The 1 s scheduler starts the match once both players are online.
+  await waitFor(
+    () => black.state() && black.state().snapshot.phase === "playing",
+    "the gomoku match to start",
+  );
+
+  const match = black.state().snapshot.match;
+  const size = (match && match.size) || 15;
+  const centre = Math.floor(size / 2) * size + Math.floor(size / 2);
+  // Black joined first, so black owns the black stones and moves first.
+  black.send({ t: "guess", move: centre });
+
+  await waitFor(() => {
+    const view = white.state() && white.state().snapshot.match;
+    return Boolean(view && view.board && view.board[centre] !== 0);
+  }, "the white player to see black's stone");
+
+  black.socket.close();
+  white.socket.close();
+  console.log(`gomoku round         black placed at ${centre}`);
+}
+
 async function main() {
   const health = await fetch(`${base}/healthz`);
   if (!health.ok) throw new Error(`/healthz returned ${health.status}`);
   console.log(`healthz              ${health.status} ${await health.text()}`);
 
+  const catalogue = await fetch(`${base}/catalogue`);
+  const { games } = await catalogue.json();
+  console.log(
+    `GET /catalogue       ${catalogue.status} ${games.length} game(s): ${games.map((entry) => entry.id).join(", ")}`,
+  );
+
+  // Every game the pages link to has to be in the runtime. A runtime image built before a game
+  // was added keeps answering that game with `unknown_game`; requiring it here fails the build.
+  const game = games.find((entry) => entry.id === "mastermind");
+  if (!game) throw new Error("the catalogue is missing mastermind");
+  if (!games.some((entry) => entry.id === "gomoku")) {
+    throw new Error("the catalogue is missing gomoku — is this a stale runtime image?");
+  }
+  const palette = (game.ui && game.ui.palette) || [];
+  if (palette.length === 0) throw new Error("the catalogue has no palette");
+
   const created = await fetch(`${base}/rooms`, { method: "POST", body: "{}" });
   if (created.status !== 201) throw new Error(`POST /rooms returned ${created.status}`);
   const { code } = await created.json();
   console.log(`POST /rooms          ${created.status} ${code}`);
-
-  const catalogue = await fetch(`${base}/catalogue`);
-  const { games } = await catalogue.json();
-  // This smoke plays a Mastermind round (guesses / attempts), so pick that game by id: the catalogue
-  // is ordered alphabetically and gomoku (which has no colour palette) now sorts first.
-  const game = games.find((entry) => entry.id === "mastermind") || games[0];
-  const palette = (game.ui && game.ui.palette) || [];
-  console.log(`GET /catalogue       ${catalogue.status} ${games.length} game(s), ${palette.length} colours`);
-  if (palette.length === 0) throw new Error("the catalogue has no palette");
 
   const ann = player(code, "ann");
   const bob = player(code, "bob");
@@ -108,6 +170,9 @@ async function main() {
 
   ann.socket.close();
   bob.socket.close();
+
+  // Prove the second published game actually plays, not just that it is listed.
+  await gomokuRound();
   console.log("ok");
 }
 
