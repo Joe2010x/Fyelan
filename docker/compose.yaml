@@ -31,6 +31,11 @@ services:
       # Where the *pages* are served from — the browser sends this as `Origin` when it opens the
       # socket and fetches /catalogue across origins. Omitting it rejects every real browser.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in docker/.env}
+      # Rooms and finished matches live here, so a restart (or a redeploy) no longer empties them.
+      DATABASE_URL: file:/data/fyelan.db
+    # The only writable path: the root filesystem stays read-only.
+    volumes:
+      - fyelan-data:/data
     # No `ports:` here on purpose — the runtime must not be reachable except through Caddy.
     expose:
       - "8080"
@@ -63,3 +68,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  fyelan-data:

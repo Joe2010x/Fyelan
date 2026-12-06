@@ -42,7 +42,8 @@ Rules of engagement:
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
 | `docs/` | `promptplay-platform.md` (design), `engineering-notes.md` (this file), `deploy-evroc.md` (the VM runbook) | no (`/docs/`) |
-| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport), `containment.js` (L5 self-proof) | no (`/game/`) |
+| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport), `store.js` (SQLite snapshots + match history), `containment.js` (L5 self-proof) | no (`/game/`) |
+| `game/migrations/` | numbered `.sql`, applied once at boot with a `schema_version` table | no (`/game/`) |
 | `game/package.json` | the runtime's own dependency set — only `ws` (D15) | no |
 | `docker/` | `Dockerfile` (the runtime image) + `compose.yaml` (what runs on the VM) | no (`/docker/`) |
 | `.github/workflows/` | `tests.yml` (npm test + demo), `image.yml` (build → L5 → L6 → push GHCR) | no (`/.github/`) |
@@ -68,7 +69,8 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
 | 5a — runtime image, L5 containment, L6 smoke, GHCR push | **accepted** | see `git log -- docker/Dockerfile` |
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
-| 6–7 | not started | — |
+| 6a — persistence (rooms, matches, room board) | **accepted** | see `git log -- game/store.js` |
+| 6b–7 | not started | — |
 
 **Live:** `https://play.fyelan.com` (Caddy → runtime) on VM `fyelan-game`, public IP
 `194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:3c68b912aadf`. Verified over the public
@@ -80,7 +82,7 @@ network.
 room page, `/api/play/config` and `PLAY_URL` only exist once this branch is merged and the Worker
 is deployed.
 
-Verified on the dev machine: `npm test` → **110 tests pass** (9 site + 101 runtime/config, ~1.5 s);
+Verified on the dev machine: `npm test` → **130 tests pass** (9 site + 121 runtime/config, ~2 s);
 `npm run play -- --demo` exits 0; `npm run game` serves `/healthz`; `npm run smoke:worker` passes.
 `node v26.14.0`. CI runs all of it on every push and PR.
 
@@ -475,10 +477,23 @@ Verified on 2026-12-06 (details and the evidence in `docs/deploy-evroc.md` §10)
 - [x] `POST /rooms` over HTTPS returns a code; `/catalogue` carries the palette
 - [x] WebSocket upgrade returns `101` for `Origin: https://fyelan.com` and `403` for a foreign one
 - [x] a two-player round finishes inside the compose network
+- [x] `reboot` → both containers came back by themselves (verified live on 2026-12-06)
 - [ ] two human browsers in one room — needs a person in front of two browsers
-- [ ] `reboot` → both containers come back by themselves (in-flight matches are lost until step 6)
 
-### Steps 6–7
+### Step 6a — Persistence
+
+- [x] migrations run once and are idempotent; a broken migration fails loudly instead of half-applying
+- [x] a room with players round-trips through the database and comes back after a restart
+- [x] a reaped room is deleted from the database as well as from memory
+- [x] a finished match is recorded once — replayed events do not double-count — and appears on the room board
+- [x] a player who never solved anything is still recorded as having played
+- [x] the room board ranks by wins and honours a `minMatches` filter
+- [x] `compose.yaml` mounts the volume and passes `DATABASE_URL`; the Dockerfile creates `/data` owned by
+      65532, because a read-only root would otherwise break the first write
+- [x] with no `DATABASE_URL` the runtime still runs memory-only — which is exactly what the CI container
+      smoke test uses
+
+### Steps 6b–7
 
 Defined when reached; the contract they must satisfy is D3 (a new game needs no server change)
 and D5 (tier-3 code never runs in-process).

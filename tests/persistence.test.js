@@ -1,0 +1,132 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { WebSocket } = require("ws");
+
+const { createGameServer } = require("../game/server.js");
+const { createStore } = require("../game/store.js");
+const registry = require("../game/registry.js");
+
+const ORIGIN = "https://fyelan.test";
+const GAME = registry.loadGame("mastermind");
+
+function tempDb(t) {
+  const dir = mkdtempSync(join(tmpdir(), "fyelan-persist-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "fyelan.db");
+}
+
+/** Boots a server against a real database file, exactly like the container does. */
+async function boot(t, dbPath) {
+  const store = createStore({ url: dbPath });
+  const server = createGameServer({
+    games: [GAME],
+    allowedOrigins: [ORIGIN],
+    tickMs: 20,
+    store,
+  });
+  const { port, url } = await server.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await server.close();
+  });
+  return { server, store, port, url, wsUrl: url.replace("http://", "ws://") };
+}
+
+/** A minimal room client: collects frames and lets a test wait for the one it needs. */
+function connect(wsUrl, code) {
+  const socket = new WebSocket(`${wsUrl}/r/${code}`, { origin: ORIGIN });
+  const frames = [];
+  socket.on("message", (raw) => frames.push(JSON.parse(raw.toString("utf8"))));
+  return {
+    socket,
+    frames,
+    async wait(predicate, label = "a frame") {
+      for (let attempt = 0; attempt < 250; attempt += 1) {
+        const found = frames.find(predicate);
+        if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`timed out waiting for ${label}; frames: ${JSON.stringify(frames)}`);
+    },
+    send: (message) => socket.send(JSON.stringify(message)),
+    close: () => socket.close(),
+  };
+}
+
+test("a room with players survives a restart", async (t) => {
+  const db = tempDb(t);
+
+  const first = await boot(t, db);
+  const { code } = first.server.newRoom("mastermind");
+
+  const ann = connect(first.wsUrl, code);
+  await ann.wait((frame) => frame.t === "ready", "ready");
+  ann.send({ t: "join", name: "ann" });
+  await ann.wait((frame) => frame.t === "welcome", "welcome");
+  await ann.wait(
+    (frame) => frame.t === "state" && frame.snapshot.phase === "playing",
+    "the first match to start",
+  );
+  ann.close();
+
+  await first.server.close();
+
+  // A brand new process, same file: this is what `docker compose up` after a restart does.
+  const second = await boot(t, db);
+  const restored = second.server.rooms.get(code);
+  assert.ok(restored, `room ${code} should have been restored`);
+  assert.equal(restored.room.players.length, 1);
+  assert.equal(restored.room.players[0].name, "ann");
+  assert.equal(restored.room.matchIndex, 1);
+  assert.equal(second.store.loadRoom(code).gameId, "mastermind");
+});
+
+test("a finished match is written down and shows on the room board", async (t) => {
+  const db = tempDb(t);
+  const { server, store, wsUrl } = await boot(t, db);
+
+  const { code } = server.newRoom("mastermind");
+  const ann = connect(wsUrl, code);
+  await ann.wait((frame) => frame.t === "ready");
+  ann.send({ t: "join", name: "ann" });
+  const welcome = await ann.wait((frame) => frame.t === "welcome");
+  const playerId = welcome.player.id;
+
+  await ann.wait((frame) => frame.t === "state" && frame.snapshot.phase === "playing");
+
+  // White box: the server holds the room, so the test can read the code and win on purpose.
+  const secret = server.rooms.get(code).room.match.state.secret;
+  ann.send({ t: "guess", move: secret });
+
+  const finished = await ann.wait(
+    (frame) => frame.t === "state" && frame.snapshot.phase === "finished",
+    "the match to finish",
+  );
+  assert.equal(finished.snapshot.match.winner, playerId);
+
+  const board = store.roomLeaderboard(code);
+  assert.equal(board.length, 1);
+  assert.equal(board[0].playerId, playerId);
+  assert.equal(board[0].wins, 1);
+  assert.equal(board[0].played, 1);
+  ann.close();
+});
+
+test("a room that is reaped is removed from the database too", async (t) => {
+  const db = tempDb(t);
+  const { server, store } = await boot(t, db);
+
+  const { code } = server.newRoom("mastermind");
+  // Put the room in the database without a socket, then let the TTL reaper find it expired.
+  store.saveRoom(code, "mastermind", { ...server.rooms.get(code).room, idleSince: 0 }, Date.now());
+  assert.ok(store.loadRoom(code));
+
+  server.rooms.get(code).room.idleSince = 0;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  assert.equal(server.rooms.get(code), undefined, "the room should be gone from memory");
+  assert.equal(store.loadRoom(code), null, "and gone from the database");
+});

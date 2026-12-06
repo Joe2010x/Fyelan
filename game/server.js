@@ -16,6 +16,7 @@ const { WebSocketServer } = require("ws");
 
 const registry = require("./registry.js");
 const room = require("./room.js");
+const { createStore } = require("./store.js");
 const { createRng } = require("./rng.js");
 
 /** A client frame larger than this is refused by the protocol layer. */
@@ -114,10 +115,12 @@ function createGameServer({
   heartbeatMs = 15_000,
   now = () => Date.now(),
   rng = createRng(Date.now()),
+  store = null,
 } = {}) {
   const catalogue = games ?? registry.loadCatalogue().games;
   const rooms = new Map();
   const connections = new Map();
+  const lastSaved = new Map();
   let connectionSeq = 0;
   const startedAt = now();
 
@@ -166,6 +169,52 @@ function createGameServer({
       connections.delete(id);
     }
     rooms.delete(code);
+    lastSaved.delete(code);
+    if (store) store.deleteRoom(code);
+  }
+
+  /**
+   * Everything that has to survive a restart is written here, and only here: the room snapshot
+   * when its version moved, and any match that just finished. `recordMatch` is idempotent, so a
+   * replayed event or a restored snapshot cannot double-count.
+   */
+  function persist(code, entry, events) {
+    if (!store) return;
+    const at = now();
+
+    for (const event of events) {
+      if (event.type !== "match_finished") continue;
+      const summary = entry.room.history[entry.room.history.length - 1];
+      if (summary) {
+        store.recordMatch(
+          {
+            id: `${code}-${summary.index}`,
+            roomCode: code,
+            gameId: entry.game.manifest.id,
+            index: summary.index,
+            startedAt: summary.startedAt ?? entry.room.createdAt,
+            finishedAt: summary.finishedAt ?? at,
+            winnerId: summary.winner,
+            finishReason: summary.finishReason,
+            secret: summary.secret,
+          },
+          summary.players,
+          at,
+        );
+      }
+      break;
+    }
+
+    if (lastSaved.get(code) !== entry.room.version) {
+      store.saveRoom(code, entry.game.manifest.id, entry.room, at);
+      lastSaved.set(code, entry.room.version);
+    }
+  }
+
+  /** Persist, then tell everyone. Every mutating handler goes through this. */
+  function commit(code, entry, events) {
+    persist(code, entry, events);
+    broadcast(code, { events });
   }
 
   /** The single scheduler: rooms only move forward here, once per `tickMs`. */
@@ -174,9 +223,29 @@ function createGameServer({
     for (const [code, entry] of rooms) {
       const result = room.tick(entry.room, entry.game, at, rng);
       entry.room = result.room;
+      // Idle timers change the room without emitting an event, so persist on every tick; the
+      // version check keeps it to one write per actual change.
+      persist(code, entry, result.events);
       if (result.events.length > 0) broadcast(code, { events: result.events });
       if (result.dropped) closeRoom(code, "room_expired");
     }
+  }
+
+  /** Rebuild the room map from the database. Called once, before the timers start. */
+  function restoreRooms() {
+    if (!store) return 0;
+    let restored = 0;
+    for (const saved of store.listRooms()) {
+      const game = gameById(saved.gameId);
+      if (!game) {
+        console.warn(`room ${saved.code} was saved for an unknown game "${saved.gameId}", skipping`);
+        continue;
+      }
+      rooms.set(saved.code, { game, room: saved.state });
+      lastSaved.set(saved.code, saved.state.version);
+      restored += 1;
+    }
+    return restored;
   }
 
   function welcome(session, player, extra = {}) {
@@ -205,7 +274,7 @@ function createGameServer({
     entry.room = result.room;
     session.playerId = result.player.id;
     welcome(session, { id: result.player.id, name: result.player.name, token: result.player.token });
-    broadcast(session.roomCode, { events: result.events });
+    commit(session.roomCode, entry, result.events);
   }
 
   function handleHello(session, message) {
@@ -233,7 +302,7 @@ function createGameServer({
     }
 
     welcome(session, { id: message.playerId });
-    broadcast(session.roomCode, { events: result.events });
+    commit(session.roomCode, entry, result.events);
   }
 
   function handleGuess(session, message) {
@@ -256,7 +325,7 @@ function createGameServer({
     if (result.error) return sendError(session.ws, result.error.code, result.error.message);
 
     entry.room = result.room;
-    broadcast(session.roomCode, { events: result.events });
+    commit(session.roomCode, entry, result.events);
   }
 
   function handleLeave(session) {
@@ -269,7 +338,7 @@ function createGameServer({
     session.moves = [];
 
     send(session.ws, { t: "left" });
-    broadcast(session.roomCode, { events: result.events });
+    commit(session.roomCode, entry, result.events);
   }
 
   function handleMessage(session, raw) {
@@ -446,7 +515,7 @@ function createGameServer({
       if (!entry) return;
       const result = room.disconnect(entry.room, { connectionId: session.id, now: now() });
       entry.room = result.room;
-      if (result.events.length > 0) broadcast(session.roomCode, { events: result.events });
+      if (result.events.length > 0) commit(session.roomCode, entry, result.events);
     });
 
     send(ws, { t: "ready", roomCode: session.roomCode, connectionId: session.id });
@@ -460,6 +529,7 @@ function createGameServer({
       http.once("error", reject);
       http.listen(port, host, () => {
         http.removeListener("error", reject);
+        const restored = restoreRooms();
         tickTimer = setInterval(tickRooms, tickMs);
         tickTimer.unref?.();
         heartbeatTimer = setInterval(() => {
@@ -474,31 +544,46 @@ function createGameServer({
         }, heartbeatMs);
         heartbeatTimer.unref?.();
         const address = http.address();
-        resolve({ port: address.port, url: `http://127.0.0.1:${address.port}` });
+        resolve({ port: address.port, url: `http://127.0.0.1:${address.port}`, restored });
       });
     });
   }
 
+  let closing = false;
+
   async function close() {
+    if (closing) return;
+    closing = true;
     clearInterval(tickTimer);
     clearInterval(heartbeatTimer);
     for (const session of connections.values()) session.ws.terminate();
     for (const socket of wss.clients) socket.terminate();
     await new Promise((resolve) => wss.close(() => resolve()));
     await new Promise((resolve) => http.close(() => resolve()));
+
+    // A graceful stop should not lose the last few hundred milliseconds of play.
+    if (store) {
+      for (const [code, entry] of rooms) persist(code, entry, []);
+      store.close();
+    }
   }
 
-  return { http, wss, rooms, connections, listen, close, newRoom, games: catalogue };
+  return { http, wss, rooms, connections, listen, close, newRoom, restoreRooms, games: catalogue };
 }
 
 if (require.main === module) {
   const { games, broken } = registry.loadCatalogue();
   for (const entry of broken) console.warn(`skipping games/${entry.id}: ${entry.message}`);
 
-  const server = createGameServer({ games });
-  server.listen().then(({ port }) => {
+  // No DATABASE_URL means play-only: rooms live in memory and vanish on restart. That is what the
+  // container smoke test in CI uses, and what a plain `npm run game` gets.
+  const store = process.env.DATABASE_URL ? createStore() : null;
+  const server = createGameServer({ games, store });
+  server.listen().then(({ port, restored }) => {
     console.log(`fyelan game runtime listening on http://127.0.0.1:${port}`);
     console.log(`games: ${games.map((game) => game.manifest.id).join(", ") || "none"}`);
+    if (store) console.log(`persistence: ${store.path} (${restored} room(s) restored)`);
+    else console.log("persistence: off (set DATABASE_URL to keep rooms across restarts)");
     console.log("POST /rooms to create a room, then connect a WebSocket to /r/<code>");
   });
 }
