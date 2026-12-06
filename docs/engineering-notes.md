@@ -65,9 +65,9 @@ Rules of engagement:
 
 ## 2. Current state
 
-**Branch** `main`, level with `origin/main` at `b467aac`. The work landed on
-`feature/game-platform`, `feature/persistence` and `feature/leaderboard`, all merged with
-`--no-ff`. `main` is the only branch that is ever deployed.
+**Branch** `main`, level with `origin/main`. M1-3 landed as `f6a88d0` (the `--no-ff` merge of
+`feature/leaderboard`). The work before it landed on `feature/game-platform` and
+`feature/persistence`, also merged with `--no-ff`. `main` is the only branch that is ever deployed.
 
 | Step | State | Proof |
 | --- | --- | --- |
@@ -91,15 +91,26 @@ Rules of engagement:
 | --- | --- |
 | runtime | `https://play.fyelan.com` — Caddy → `game:8080`, Let's Encrypt cert to 2027-03-06 |
 | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm, public IP `194.14.81.212` |
-| deployed image | `ghcr.io/joe2010x/fyelan-game:eeddfa9a889e` (later commits are docs/tests only) |
+| deployed image | `ghcr.io/joe2010x/fyelan-game:f6a88d0c4a62` (the room board; later commits are docs/tests only) |
 | database | `docker_fyelan-data` volume → `/data/fyelan.db` (WAL) |
 | room link | `https://fyelan.com/r/<code>` — the Worker routes `/r/*` and serves `PLAY_URL` |
+| room board | `https://play.fyelan.com/rooms/<code>/board` — 200 with the room's history, `404` for an unknown code |
 | cost | ~€0.09 for the first 2.5 h ≈ €20–30/month (P31) |
 
 Checked over the public internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket
 upgrade with `Origin: https://www.fyelan.com`, a `403` for a foreign origin, a two-player round in
 the compose network, and **a container restart restoring a room with its attempt history**
 (`persistence: /data/fyelan.db (1 room(s) restored)`).
+
+Checked again on 2026-12-06 after the M1-3 deploy, on `f6a88d0c4a62`:
+
+- `GET /rooms/<code>/board` → `{"code":…,"matches":0,"players":[]}`, `404` for `00000`, `/healthz`
+  still `ok` afterwards;
+- a real two-client match played to `max_attempts` over `wss://play.fyelan.com` → the board then
+  reports `matches: 1` with both players at `played: 1`, and `?minMatches=2` hides them;
+- the recreate kept the volume: the log says `1 room(s) restored`;
+- `https://www.fyelan.com/r/<code>` serves the new page (the `Board` card) — check with `curl -sSL`,
+  see P33.
 
 Local loop: `npm test` → **136 tests pass** (~1.3 s), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
@@ -282,6 +293,18 @@ runner forces them onto Node 24). Latest releases are `v7`. Bump both next time 
 touched, and check with `gh api repos/actions/<name>/releases/latest --jq .tag_name` rather than
 guessing.
 
+**P33 — a deploy looks like it did not happen, because `curl` followed no redirect.**
+Symptom: right after merging to `main`, `curl -sS https://fyelan.com/scripts/room.js | grep parseBoard`
+prints `0`, so the change looks missing; `npx wrangler deploy` then says
+`No updated asset files to upload`, which reads like a stale upload.
+Cause: `fyelan.com` answers `301` to `www.fyelan.com`, and the body of that redirect is Cloudflare's
+small HTML page — grepping it can never match. The assets were already the new ones.
+*Fix:* use `curl -sSL` (or fetch `https://www.fyelan.com/...` directly) before believing a negative,
+and make the check name what it looked for:
+`curl -sSL https://www.fyelan.com/r/<code> | grep -c leaderboard-card` → `1`.
+"No updated asset files to upload" means the edge already had identical content — compare the md5 of
+the served file with the local one instead of assuming the deploy failed.
+
 ### 4.6 Transport code
 
 **P19 — an unhandled `error` event on a socket kills the runtime.**
@@ -424,6 +447,11 @@ ref, so `git switch main` alone fails).
 *Rule:* after changing which branch is deployed, prove it — `git log --oneline -1` on the host must
 show the commit you think you deployed, and the effect of the change must be visible in
 `docker compose config` or the logs.
+*Seen again on 2026-12-06*, this time from a plain `main` clone: `git pull` printed `Already up to
+date` while `main` was two commits behind (`git rev-parse --is-shallow-repository` said `false`, so
+shallowness was not the cause). `git fetch origin main && git switch -C main FETCH_HEAD` moved it, and
+`git log --oneline -1` proved `f6a88d0`. Trust the fetch-and-switch pair plus the log line, never the
+`git pull` message.
 
 ## 5. Acceptance checklists
 
@@ -541,7 +569,8 @@ Verified on 2026-12-06 (details and the evidence in `docs/deploy-evroc.md` §10)
       rate renders as `—`, never `NaN%`
 - [x] four languages: `room.board`, `room.boardMatches`, `room.boardPlayed`, `room.boardEmpty`
 - [x] `npm test` green (136)
-- [ ] CI green, deployed and checked on `play.fyelan.com`
+- [x] CI green on `feature/leaderboard` and again on `main` (`f6a88d0`), image `f6a88d0c4a62` deployed
+      to `play.fyelan.com` — board route, `404`, `minMatches` and a real finished match checked live
 - [ ] watching the third card fill in after a finished match — needs a human in a real browser
 
 ### Steps 6b–7

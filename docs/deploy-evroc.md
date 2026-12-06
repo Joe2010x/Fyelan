@@ -10,9 +10,15 @@ this project actually has (checked with the CLI on 2026-12-06).
 > | --- | --- |
 > | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm |
 > | Public IP | `fyelan-game-ip` → `194.14.81.212` |
-> | Image | `ghcr.io/joe2010x/fyelan-game:3c68b912aadf` in `docker/.env` (the P29 fix) |
+> | Image | `ghcr.io/joe2010x/fyelan-game:f6a88d0c4a62` in `docker/.env` (M1-3, the room board) |
 > | Containers | `caddy` (80/443, the only published ports) + `game` (8080, compose network only, healthy) |
 > | Still open | the site serves `main`, so `fyelan.com/r/<code>` 404s until this branch is merged and deployed |
+>
+> **Updated 2026-12-06 for M1-3:** `docker compose up -d` recreated `game` on the new tag and the
+> volume kept its room (`persistence: /data/fyelan.db (1 room(s) restored)`). Watch out for P32 —
+> `git pull` on the host answered `Already up to date` while `main` was two commits behind, so the
+> host was moved with `git fetch origin main && git switch -C main FETCH_HEAD` and the tip was
+> confirmed with `git log --oneline -1`.
 
 **Shape of the deployment:** one VM, two containers. Caddy terminates TLS for
 `play.fyelan.com` on 80/443 and is the only thing reachable from the internet; the runtime
