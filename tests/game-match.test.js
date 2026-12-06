@@ -222,3 +222,51 @@ test("retiring a player who was the last one with attempts left ends the match",
   assert.equal(result.state, afterP2, "a finished match stays as it is");
 });
 
+test("solving does not end a round while another player can still beat your attempt count", () => {
+  const result = move(newState({ players: ["p1", "p2"] }), "p1", SECRET, NOW + 1000);
+  assert.equal(result.state.phase, "playing", "p2 can still do better");
+  assert.equal(result.state.winner, null);
+  assert.equal(result.state.players.p1.solvedAt, NOW + 1000);
+  assert.deepEqual(result.events.map((event) => event.type), ["attempt"]);
+});
+
+test("the fewest attempts wins, not whoever solved first", () => {
+  let state = newState({ players: ["p1", "p2"] });
+  // p1 cracks the code on its 3rd attempt.
+  state = move(state, "p1", [5, 5, 5, 5], NOW + 1).state;
+  state = move(state, "p1", [5, 5, 5, 4], NOW + 2).state;
+  state = move(state, "p1", SECRET, NOW + 3).state;
+  assert.equal(state.phase, "playing", "p2 has not finished yet");
+
+  // p2 cracks it on its 2nd attempt — fewer than p1 — so p2 wins once everyone is done.
+  state = move(state, "p2", [4, 4, 4, 4], NOW + 4).state;
+  const done = move(state, "p2", SECRET, NOW + 5).state;
+  assert.equal(done.phase, "finished");
+  assert.equal(done.winner, "p2", "two attempts beats three");
+});
+
+test("a tie on attempts goes to whoever solved first", () => {
+  let state = newState({ players: ["p1", "p2"] });
+  state = move(state, "p1", [5, 5, 5, 5], NOW + 1).state; // miss
+  state = move(state, "p1", SECRET, NOW + 2).state; // p1 solves in 2
+  state = move(state, "p2", [5, 5, 5, 5], NOW + 3).state; // miss
+  const done = move(state, "p2", SECRET, NOW + 4).state; // p2 solves in 2, but later
+  assert.equal(done.phase, "finished");
+  assert.equal(done.winner, "p1", "same attempt count, solved earlier wins");
+});
+
+test("a player who already cracked the code cannot keep guessing", () => {
+  const solved = move(newState({ players: ["p1", "p2"] }), "p1", SECRET, NOW + 1000).state;
+  const again = engine.applyMove(solved, { playerId: "p1", move: [0, 0, 0, 0], now: NOW + 2000 });
+  assert.equal(again.error.code, "already_solved");
+});
+
+test("a deadline still names the fewest-attempt solver instead of a draw", () => {
+  let state = newState({ players: ["p1", "p2"] });
+  state = move(state, "p1", SECRET, NOW + 1000).state; // p1 cracked it; p2 still playing
+  const late = engine.tick(state, state.deadlineAt);
+  assert.equal(late.state.phase, "finished");
+  assert.equal(late.state.winner, "p1", "running out of time does not erase a crack");
+  assert.equal(late.events[0].reason, "win");
+});
+

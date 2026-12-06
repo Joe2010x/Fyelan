@@ -1207,6 +1207,31 @@ img {
   border-radius: var(--radius-sm);
   background: var(--emerald-soft);
   color: var(--emerald);
+  animation: roomResultPop 0.3s ease-out;
+}
+
+.room-result.is-win {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 8px 28px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.room-result.is-win #result-text,
+.room-result.is-win #gomoku-result-text {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+@keyframes roomResultPop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .room-revealed {

@@ -219,6 +219,9 @@
     const resultPanel = byId("result-panel");
     const resultText = byId("result-text");
     const revealed = byId("revealed");
+    const submitBtn = byId("submit-guess");
+    const clearBtn = byId("clear-guess");
+    const soundBtn = byId("room-sound");
     const slotHost = byId("guess-slots");
     const paletteHost = byId("palette");
     const boardList = byId("board-list");
@@ -245,6 +248,18 @@
     let socket = null;
     let retryMs = 0;
     let playUrl = null;
+
+    // ── Sound: a tiny synthesized kit (scripts/game-audio.js); the mute choice persists ──
+    const audio = win.FyelanGameAudio ? win.FyelanGameAudio.create(win) : null;
+    function playCue(cue) {
+      if (audio) audio.play(cue);
+    }
+    function updateSoundButton() {
+      if (!soundBtn) return;
+      const on = !(audio && audio.isMuted());
+      soundBtn.textContent = t(on ? "room.soundOn" : "room.soundOff");
+      soundBtn.setAttribute("aria-pressed", String(on));
+    }
 
     function open(node, visible) {
       if (node) node.hidden = !visible;
@@ -291,6 +306,7 @@
           if (index < guess.length) {
             guess.splice(index, 1);
             renderSlots();
+            playCue("pick");
           }
         });
         slotHost.append(slot);
@@ -311,6 +327,8 @@
           if (guess.length >= slots) return;
           guess.push(index);
           renderSlots();
+          if (audio) audio.unlock();
+          playCue("pick");
         });
         paletteHost.append(button);
       });
@@ -469,8 +487,11 @@
       }
 
       if (gomokuResult) {
-        gomokuResult.hidden = match.phase !== "finished";
-        if (match.phase === "finished" && status && gomokuResultText) {
+        const finishedNow = match.phase === "finished";
+        const won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
+        gomokuResult.hidden = !finishedNow;
+        gomokuResult.classList.toggle("is-win", finishedNow && won);
+        if (finishedNow && status && gomokuResultText) {
           gomokuResultText.dataset.i18n = status.key;
           gomokuResultText.textContent = t(status.key);
         }
@@ -481,17 +502,39 @@
       const finish = describeFinish(state.snapshot);
       if (!resultPanel) return;
       resultPanel.hidden = finish === null;
-      if (!finish) return;
+      if (!finish) {
+        resultPanel.classList.remove("is-win", "is-loser");
+        return;
+      }
+
+      const me = state.identity ? state.identity.playerId : null;
+      const winnerId = state.snapshot.match && state.snapshot.match.winner;
+      const hasWinner = Boolean(winnerId);
+      const iWon = Boolean(winnerId && winnerId === me);
+      resultPanel.classList.toggle("is-win", hasWinner);
+      resultPanel.classList.toggle("is-loser", !hasWinner);
 
       resultText.replaceChildren();
-      const sentence = doc.createElement("span");
-      sentence.dataset.i18n = finish.key;
-      sentence.textContent = t(finish.key);
-      resultText.append(sentence);
-      if (finish.name) {
-        const winner = doc.createElement("strong");
-        winner.textContent = ` ${finish.name}`;
-        resultText.append(winner);
+      if (hasWinner) {
+        // The winner sees "You are the winner!"; everyone else sees "<name> is the winner".
+        if (iWon) {
+          const headline = doc.createElement("span");
+          headline.dataset.i18n = "room.youWin";
+          headline.textContent = t("room.youWin");
+          resultText.append(headline);
+        } else {
+          const who = doc.createElement("strong");
+          who.textContent = finish.name || "";
+          const suffix = doc.createElement("span");
+          suffix.dataset.i18n = "room.winnerSuffix";
+          suffix.textContent = ` ${t("room.winnerSuffix")}`;
+          resultText.append(who, suffix);
+        }
+      } else {
+        const sentence = doc.createElement("span");
+        sentence.dataset.i18n = finish.key;
+        sentence.textContent = t(finish.key);
+        resultText.append(sentence);
       }
 
       revealed.replaceChildren();
@@ -501,6 +544,34 @@
       revealed.append(label);
       const secret = (state.snapshot.match && state.snapshot.match.secret) || [];
       secret.forEach((colour) => revealed.append(swatch(colour)));
+    }
+
+    /** Feedback + victory sounds for whatever this frame just carried. Runs once per frame batch. */
+    function playFrameSounds(frame, finished) {
+      if (!audio || !Array.isArray(frame.events)) return;
+      const me = state.identity ? state.identity.playerId : null;
+      const snapshot = state.snapshot;
+      const match = snapshot && snapshot.match;
+
+      for (const event of frame.events) {
+        if (!event || event.type !== "attempt" || event.playerId !== me || !event.attempt) continue;
+        const { exact, misplaced } = event.attempt;
+        const slots = (match && match.slots) || 4;
+        if (exact === slots) playCue("solved");
+        else if (exact > 0) playCue("exact");
+        else if (misplaced > 0) playCue("misplaced");
+        else playCue("miss");
+      }
+
+      if (finished && match) {
+        let won;
+        if (snapshot.gameId === "gomoku") {
+          won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
+        } else {
+          won = Boolean(match.winner) && match.winner === me;
+        }
+        playCue(won ? "win" : "lose");
+      }
     }
 
     function render() {
@@ -528,7 +599,14 @@
             attemptsLeftLabel.textContent = left === null ? "" : `${t("room.attempts")}: ${left}`;
           }
 
+          const you = snapshot.match && snapshot.match.you;
+          const solved = Boolean(you && you.solvedAt);
+          const locked = snapshot.phase === "finished" || solved;
+          if (submitBtn) submitBtn.disabled = locked;
+          if (clearBtn) clearBtn.disabled = locked;
+
           if (snapshot.phase === "finished") setText(statusLabel, "room.nextRound");
+          else if (solved) setText(statusLabel, "room.solvedWaiting");
           else if (playerId) setText(statusLabel, "room.yourGuess");
           else setText(statusLabel, "room.waiting");
         }
@@ -622,6 +700,7 @@
           frame.events.some((event) => event && event.type === "match_finished");
         if (frame.t === "welcome" || finished) refreshBoard();
         if (finished) reportFinishedMatch();
+        playFrameSounds(frame, finished);
       });
 
       socket.addEventListener("close", () => {
@@ -728,13 +807,15 @@
         });
       }
 
-      const submit = byId("submit-guess");
-      if (submit) {
-        submit.addEventListener("click", () => {
+      if (submitBtn) {
+        submitBtn.addEventListener("click", () => {
+          if (submitBtn.disabled) return;
           if (!guessReady(guess, slots)) {
             setMessage(t("room.guessIncomplete"));
             return;
           }
+          if (audio) audio.unlock();
+          playCue("submit");
           send({ t: "guess", move: guess.slice() });
           guess = [];
           renderSlots();
@@ -742,11 +823,24 @@
         });
       }
 
-      const clear = byId("clear-guess");
-      if (clear) {
-        clear.addEventListener("click", () => {
+      if (clearBtn) {
+        clearBtn.addEventListener("click", () => {
           guess = [];
           renderSlots();
+        });
+      }
+
+      if (soundBtn) {
+        updateSoundButton();
+        soundBtn.addEventListener("click", () => {
+          if (audio) {
+            audio.toggle();
+            if (!audio.isMuted()) {
+              audio.unlock();
+              audio.play("pick");
+            }
+          }
+          updateSoundButton();
         });
       }
 

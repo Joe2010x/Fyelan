@@ -131,11 +131,48 @@ function attemptsLeft(state, player) {
   return Math.max(0, state.maxAttempts - player.attempts.length);
 }
 
-/** True when nobody can move any more, so the match must end without a winner. */
+/** True when every player has spent their last attempt (ignores who cracked the code). */
 function everyoneExhausted(state) {
   const ids = Object.keys(state.players);
   if (ids.length === 0) return false;
   return ids.every((id) => state.players[id].attempts.length >= state.maxAttempts);
+}
+
+/** A player is done once they cracked the code or spent their last attempt. */
+function isPlayerDone(state, player) {
+  return player.solvedAt !== null || player.attempts.length >= state.maxAttempts;
+}
+
+/** True when nobody can make another move: everyone has solved or run out of attempts. */
+function allPlayersDone(state) {
+  const ids = Object.keys(state.players);
+  if (ids.length === 0) return false;
+  return ids.every((id) => isPlayerDone(state, state.players[id]));
+}
+
+/**
+ * The round winner is the player who cracked the code in the **fewest attempts**. A tie on attempts
+ * goes to whoever solved first (smallest `solvedAt`), and a full tie falls back to seating order so
+ * the answer is deterministic. Returns null when nobody solved.
+ */
+function bestSolver(state) {
+  let best = null;
+  for (const id of Object.keys(state.players)) {
+    const player = state.players[id];
+    if (player.solvedAt === null) continue;
+    if (best === null) {
+      best = id;
+      continue;
+    }
+    const incumbent = state.players[best];
+    if (
+      player.attempts.length < incumbent.attempts.length ||
+      (player.attempts.length === incumbent.attempts.length && player.solvedAt < incumbent.solvedAt)
+    ) {
+      best = id;
+    }
+  }
+  return best;
 }
 
 function finish(next, now, reason, winner) {
@@ -144,6 +181,15 @@ function finish(next, now, reason, winner) {
   next.finishReason = reason;
   next.winner = winner;
   return { type: "match_finished", reason, winner };
+}
+
+/**
+ * Settle a round whose outcome can no longer change: the fewest-attempt solver wins. `noSolverReason`
+ * is used when nobody cracked the code — "max_attempts" or "deadline".
+ */
+function settle(next, now, noSolverReason) {
+  const winner = bestSolver(next);
+  return finish(next, now, winner ? "win" : noSolverReason, winner);
 }
 
 /**
@@ -173,8 +219,9 @@ function retire(state, playerId, now) {
 
   if (Object.keys(next.players).length === 0) {
     events.push(finish(next, now, "abandoned", null));
-  } else if (everyoneExhausted(next)) {
-    events.push(finish(next, now, "max_attempts", null));
+  } else if (allPlayersDone(next)) {
+    // Whoever solved still counts; a leaver only ends the round once nobody can move any more.
+    events.push(settle(next, now, "max_attempts"));
   }
 
   return { state: next, events };
@@ -196,6 +243,9 @@ function applyMove(state, { playerId, move, now }) {
   if (!player) {
     return { error: { code: "unknown_player", message: "you are not in this match" } };
   }
+  if (player.solvedAt !== null) {
+    return { error: { code: "already_solved", message: "you already cracked the code" } };
+  }
   if (player.attempts.length >= state.maxAttempts) {
     return { error: { code: "out_of_attempts", message: "you are out of attempts" } };
   }
@@ -210,12 +260,12 @@ function applyMove(state, { playerId, move, now }) {
   next.version += 1;
 
   const events = [{ type: "attempt", playerId, attempt: { ...attempt } }];
+  if (exact === state.slots) next.players[playerId].solvedAt = now;
 
-  if (exact === state.slots) {
-    next.players[playerId].solvedAt = now;
-    events.push(finish(next, now, "win", playerId));
-  } else if (everyoneExhausted(next)) {
-    events.push(finish(next, now, "max_attempts", null));
+  // Cracking the code first no longer wins on its own: the round settles only once nobody can
+  // change the outcome any more (everyone solved or out of attempts). Then fewest attempts wins.
+  if (allPlayersDone(next)) {
+    events.push(settle(next, now, "max_attempts"));
   }
 
   return { state: next, events };
@@ -228,7 +278,8 @@ function tick(state, now) {
   }
   const next = structuredClone(state);
   next.version += 1;
-  return { state: next, events: [finish(next, now, "deadline", null)] };
+  // Time is up: settle with whatever solvers already exist (fewest attempts wins), else no winner.
+  return { state: next, events: [settle(next, now, "deadline")] };
 }
 
 /**
@@ -258,7 +309,7 @@ function view(state, viewerId) {
       attemptsLeft: attemptsLeft(state, state.players[id]),
       attempts: state.players[id].attempts.map((attempt) => ({ ...attempt })),
     })),
-    you: me ? { id: viewerId, attemptsLeft: attemptsLeft(state, me) } : null,
+    you: me ? { id: viewerId, attemptsLeft: attemptsLeft(state, me), solvedAt: me.solvedAt } : null,
   };
 }
 
@@ -291,5 +342,9 @@ module.exports = {
   isFinished,
   summary,
   validateMove,
+  everyoneExhausted,
+  isPlayerDone,
+  allPlayersDone,
+  bestSolver,
 };
 

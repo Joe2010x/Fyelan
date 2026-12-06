@@ -183,11 +183,23 @@ test("a finished match is announced to every socket, which is what refreshes the
   await bob.next(isPlaying);
 
   // White box: the page never sees the secret, but the test may, so the win is real, not faked.
-  ann.send({ t: "guess", move: server.rooms.get(code).room.match.state.secret });
-
+  const secret = server.rooms.get(code).room.match.state.secret;
   const finishedOn = (message) =>
     message.t === "state" &&
     (message.events || []).some((event) => event.type === "match_finished");
+
+  // Ann solves first, but the round does NOT end: Bob can still beat her on attempt count.
+  ann.send({ t: "guess", move: secret });
+  await ann.next(
+    (message) =>
+      message.t === "state" &&
+      message.snapshot.phase === "playing" &&
+      (message.events || []).some((event) => event.type === "attempt"),
+  );
+
+  // Bob solves too — now everyone is done and the round settles. Both used one attempt, so the
+  // tie goes to whoever solved first, which is Ann.
+  bob.send({ t: "guess", move: secret });
 
   const forAnn = await ann.next(finishedOn);
   const forBob = await bob.next(finishedOn);
@@ -196,7 +208,7 @@ test("a finished match is announced to every socket, which is what refreshes the
   assert.deepEqual(
     forAnn.events.filter((event) => event.type === "match_finished").map((event) => event.winner),
     [ann.playerId],
-    "the event names the winner",
+    "the fewest-attempt winner (tie broken by the earliest solve) is named",
   );
 
   // The board the page will fetch once it sees that event.
