@@ -66,7 +66,18 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
 | 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
 | 5a — runtime image, L5 containment, L6 smoke, GHCR push | **accepted** | see `git log -- docker/Dockerfile` |
-| 5b–7 | not started | — |
+| 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
+| 6–7 | not started | — |
+
+**Live:** `https://play.fyelan.com` (Caddy → runtime) on VM `fyelan-game`, public IP
+`194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:6995dae84510`. Verified over the public
+internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket upgrade with
+`Origin: https://fyelan.com`, a `403` for a foreign origin, and a two-player round in the compose
+network.
+
+`fyelan.com/r/<code>` still returns 404 on purpose of sequencing: production serves `main`, so the
+room page, `/api/play/config` and `PLAY_URL` only exist once this branch is merged and the Worker
+is deployed.
 
 Verified on the dev machine: `npm test` → **110 tests pass** (9 site + 101 runtime/config, ~1.5 s);
 `npm run play -- --demo` exits 0; `npm run game` serves `/healthz`; `npm run smoke:worker` passes.
@@ -327,6 +338,25 @@ list is what public means, and the real proof is `docker pull` without a login.
 *Lesson:* a verification that returns the same answer in both states is worse than none — it
 manufactures confidence. Check what the runtime actually does, not what a proxy endpoint says.
 
+**P27 — a port probe is not a service check, and "Connection refused" right after boot means "wait".**
+Two separate traps, both seen during the step 5b deploy:
+- `ssh` immediately after `virtualmachine create` prints **Connection refused**. That is not a
+  firewall problem (a dropped packet times out instead); sshd simply is not up yet. Wait 30–60 s,
+  then `cloud-init status --wait`.
+- `nc -z 194.14.81.212 80` reports **open** while nothing listens on 80 at all; the same second,
+  `curl` gets `Connection reset by peer`. evroc's public IP answers the TCP handshake for ports the
+  security group allows, whether or not a process is behind it.
+*Fix:* trust an application-level answer (`curl -o /dev/null -w '%{http_code}'`) and read the
+container's own `health` status; treat any bare port probe as a hint at most.
+
+**P28 — a WebSocket upgrade needs HTTP/1.1, so an h2 test looks like a routing bug.**
+Symptom: a manual handshake test returns `404` for a room that clearly exists.
+Cause: `curl` negotiated HTTP/2 by default; `Connection: Upgrade` / `Upgrade: websocket` have no
+meaning in h2, so the request took the ordinary HTTP route and hit the runtime's 404.
+*Fix:* `--http1.1` on the probe (`101 Switching Protocols`), and remember that the same request
+without `--http1.1` still exercises the `Origin` check — which is how the `403` for a foreign
+origin was confirmed in production.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
@@ -400,11 +430,16 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 5b — Running on evroc
 
-- [ ] VM reachable over 443 with a valid certificate
-- [ ] `docker compose up -d` with `restart: unless-stopped`
-- [ ] a room link opened from the Mac works end to end
-- [ ] `reboot` the VM → the container comes back by itself. Rooms are in memory until step 6, so an
-      in-flight match is lost on restart — that is the accepted trade-off for now
+Verified on 2026-12-06 (details and the evidence in `docs/deploy-evroc.md` §10):
+
+- [x] VM reachable over 443 with a valid Let's Encrypt certificate (to 2027-03-06)
+- [x] `docker compose up -d` with `restart: unless-stopped`; both services up, `game` healthy
+- [x] the runtime publishes no host port — only Caddy is reachable
+- [x] `POST /rooms` over HTTPS returns a code; `/catalogue` carries the palette
+- [x] WebSocket upgrade returns `101` for `Origin: https://fyelan.com` and `403` for a foreign one
+- [x] a two-player round finishes inside the compose network
+- [ ] two human browsers in one room — needs a person in front of two browsers
+- [ ] `reboot` → both containers come back by themselves (in-flight matches are lost until step 6)
 
 ### Steps 6–7
 

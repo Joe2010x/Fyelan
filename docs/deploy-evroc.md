@@ -3,6 +3,17 @@
 Step 5b of `docs/promptplay-platform.md`. Everything here is copy-paste; the values are the ones
 this project actually has (checked with the CLI on 2026-12-06).
 
+> **Deployed 2026-12-06** — `https://play.fyelan.com` serves the runtime behind Caddy with a
+> Let's Encrypt certificate valid to 2027-03-06.
+>
+> | | |
+> | --- | --- |
+> | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm |
+> | Public IP | `fyelan-game-ip` → `194.14.81.212` |
+> | Image | `ghcr.io/joe2010x/fyelan-game:6995dae84510` in `docker/.env` |
+> | Containers | `caddy` (80/443, the only published ports) + `game` (8080, compose network only, healthy) |
+> | Still open | the site serves `main`, so `fyelan.com/r/<code>` 404s until this branch is merged and deployed |
+
 **Shape of the deployment:** one VM, two containers. Caddy terminates TLS for
 `play.fyelan.com` on 80/443 and is the only thing reachable from the internet; the runtime
 container has no published port at all.
@@ -210,6 +221,10 @@ Also remove the DNS record. Rooms are in memory, so nothing is lost that was not
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| `ssh: connect … Connection refused` right after creating the VM | sshd has not started yet; cloud-init is still running | wait 30–60 s, then `cloud-init status --wait` once inside |
+| `nc -z` says 22/80/443 are open but `curl` gets `Connection reset` | the public IP answers the handshake for allowed ports even when nothing listens | trust an application-level check (`curl`), never a port probe (P27) |
+| a manual WebSocket test returns `404` | `curl` negotiated HTTP/2, where `Upgrade` means nothing | add `--http1.1`; with the right `Origin` it answers `101` (P28) |
+| `curl: Could not resolve host` just after adding the record | the resolver cached the earlier NXDOMAIN | check with `dig @1.1.1.1`, test with `curl --resolve play.fyelan.com:443:<ip>` |
 | `ssh: connect … Connection refused` | no security group / VM not running | check the four `--security-group` flags, `evroc compute virtualmachine get` |
 | `permission denied (publickey)` | wrong key, or the VM was made with a different one | the key is fixed at creation; recreate the VM with `~/.ssh/id_ed25519.pub` |
 | Caddy: `no such host` | A record missing or not propagated | `dig +short play.fyelan.com` |
@@ -222,10 +237,17 @@ Also remove the DNS record. Rooms are in memory, so nothing is lost that was not
 
 ## 10. Acceptance (step 5b)
 
-- [ ] `https://play.fyelan.com/healthz` answers with a valid certificate
-- [ ] `POST /rooms` over HTTPS returns a code
-- [ ] `docker compose ps` reports both services healthy, both with `restart: unless-stopped`
-- [ ] two browsers join the same room and finish a round
-- [ ] `sudo reboot` → both containers come back on their own (rooms are in-memory, so an
-      in-flight match is lost — accepted until step 6)
-- [ ] the room link opened from the Mac works end to end through `fyelan.com/r/<code>`
+Verified on 2026-12-06 against the live deployment:
+
+- [x] `https://play.fyelan.com/healthz` answers with a valid certificate (Let's Encrypt, to 2027-03-06)
+- [x] `POST /rooms` over HTTPS returns a code (`{"code":"LQLDC"}`)
+- [x] `docker compose ps` reports `game` healthy and `caddy` up, both `restart: unless-stopped`
+- [x] the runtime publishes no host port: `game` shows only `8080/tcp`
+- [x] a WebSocket upgrade over TLS with `Origin: https://fyelan.com` returns `101 Switching Protocols`
+- [x] the same upgrade with `Origin: https://evil.test` returns `403` (P24 holds in production)
+- [x] a full two-player round runs inside the compose network (L6 smoke, `ok`)
+- [ ] two browsers join the same room and finish a round — needs two human browsers
+- [ ] `sudo reboot` → both containers come back on their own (rooms are in-memory, so an in-flight
+      match is lost — accepted until step 6)
+- [ ] `fyelan.com/r/<code>` works end to end — blocked on merging this branch and deploying the
+      Worker, which is where `PLAY_URL` lives
