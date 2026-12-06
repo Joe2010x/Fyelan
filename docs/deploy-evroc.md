@@ -228,7 +228,7 @@ to their own origin.
 # on the Mac: push, let the Image workflow publish a new tag
 ssh ubuntu@play.fyelan.com
 cd Fyelan && git pull
-cd docker && vi .env        # new GAME_IMAGE tag
+cd docker && vi .env        # new GAME_IMAGE tag  (vi: Esc then :wq = save+quit, :q! = quit without saving)
 docker compose pull && docker compose up -d
 docker image prune -f
 ```
@@ -283,6 +283,8 @@ Also remove the DNS record. Rooms are in memory, so nothing is lost that was not
 | Room page loads but has no colours | `/catalogue` blocked, or the Worker has no `PLAY_URL` | check `curl https://play.fyelan.com/catalogue`, then redeploy the Worker |
 | "Play with a friend" on `/gomoku` shows "Could not create a room", but `/r` still makes rooms | the runtime image predates `games/gomoku`, so `POST /rooms {gameId:"gomoku"}` answers `400 unknown_game` | rebuild the image from `main` and redeploy (P35); `/catalogue` must list `gomoku` |
 | Handshake fails with 403 in devtools | `ALLOWED_ORIGINS` missing the page origin | the browser's `Origin` is `https://fyelan.com`, not the runtime host |
+| Host `git pull` says "Need to specify how to reconcile divergent branches", or `git log origin/main..HEAD` errors `unknown revision` | the deploy clone was made single-branch, so it has **no `origin/main`** tracking ref and `main` has no upstream — `pull` cannot compare | `git fetch origin main && git switch -C main FETCH_HEAD` (P32), or repair it once: `git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && git fetch origin --prune && git branch -u origin/main main && git config pull.ff only` |
+| Stuck at a screen full of `~` lines / can't type a command (`vi`) | the runbook's `vi .env` opened the `vi` editor | press `Esc`, then type `:wq` + Enter to save or `:q!` + Enter to quit without saving — you are back in the shell |
 | Container restarts in a loop | `read_only` root and something wants to write | `docker compose logs game`; the runtime only needs `/tmp` |
 
 ## 10. Acceptance (step 5b)
