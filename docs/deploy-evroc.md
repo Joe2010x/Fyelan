@@ -125,7 +125,7 @@ docker --version && docker compose version   # if this says "permission denied",
 git clone --depth 1 --branch feature/game-platform https://github.com/Joe2010x/Fyelan.git
 cd Fyelan/docker
 cp .env.example .env
-vi .env      # paste the newest tag from the Image workflow run summary
+vi .env      # GAME_IMAGE: newest tag from the Image run summary; ALLOWED_ORIGINS already correct
 docker compose up -d
 docker compose ps
 docker compose logs -f caddy        # watch it obtain the certificate
