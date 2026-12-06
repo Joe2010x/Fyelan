@@ -41,7 +41,7 @@ Rules of engagement:
 | `database/schema/*.sql` | D1 migrations (Better Auth tables) | no (`/database/`) |
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
-| `docs/` | this file + design notes | no (`/docs/`) |
+| `docs/` | `promptplay-platform.md` (design), `engineering-notes.md` (this file), `deploy-evroc.md` (the VM runbook) | no (`/docs/`) |
 | `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport), `containment.js` (L5 self-proof) | no (`/game/`) |
 | `game/package.json` | the runtime's own dependency set — only `ws` (D15) | no |
 | `docker/` | `Dockerfile` (the runtime image) + `compose.yaml` (what runs on the VM) | no (`/docker/`) |
@@ -105,6 +105,8 @@ to respect.
 | D13 | Container images are built **in GitHub Actions and pushed to GHCR**; the dev machine never runs Docker. | `docker/Dockerfile` must build on `ubuntu-latest` with no host-specific steps. L5/L6 run in CI. |
 | D14 | Guests may play (anonymous token); an account only adds persistence. | Joining must never require the auth API to be reachable. |
 | D15 | The image builds from **`game/package.json`** (only `ws`), not the root package. | Two lockfiles exist; the `ws` version must match the root one, and `tests/workflow.test.js` fails if it drifts. The runtime never ships `better-auth`. |
+| D16 | The GHCR package is **public** so the VM can pull without credentials. *(Temporary — revisit before launch.)* | The image holds no secrets and the runtime refuses credential-looking env vars. The improvement is a private package plus a `read:packages` token on the server; tracked in §7. |
+| D17 | `ALLOWED_ORIGINS` lists **where the pages live** (`fyelan.com`), not where the runtime lives. | A browser on `fyelan.com` sends `Origin: https://fyelan.com` to `play.fyelan.com`. Listing only the runtime host rejects every real client (P24). `tests/workflow.test.js` guards the compose file. |
 
 ## 4. Pitfalls
 
@@ -177,9 +179,13 @@ Pre-2013 CPUs lack AVX2, and installers that check `hw.model` see an unsupported
 ### 4.3 evroc
 
 **P10 — the VM is unreachable after creation.**
-Without `--security-group` the VM firewall **drops all traffic** (evroc docs, verbatim).
-*Fix:* always pass at least `default-allow-ssh`, `default-allow-egress`,
-`default-allow-intra-vpc`, plus a custom group allowing 443/80 for the game runtime.
+Without `--security-group` the VM firewall **drops all traffic** (evroc docs, verbatim), including
+SSH — there is no partial fix, the VM has to be recreated.
+*Fix:* pass `default-allow-ssh`, `default-allow-egress`, `default-allow-intra-vpc` and
+`default-allow-web-protocols`.
+*Checked on this project:* `default-allow-web-protocols` already allows ingress **TCP 80 and 443**
+(v4 and v6), so no custom security group is needed for Caddy. Verify with
+`evroc networking securitygroup get default-allow-web-protocols`.
 
 **P11 — `virtualmachine create` rejects the call.**
 `--subnet` is required and must be in the same zone; zones are `a|b|c` (short for
@@ -286,6 +292,17 @@ filesystem too. The probe answers "not writable" either way.
 treat "cannot determine" as a failure. Ship a **negative control** next to the positive one: in CI
 the same check runs without `--read-only` and must exit non-zero, otherwise the check is theatre.
 
+**P24 — the Origin allow-list is about the pages, not the runtime.**
+Symptom: every browser handshake is refused with 403 while `curl` and the test suite pass — because
+neither of those sends an `Origin` header at all.
+Cause: the room page is served from `https://fyelan.com` and connects to `wss://play.fyelan.com`,
+so the browser sends `Origin: https://fyelan.com`. Configuring the runtime with only its own host
+(`PUBLIC_ORIGIN=https://play.fyelan.com`) leaves the list missing the origin that actually arrives.
+*Fix:* put the site origins in `ALLOWED_ORIGINS` (D17). Guarded by `tests/workflow.test.js` (the
+compose file must pass it) and by a server test that reproduces the production shape.
+*Lesson:* an allow-list that is only ever exercised by requests **without** the header passes its
+tests while rejecting all real traffic.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
@@ -384,8 +401,16 @@ and D5 (tier-3 code never runs in-process).
 
 ## 7. Next action
 
-Step 1, exactly as listed above. Nothing needs to be installed first, and no cloud resource is
-touched until step 5b.
+**Step 5b — the deploy itself**, which needs a human at the evroc console. The full sequence,
+including the DNS step and the teardown, is written out in `docs/deploy-evroc.md`.
 
-Open product questions are tracked in `docs/promptplay-platform.md` §13; of those, only the
-evroc VM shape (step 5b) and rematch policy can still change a decision.
+Open items to pick up later (none of them block the deploy):
+
+| # | Item | Why it matters |
+| --- | --- | --- |
+| 1 | Make the GHCR package private again and give the VM a `read:packages` token (D16) | public works today, but it is not a launch posture |
+| 2 | Room snapshots to `DATABASE_URL` (step 6) | a restart currently loses in-flight matches |
+| 3 | Rematch policy: automatic countdown vs host-only | `docs/promptplay-platform.md` §13 |
+| 4 | `play.fyelan.com` behind the Cloudflare proxy once the certificate exists | optional; DNS-only is fine |
+
+Product questions still open are tracked in `docs/promptplay-platform.md` §13.

@@ -338,6 +338,20 @@ test("a reconnect keeps the attempt history and comes back online", async (t) =>
   assert.equal(health.connections, 1);
 });
 
+test("the allowed origins describe the pages, not the runtime host", async (t) => {
+  // Production shape: the room page is served from fyelan.com and connects to play.fyelan.com.
+  // Listing only the runtime's own host would reject every browser.
+  const { url, wsUrl } = await start(t, { allowedOrigins: ["https://fyelan.com"] });
+  const code = await newRoomCode(url);
+
+  const fromSite = client(`${wsUrl}/r/${code}`, { origin: "https://fyelan.com" });
+  await fromSite.next("ready");
+
+  const fromRuntime = client(`${wsUrl}/r/${code}`, { origin: "https://play.fyelan.com" });
+  const error = await fromRuntime.failed;
+  assert.match(String(error.message), /403/);
+});
+
 test("the page's reducer understands the frames the server actually sends", async (t) => {
   const { url, wsUrl } = await start(t);
   const code = await newRoomCode(url);

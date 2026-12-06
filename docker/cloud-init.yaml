@@ -1,0 +1,19 @@
+#cloud-config
+# Passed to `evroc compute virtualmachine create --cloud-init-user-data`.
+# Installs Docker with the compose plugin and prepares the directory the compose file lives in.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - git
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - mkdir -p /opt/fyelan
+  - chown ubuntu:ubuntu /opt/fyelan
+  - |
+    cat > /opt/fyelan/README <<'EOF'
+    Deploy steps live in the repository: docs/deploy-evroc.md
+    docker compose reads docker/.env next to docker/compose.yaml.
+    EOF

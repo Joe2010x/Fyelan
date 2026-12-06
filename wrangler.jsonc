@@ -39,6 +39,7 @@
   },
   "vars": {
     "BETTER_AUTH_URL": "https://fyelan.com",
-    "BETTER_AUTH_TRUSTED_ORIGINS": "https://fyelan.com,https://www.fyelan.com"
+    "BETTER_AUTH_TRUSTED_ORIGINS": "https://fyelan.com,https://www.fyelan.com",
+    "PLAY_URL": "https://play.fyelan.com"
   }
 }

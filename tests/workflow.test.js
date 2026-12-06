@@ -145,3 +145,30 @@ test("the compose file keeps the same hardening as the image", () => {
   }
 });
 
+
+test("the deployment lets the site talk to the runtime", () => {
+  const compose = read("docker/compose.yaml");
+  const env = read("docker/.env.example");
+
+  // The browser sends Origin: <where the page is saved from>, which is fyelan.com — not the
+  // runtime host. Without the site origin in the list every handshake is refused with 403.
+  assert.match(compose, /ALLOWED_ORIGINS:/, "compose must pass the allowed page origins");
+  assert.match(env, /ALLOWED_ORIGINS=https:\/\/fyelan\.com/, "the site origin must be listed in .env");
+
+  // The runtime must not be published on the host: Caddy is the only way in.
+  assert.doesNotMatch(compose, /"8080:8080"/, "the runtime must not publish 8080 on the host");
+  assert.match(compose, /expose:/, "the runtime should be reachable only on the compose network");
+});
+
+test("Caddy terminates TLS for the play subdomain", () => {
+  const caddyfile = read("docker/Caddyfile");
+  assert.match(caddyfile, /^play\.fyelan\.com \{/m);
+  assert.match(caddyfile, /reverse_proxy game:8080/);
+
+  const compose = read("docker/compose.yaml");
+  assert.match(compose, /image: caddy:2-alpine/);
+  for (const port of ['"80:80"', '"443:443"']) {
+    assert.ok(compose.includes(port), `Caddy must publish ${port} for ACME and HTTPS`);
+  }
+});
+

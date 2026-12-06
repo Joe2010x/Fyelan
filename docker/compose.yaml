@@ -1,22 +1,41 @@
-# Runs on the evroc VM (step 5b). `docker compose pull && docker compose up -d`.
+# Runs on the evroc VM (step 5b). See docs/deploy-evroc.md for the whole sequence.
 #
-#   GAME_IMAGE=ghcr.io/<owner>/fyelan-game:<sha> PUBLIC_ORIGIN=https://play.fyelan.com \
-#     docker compose -f docker/compose.yaml up -d
+#   cd docker && cp .env.example .env && vi .env
+#   docker compose up -d
 #
-# TLS is terminated in front of this (Caddy or the evroc load balancer); the container itself
-# only ever listens on plain HTTP inside the host.
+# Two services:
+#   caddy — terminates TLS for play.fyelan.com on 80/443, the only thing exposed to the internet;
+#   game  — the runtime image, reachable only from the compose network as `game:8080`.
 services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - game
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
   game:
-    image: ${GAME_IMAGE:?set GAME_IMAGE to the ghcr.io image tag you deployed}
+    image: ${GAME_IMAGE:?set GAME_IMAGE in docker/.env}
     restart: unless-stopped
     environment:
       PORT: "8080"
       HOST: "0.0.0.0"
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN to the https origin players use}
-    ports:
-      - "8080:8080"
+      # Where the runtime itself is reachable.
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in docker/.env}
+      # Where the *pages* are served from — the browser sends this as `Origin` when it opens the
+      # socket and fetches /catalogue across origins. Omitting it rejects every real browser.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in docker/.env}
+    # No `ports:` here on purpose — the runtime must not be reachable except through Caddy.
+    expose:
+      - "8080"
 
-    # The same hardening the CI containment check asserts (see docker/Dockerfile and P10).
+    # The same hardening the CI containment check asserts (docker/Dockerfile, P23).
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
@@ -40,3 +59,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -45,6 +45,11 @@ function readAllowedOrigins(env = process.env) {
 /**
  * A browser sends `Origin`; a bot or a test client may send nothing at all, and CORS could never
  * have protected it anyway. So: no header means allow, a header means it must be on the list.
+ *
+ * The list is about *where the pages are served from*, not where the runtime lives: a room page on
+ * `https://fyelan.com` sends `Origin: https://fyelan.com` when it opens a socket to
+ * `wss://play.fyelan.com` and fetches `/catalogue`. Setting only `PUBLIC_ORIGIN` to the runtime's
+ * own host therefore rejects every real browser — list the site origins too.
  */
 function originAllowed(origin, allowed) {
   if (origin === undefined || origin === null || origin === "") return true;

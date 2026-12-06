@@ -83,7 +83,7 @@ Consequences, all deliberate:
 | --- | --- | --- | --- |
 | local | `npm run game` — no Docker on the dev machine, see §14 | SQLite file in `./data` | session stub, or `wrangler dev` |
 | preview | evroc VM, one container | SQLite volume | `BETTER_AUTH_URL` = preview worker |
-| production | evroc VM (or k8s later), N replicas behind a room→instance table | Postgres or SQLite volume | `https://fyelan.com` |
+| production | one evroc VM (step 5b): Caddy on 80/443 + the runtime container, no published port | in memory (snapshots are step 6) | `https://fyelan.com` |
 
 ## 4. The game plugin contract
 

@@ -1,0 +1,10 @@
+# TLS for play.fyelan.com. Caddy obtains and renews the certificate itself, which needs:
+#   - the A record pointing at the VM's public IP,
+#   - inbound TCP 80 (ACME HTTP-01 challenge) and 443 — both are already open in
+#     `default-allow-web-protocols`, so no custom security group is needed.
+#
+# The game container is never published on the host: Caddy reaches it over the compose network.
+play.fyelan.com {
+	encode zstd gzip
+	reverse_proxy game:8080
+}
