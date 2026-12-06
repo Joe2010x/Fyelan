@@ -204,10 +204,25 @@ docker compose pull && docker compose up -d
 docker image prune -f
 ```
 
-## 8. Cost and teardown
+## 8. Cost, pausing and teardown
 
-The credit covers 30 days. A `a1a.s` VM plus a boot disk runs for as long as it exists, whether or
-not anyone is playing, so tear it down when the experiment is over:
+Measured on 2026-12-06 after ~2.5 h of a running `a1a.s` VM: **€0.09 total** — Compute €0.07,
+Networking €0.01, Storage €0.01. That extrapolates to roughly **€20–30 per month**, so the €100
+credit is months of headroom: there is no reason to switch the VM off between sessions.
+
+Pausing goes through `update`, because **the CLI has no `stop` / `start` subcommand** (P30):
+
+```bash
+evroc compute virtualmachine update fyelan-game --running=false   # stop
+evroc compute virtualmachine update fyelan-game --running=true    # start
+```
+
+Cloud-init does **not** run again after a start, so Docker and the compose project survive; both
+containers come back by themselves in ~30–40 s. `scripts/vm.sh status|start|stop|ssh` wraps all of
+this so the flags do not have to be remembered.
+
+Teardown deletes the three chargeable objects **separately** — deleting the VM leaves the disk and
+the public IP behind, still billing:
 
 ```bash
 evroc compute virtualmachine delete fyelan-game

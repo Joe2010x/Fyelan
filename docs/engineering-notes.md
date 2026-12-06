@@ -47,6 +47,7 @@ Rules of engagement:
 | `docker/` | `Dockerfile` (the runtime image) + `compose.yaml` (what runs on the VM) | no (`/docker/`) |
 | `.github/workflows/` | `tests.yml` (npm test + demo), `image.yml` (build → L5 → L6 → push GHCR) | no (`/.github/`) |
 | `scripts/smoke-container.js` | L6: plays a match against a running container with Node's built-in `WebSocket` | yes, like the other scripts |
+| `scripts/vm.sh` | `status` / `start` / `stop` / `ssh` for the evroc VM (the CLI has no stop verb, P30) | yes, like the other scripts |
 | `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
 | `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
 
@@ -373,6 +374,25 @@ treats that as fatal.
 arrives from a socket as hostile. Any parser that can throw (`new URL`, `JSON.parse`,
 `structuredClone` on odd input) needs a boundary around it. The regression tests replay the exact
 path with a raw socket, because normal clients normalise it away and never reproduce the crash.
+
+**P30 — evroc has no `virtualmachine stop` / `start` subcommand.**
+Symptom: `evroc compute virtualmachine stop fyelan-game` prints the command list instead of doing
+anything; there is no `start` either. The CLI's VM verb list is only
+`console-logs create delete get label list update`.
+Cause: lifecycle is a property, not a verb — `--running` on `update`.
+*Fix:* `evroc compute virtualmachine update <name> --running=false|true` (`scripts/vm.sh` wraps it).
+Two facts worth keeping:
+- cloud-init does **not** run again after a start, so Docker and the compose project survive and
+  both containers return on their own in ~30–40 s;
+- deleting a VM leaves attached disks and public IPs behind, **still billing**.
+
+**P31 — the cost of this deployment is small; do not optimise it away.**
+Measured after ~2.5 h: €0.09 total (Compute €0.07, Networking €0.01, Storage €0.01), i.e. roughly
+€20–30/month against a €100 credit. The temptation to stop the VM between sessions buys €0.03/hour
+and costs a 40 s cold start on every test cycle.
+*Rule:* check the Cost Explorer before designing an idle-shutdown mechanism. The real resource
+question is not this VM, it is **tier-3 sandbox containers**, which will be created per generated
+game and must be reaped on a TTL.
 
 ## 5. Acceptance checklists
 
