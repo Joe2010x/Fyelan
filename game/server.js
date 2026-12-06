@@ -1,0 +1,455 @@
+/**
+ * The transport: one HTTP server and one WebSocket endpoint per room.
+ *
+ * This is the only file in `game/` that knows about sockets, timers and the clock (D6). It owns
+ * nothing else: every rule lives in `room.js` / the game package, and every state change travels
+ * through `room.tick()`, so the server stays a thin shell around a pure state machine.
+ *
+ *   GET  /healthz          liveness
+ *   POST /rooms            create a room -> { code }
+ *   GET  /rooms/<code>     public snapshot of a room (no tokens, no secret)
+ *   WS   /r/<code>         play
+ */
+const { createServer } = require("node:http");
+
+const { WebSocketServer } = require("ws");
+
+const registry = require("./registry.js");
+const room = require("./room.js");
+const { createRng } = require("./rng.js");
+
+/** A client frame larger than this is refused by the protocol layer. */
+const MAX_FRAME_BYTES = 2048;
+
+/** Moves allowed per sliding window, per socket (the Vultre demo uses the same idea). */
+const MOVES_PER_WINDOW = 5;
+const MOVE_WINDOW_MS = 1000;
+
+const CLOSE_TOO_LARGE = 1009;
+const CLOSE_SUPERSEDED = 4001;
+const CLOSE_ROOM_GONE = 4004;
+
+/** Origins allowed to open a socket, from `PUBLIC_ORIGIN` and `ALLOWED_ORIGINS`. */
+function readAllowedOrigins(env = process.env) {
+  const raw = [env.PUBLIC_ORIGIN, env.ALLOWED_ORIGINS].filter(Boolean).join(",");
+  const origins = raw
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  if (origins.length > 0) return origins;
+
+  // Local development defaults: `wrangler dev` and `vite`, plus the two loopback spellings.
+  return ["http://localhost:8787", "http://127.0.0.1:8787", "http://localhost:5173"];
+}
+
+/**
+ * A browser sends `Origin`; a bot or a test client may send nothing at all, and CORS could never
+ * have protected it anyway. So: no header means allow, a header means it must be on the list.
+ */
+function originAllowed(origin, allowed) {
+  if (origin === undefined || origin === null || origin === "") return true;
+  return allowed.includes(String(origin).replace(/\/$/, ""));
+}
+
+function json(res, status, body, headers = {}) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(text),
+    ...headers,
+  });
+  res.end(text);
+}
+
+function readBody(req, limit = 8192) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function refuseUpgrade(socket, status, reason) {
+  socket.write(`HTTP/1.1 ${status} ${reason}\r\nconnection: close\r\n\r\n`);
+  socket.destroy();
+}
+
+/**
+ * Everything is injected: the catalogue, the clock, the randomness and the timers. Tests start a
+ * dozen servers in a second and never wait for a real grace window.
+ */
+function createGameServer({
+  games,
+  allowedOrigins = readAllowedOrigins(),
+  tickMs = 1000,
+  heartbeatMs = 15_000,
+  now = () => Date.now(),
+  rng = createRng(Date.now()),
+} = {}) {
+  const catalogue = games ?? registry.loadCatalogue().games;
+  const rooms = new Map();
+  const connections = new Map();
+  let connectionSeq = 0;
+  const startedAt = now();
+
+  function gameById(gameId) {
+    return catalogue.find((game) => game.manifest.id === gameId) ?? null;
+  }
+
+  function newRoom(gameId = "mastermind") {
+    const game = gameById(gameId);
+    if (!game) return { error: { code: "unknown_game", message: `no game called ${gameId}` } };
+
+    let code = "";
+    do {
+      code = room.generateRoomCode(rng);
+    } while (rooms.has(code));
+
+    rooms.set(code, { game, room: room.createRoom({ game, code, now: now() }) });
+    return { code };
+  }
+
+  function send(ws, message) {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
+  }
+
+  function sendError(ws, code, message) {
+    send(ws, { t: "error", code, message });
+  }
+
+  /** Each client gets its own snapshot because `you` differs; the version is shared. */
+  function broadcast(code, extra = {}) {
+    const entry = rooms.get(code);
+    if (!entry) return;
+
+    for (const session of connections.values()) {
+      if (session.roomCode !== code || !session.playerId) continue;
+      const view = room.snapshot(entry.room, { game: entry.game, viewerId: session.playerId });
+      send(session.ws, { t: "state", version: entry.room.version, snapshot: view, ...extra });
+    }
+  }
+
+  function closeRoom(code, reason) {
+    for (const [id, session] of connections) {
+      if (session.roomCode !== code) continue;
+      sendError(session.ws, reason, "this room is gone");
+      session.ws.close(CLOSE_ROOM_GONE, reason);
+      connections.delete(id);
+    }
+    rooms.delete(code);
+  }
+
+  /** The single scheduler: rooms only move forward here, once per `tickMs`. */
+  function tickRooms() {
+    const at = now();
+    for (const [code, entry] of rooms) {
+      const result = room.tick(entry.room, entry.game, at, rng);
+      entry.room = result.room;
+      if (result.events.length > 0) broadcast(code, { events: result.events });
+      if (result.dropped) closeRoom(code, "room_expired");
+    }
+  }
+
+  function welcome(session, player, extra = {}) {
+    const entry = rooms.get(session.roomCode);
+    send(session.ws, {
+      t: "welcome",
+      player,
+      snapshot: room.snapshot(entry.room, { game: entry.game, viewerId: player.id }),
+      ...extra,
+    });
+  }
+
+  function handleJoin(session, message) {
+    if (session.playerId) return sendError(session.ws, "already_joined", "this socket is already a player");
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.join(entry.room, {
+      game: entry.game,
+      name: message.name,
+      connectionId: session.id,
+      now: now(),
+      rng,
+    });
+    if (result.error) return sendError(session.ws, result.error.code, result.error.message);
+
+    entry.room = result.room;
+    session.playerId = result.player.id;
+    welcome(session, { id: result.player.id, name: result.player.name, token: result.player.token });
+    broadcast(session.roomCode, { events: result.events });
+  }
+
+  function handleHello(session, message) {
+    if (session.playerId) return sendError(session.ws, "already_joined", "this socket is already a player");
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.connect(entry.room, {
+      game: entry.game,
+      playerId: message.playerId,
+      token: message.token,
+      connectionId: session.id,
+      now: now(),
+    });
+    if (result.error) return sendError(session.ws, result.error.code, result.error.message);
+
+    entry.room = result.room;
+    session.playerId = message.playerId;
+
+    for (const supersededId of result.superseded) {
+      const old = connections.get(supersededId);
+      if (!old) continue;
+      sendError(old.ws, "superseded", "this player connected from somewhere else");
+      old.ws.close(CLOSE_SUPERSEDED, "superseded");
+      connections.delete(supersededId);
+    }
+
+    welcome(session, { id: message.playerId });
+    broadcast(session.roomCode, { events: result.events });
+  }
+
+  function handleGuess(session, message) {
+    if (!session.playerId) return sendError(session.ws, "not_joined", "join the room first");
+
+    const at = now();
+    session.moves = session.moves.filter((stamp) => at - stamp < MOVE_WINDOW_MS);
+    if (session.moves.length >= MOVES_PER_WINDOW) {
+      return sendError(session.ws, "rate_limited", "slow down a little");
+    }
+    session.moves.push(at);
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.submitMove(entry.room, {
+      game: entry.game,
+      playerId: session.playerId,
+      move: message.move,
+      now: at,
+    });
+    if (result.error) return sendError(session.ws, result.error.code, result.error.message);
+
+    entry.room = result.room;
+    broadcast(session.roomCode, { events: result.events });
+  }
+
+  function handleLeave(session) {
+    if (!session.playerId) return;
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.leave(entry.room, { game: entry.game, playerId: session.playerId, now: now() });
+    entry.room = result.room;
+    session.playerId = null;
+    session.moves = [];
+
+    send(session.ws, { t: "left" });
+    broadcast(session.roomCode, { events: result.events });
+  }
+
+  function handleMessage(session, raw) {
+    let message;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return sendError(session.ws, "bad_frame", "that frame is not JSON");
+    }
+    if (!message || typeof message.t !== "string") {
+      return sendError(session.ws, "bad_frame", "frames need a string `t`");
+    }
+
+    switch (message.t) {
+      case "join":
+        return handleJoin(session, message);
+      case "hello":
+        return handleHello(session, message);
+      case "guess":
+        return handleGuess(session, message);
+      case "leave":
+        return handleLeave(session);
+      case "ping":
+        return send(session.ws, { t: "pong", seq: message.seq ?? null });
+      default:
+        return sendError(session.ws, "unknown_type", `unknown frame type ${message.t}`);
+    }
+  }
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+
+  const http = createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    const allowed = originAllowed(origin, allowedOrigins);
+    const cors =
+      allowed && origin
+        ? {
+            "access-control-allow-origin": origin,
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            "access-control-allow-headers": "content-type",
+            vary: "origin",
+          }
+        : {};
+
+    if (!allowed) return json(res, 403, { error: "origin not allowed" });
+
+    const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, cors);
+      return res.end();
+    }
+
+    if (req.method === "GET" && url.pathname === "/healthz") {
+      return json(
+        res,
+        200,
+        { ok: true, rooms: rooms.size, connections: connections.size, uptimeMs: now() - startedAt },
+        cors,
+      );
+    }
+
+    if (req.method === "POST" && url.pathname === "/rooms") {
+      let body = {};
+      try {
+        const raw = await readBody(req);
+        body = raw.length === 0 ? {} : JSON.parse(raw);
+      } catch {
+        return json(res, 400, { error: "body must be JSON" }, cors);
+      }
+      const created = newRoom(body.gameId);
+      if (created.error) return json(res, 400, created.error, cors);
+      return json(res, 201, { code: created.code }, cors);
+    }
+
+    const roomPath = /^\/rooms\/([0-9A-Za-z]{5})$/.exec(url.pathname);
+    if (req.method === "GET" && roomPath) {
+      const entry = rooms.get(roomPath[1]);
+      if (!entry) return json(res, 404, { error: "no such room" }, cors);
+      return json(res, 200, room.snapshot(entry.room, { game: entry.game }), cors);
+    }
+
+    return json(res, 404, { error: "not found" }, cors);
+  });
+
+  http.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url, "http://localhost");
+    const match = /^\/r\/([0-9A-Za-z]{5})$/.exec(url.pathname);
+    if (!match) return refuseUpgrade(socket, 404, "Not Found");
+    if (!rooms.has(match[1])) return refuseUpgrade(socket, 404, "Not Found");
+    if (!originAllowed(req.headers.origin, allowedOrigins)) return refuseUpgrade(socket, 403, "Forbidden");
+
+    const code = match[1];
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req, { code });
+    });
+  });
+
+  wss.on("connection", (ws, req, context) => {
+    connectionSeq += 1;
+    const session = {
+      id: `c${connectionSeq}`,
+      ws,
+      roomCode: context.code,
+      playerId: null,
+      moves: [],
+    };
+    connections.set(session.id, session);
+
+    ws.isAlive = true;
+    ws.on("pong", () => {
+      ws.isAlive = true;
+    });
+
+    // `ws` emits `error` for a frame larger than maxPayload and then closes with 1009. Without a
+    // listener that becomes an uncaught exception and would take the runtime down, so a
+    // misbehaving client must never be able to do more than lose its own socket.
+    ws.on("error", () => {});
+
+    ws.on("message", (data) => {
+      if (data.length > MAX_FRAME_BYTES) {
+        ws.close(CLOSE_TOO_LARGE, "frame too large");
+        return;
+      }
+      handleMessage(session, data.toString("utf8"));
+    });
+
+    ws.on("close", () => {
+      connections.delete(session.id);
+      const entry = rooms.get(session.roomCode);
+      if (!entry) return;
+      const result = room.disconnect(entry.room, { connectionId: session.id, now: now() });
+      entry.room = result.room;
+      if (result.events.length > 0) broadcast(session.roomCode, { events: result.events });
+    });
+
+    send(ws, { t: "ready", roomCode: session.roomCode, connectionId: session.id });
+  });
+
+  let tickTimer = null;
+  let heartbeatTimer = null;
+
+  function listen(port = Number(process.env.PORT ?? 0), host = process.env.HOST ?? "0.0.0.0") {
+    return new Promise((resolve, reject) => {
+      http.once("error", reject);
+      http.listen(port, host, () => {
+        http.removeListener("error", reject);
+        tickTimer = setInterval(tickRooms, tickMs);
+        tickTimer.unref?.();
+        heartbeatTimer = setInterval(() => {
+          for (const socket of wss.clients) {
+            if (socket.isAlive === false) {
+              socket.terminate();
+              continue;
+            }
+            socket.isAlive = false;
+            socket.ping();
+          }
+        }, heartbeatMs);
+        heartbeatTimer.unref?.();
+        const address = http.address();
+        resolve({ port: address.port, url: `http://127.0.0.1:${address.port}` });
+      });
+    });
+  }
+
+  async function close() {
+    clearInterval(tickTimer);
+    clearInterval(heartbeatTimer);
+    for (const session of connections.values()) session.ws.terminate();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise((resolve) => wss.close(() => resolve()));
+    await new Promise((resolve) => http.close(() => resolve()));
+  }
+
+  return { http, wss, rooms, connections, listen, close, newRoom, games: catalogue };
+}
+
+if (require.main === module) {
+  const { games, broken } = registry.loadCatalogue();
+  for (const entry of broken) console.warn(`skipping games/${entry.id}: ${entry.message}`);
+
+  const server = createGameServer({ games });
+  server.listen().then(({ port }) => {
+    console.log(`fyelan game runtime listening on http://127.0.0.1:${port}`);
+    console.log(`games: ${games.map((game) => game.manifest.id).join(", ") || "none"}`);
+    console.log("POST /rooms to create a room, then connect a WebSocket to /r/<code>");
+  });
+}
+
+module.exports = {
+  MAX_FRAME_BYTES,
+  MOVES_PER_WINDOW,
+  MOVE_WINDOW_MS,
+  CLOSE_SUPERSEDED,
+  CLOSE_ROOM_GONE,
+  readAllowedOrigins,
+  originAllowed,
+  createGameServer,
+};
+
+

@@ -236,19 +236,25 @@ on every state change so a late frame can be dropped.
 
 ```js
 // client -> server
-{ t: "hello",  roomCode, playerId?, token? }
-{ t: "guess",  move }            // shape defined by the game's manifest
+{ t: "join",  name }             // new player; the reply carries the token
+{ t: "hello", playerId, token }  // resume after a reload or a dropped socket
+{ t: "guess", move }             // shape defined by the game's manifest
 { t: "leave" }
-{ t: "rematch" }                 // host only
-{ t: "pong",   seq }
+{ t: "rematch" }                 // host only (reserved: the scheduler auto-rematches)
+{ t: "ping",  seq }
 
 // server -> client
-{ t: "welcome", playerId, token, roomCode, snapshot, version }
-{ t: "state",   version, match, players }
-{ t: "event",   type, at, payload }   // player_joined | match_scored | match_finished
-                                      // host_changed | player_disconnected | match_started
-{ t: "error",   code, message }
+{ t: "ready",   roomCode, connectionId }        // socket accepted, join or hello next
+{ t: "welcome", player: { id, name, token? }, snapshot }
+{ t: "state",   version, snapshot, events? }    // one per change, same version for everyone
+{ t: "error",   code, message }                 // bad_frame | bad_name | bad_token | room_full
+                                                // not_joined | superseded | rate_limited | ...
+{ t: "left" }                                   // your own leave was accepted
 ```
+
+`snapshot` is `room.snapshot()`: room metadata, the player list, `you`, and `match` (`engine.view()`,
+which is where the secret is redacted). Clients are reducers over `version`; `events` is a hint for
+animations and logs, never a source of truth.
 
 Nothing in the protocol is Mastermind-specific: `move` is opaque to the transport and
 validated by `engine.applyMove`. That is what lets a new game appear without touching
@@ -307,7 +313,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 0 | this document + branch | `git diff --stat` | **done** |
 | 1 | `games/mastermind/` + `game/registry.js` + `game/rng.js` + L1/L2/registry tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` (43 tests) · `npm run play -- --demo` | **done** |
 | 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` (67 tests) | **done** |
-| 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | |
+| 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/rooms`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | **done** |
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | live room link opened from the Mac | |

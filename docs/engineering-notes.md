@@ -42,7 +42,7 @@ Rules of engagement:
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
 | `docs/` | this file + design notes | no (`/docs/`) |
-| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules) | no (`/game/`) |
+| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules), `server.js` (http + ws transport) | no (`/game/`) |
 | `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
 | `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
 | `.github/workflows/tests.yml` | `npm test` + a demo match on every push and PR | no (`/.github/`) |
@@ -61,10 +61,12 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 0c — this file: decisions, pitfalls, acceptance | **accepted** | see `git log docs/engineering-notes.md` |
 | 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
 | 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
-| 3–7 | not started | — |
+| 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
+| 4–7 | not started | — |
 
-Verified on the dev machine: `npm test` → **67 tests pass** (9 site + 58 game, ~370 ms);
-`npm run play -- --demo` exits 0. `node v26.14.0`. CI (`Tests`) runs both on every push and PR.
+Verified on the dev machine: `npm test` → **79 tests pass** (9 site + 70 game, ~0.9 s);
+`npm run play -- --demo` exits 0; `npm run game` serves `/healthz`. `node v26.14.0`.
+CI (`Tests`) runs all of it on every push and PR.
 
 `docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
 it did before this branch.
@@ -85,7 +87,7 @@ to respect.
 | D7 | A match is **bounded**: win, `maxAttempts` (10), or `matchSeconds` (300); then `rematchSeconds` (5) auto-starts the next one. | There is no unbounded match. Manual reset does not exist. |
 | D8 | Identity is a server-issued **`playerId` + `token`**, never the display name. | A move is attributed by socket. Reconnect with the token resumes attempts and wins. |
 | D9 | Presence: `online → disconnected` (grace 30 s, state kept) `→ left`; host passes to the earliest-joined online player; empty room dies after `ROOM_TTL` (30 min). | Disconnecting is not leaving. The player list shows disconnected players. |
-| D10 | Transport is **one WebSocket with JSON frames** (`ws` library), client is a reducer keyed by `version`. | Adds a dependency. Frames are capped (2 KB) and rate-limited (5 moves/s). SSE stays the fallback if `ws` becomes a problem. |
+| D10 | Transport is **one WebSocket with JSON frames** (`ws@8`, the only runtime dependency added so far), client is a reducer keyed by `version`. | Adds a dependency. Frames are capped (2 KB) and rate-limited (5 moves/s). SSE stays the fallback if `ws` becomes a problem. |
 | D11 | First game mode is **race** (same secret, first to finish wins); `Room.mode` exists for turn-based later. | Do not hard-code race semantics into transport or presence. |
 | D12 | Runtime storage starts as **SQLite behind `store.js`**. | Nothing outside `store.js` may know the DB engine. Postgres later is a driver swap. |
 | D13 | Container images are built **in GitHub Actions and pushed to GHCR**; the dev machine never runs Docker. | `docker/Dockerfile` must build on `ubuntu-latest` with no host-specific steps. L5/L6 run in CI. |
@@ -228,6 +230,23 @@ runner forces them onto Node 24). Latest releases are `v7`. Bump both next time 
 touched, and check with `gh api repos/actions/<name>/releases/latest --jq .tag_name` rather than
 guessing.
 
+### 4.6 Transport code
+
+**P19 — an unhandled `error` event on a socket kills the runtime.**
+Symptom: the test file passes every case, then the runner reports
+*A resource generated asynchronous activity after the test ended… "RangeError: Max payload size
+exceeded"* — or, in production, the process exits.
+Cause: `ws` rejects a frame larger than `maxPayload` by emitting `error` on that socket and closing
+with `1009`. An `error` event with no listener is rethrown by Node.
+*Fix:* always `ws.on("error", () => {})` (or log) on every accepted socket. A misbehaving client
+must lose its own connection and nothing else. The same applies to `http.on("error")` for the
+server socket, and to any promise nobody awaits.
+
+**P20 — the frame-size guard is not the one that fires.**
+`WebSocketServer({ maxPayload })` closes oversized frames before the `message` handler runs, so an
+explicit `if (data.length > MAX_FRAME_BYTES)` check is defence in depth, not the primary guard.
+Keep both, but do not expect the `message` handler to be reached for a huge frame.
+
 ## 5. Acceptance checklists
 
 A step is accepted only when **every box is ticked and the command was actually run**. Copy the
@@ -265,11 +284,18 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 3 — Transport
 
-- [ ] `npm run game` serves `GET /healthz` → 200 and upgrades `/r/<code>`
-- [ ] an `Origin` outside the allow-list is rejected on upgrade
-- [ ] a frame over 2 KB closes the socket; more than 5 moves/s is rate-limited
-- [ ] two clients end up on the same `version` after every move
-- [ ] a move sent with a foreign token is rejected, not attributed to the other player
+- [x] `npm run game` serves `GET /healthz` → 200 and upgrades `/r/<code>`
+- [x] `POST /rooms` creates a room; `GET /rooms/<code>` returns its public snapshot; unknown → 404
+- [x] an `Origin` outside the allow-list is rejected on upgrade (403), unknown room → 404
+- [x] a frame over 2 KB closes the socket with `1009`
+- [x] more than 5 moves/s is rate-limited (`rate_limited`), not disconnected
+- [x] two clients end up on the same `version` after every move, and see each other's attempts
+- [x] a `hello` with a foreign token is rejected (`bad_token`)
+- [x] a second connection with the same token gets `superseded` and the first socket is closed `4001`
+- [x] `leave` is announced to the rest of the room
+- [x] a malformed frame returns `bad_frame` and leaves the socket usable
+- [x] a reconnect restores the attempt history and reports `presence: "online"`
+- [x] `/healthz` reports room and connection counts
 
 ### Step 4 — Room page
 
