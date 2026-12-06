@@ -47,7 +47,8 @@ Rules of engagement:
 ## 2. Current state
 
 **Branch** `feature/game-platform`, forked from `feature/user-management` (the runtime needs
-Better Auth sessions, and that branch is not merged yet).
+Better Auth sessions, and that branch is not merged yet). Pushed to
+`origin/feature/game-platform` at `d4f60ad`; no pull request opened yet.
 
 | Step | State | Commit |
 | --- | --- | --- |
@@ -96,6 +97,8 @@ provider docs; nothing is speculative.
 `/src/`, `/tests/`, `/database/`, `/docs/` are covered by `.assetsignore`; `game/`, `games/`,
 `docker/` are reserved there in advance.
 *Verify:* `curl -sI https://fyelan.com/docs/engineering-notes.md | head -1` → expect `404`.
+Note that on `main` this is trivially true (the file does not exist there); the meaningful check
+is on a **preview build of this branch** (see P16), where the file exists but must still 404.
 *When adding a directory that must stay private, add it to `.assetsignore` in the same commit.*
 
 **P2 — the room link `/r/<code>` returns 404.**
@@ -123,6 +126,21 @@ Cloudflare Worker Previews use the isolated `fyelan-auth-preview` D1, not produc
 *Fix:* `npm run db:migrate:preview`, and keep `previews.vars.BETTER_AUTH_URL` equal to the real
 preview URL. A mismatch shows up as a 503 "Authentication database is not configured." from
 `src/index.js`, or as broken sign-in.
+*Live defect:* `wrangler.jsonc` currently pins `previews.vars.BETTER_AUTH_URL` to
+`https://feature-user-management-fyelan.aijo26se.workers.dev`, so any **other** branch's preview
+inherits that host and its cookies/redirect will mismatch. Fix it to the current branch's URL,
+or move the value into an environment-specific config, before step 4 is accepted.
+
+**P16 — pushing a branch does not create a preview.**
+`git push` uploads code only; there is no GitHub-connected Worker build (the repo has zero
+Actions workflows and zero deployments). The existing preview at
+`feature-user-management-fyelan.aijo26se.workers.dev` was produced by hand.
+*Fact:* the `previews` section of `wrangler.jsonc` is consumed by
+`npx wrangler versions upload --preview-alias <name>`, which creates
+`https://<name>-fyelan.<subdomain>.workers.dev`.
+*Consequence:* step 4 acceptance must name the command that produced the URL it was checked on,
+otherwise "it works on the preview" is unverifiable. Pushing still matters — it is what a
+reviewer and CI act on.
 
 **P7 — secrets leak or the session breaks.**
 `.dev.vars` is gitignored; never paste its contents into a commit, a log, or a browser file.
