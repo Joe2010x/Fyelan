@@ -299,10 +299,16 @@ Every layer is testable without a network, a container or a real clock until L4:
 | L4 transport | `tests/game-server.test.js` | real server on port 0, two sockets: broadcast consistency, reconnect snapshot, foreign-token move rejected, frame-size and rate limits |
 | L5 containment | `tests/containment.test.js` | non-root, read-only root, no `docker.sock`, no secret in env, single listening port |
 | L6 e2e | `scripts/smoke-docker.js` | `docker build` → `docker run` → `/healthz` → two fake clients finish a match |
+| config guards | `tests/workflow.test.js` | the workflow file is valid YAML (P17), `/r/*` is routed through the Worker (P2), private dirs stay out of the assets |
+| worker routing | `scripts/smoke-worker.js` | boots `wrangler dev`: `/r/AB12C` serves the room page, `/api/play/config` answers, `/privacy` still works |
+| page helpers | `tests/room-page.test.js` | room-code parsing, per-room identity, the frame reducer, board projection, result wording — all without a DOM |
+| page ⇄ server | `tests/game-server.test.js` | one test folds the server's real frames through the page's reducer |
 
-`npm test` runs `node --test tests/*.test.js`, so L1–L3 join the existing suite with no
-script changes. L4+ add `npm run test:server` / `npm run test:container` once they need a
-socket or Docker.
+`npm test` runs `node --test tests/*.test.js`, so every level up to L4 lives in one command with
+no extra script and no browser: keep new test files flat in `tests/` (P4). L5/L6 join CI in step 5a.
+
+The room page's palette comes from `GET /catalogue` on the runtime, not from a copy of `ui.json`,
+because `/games/` is excluded from the served assets — one source of truth per game.
 
 ## 12. Roadmap
 
@@ -314,7 +320,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 1 | `games/mastermind/` + `game/registry.js` + `game/rng.js` + L1/L2/registry tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` (43 tests) · `npm run play -- --demo` | **done** |
 | 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` (67 tests) | **done** |
 | 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/rooms`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | **done** |
-| 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |
+| 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | `npm run smoke:worker` · two tabs play a full match | **done** |
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | live room link opened from the Mac | |
 | 6 | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |

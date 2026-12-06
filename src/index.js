@@ -16,6 +16,26 @@ export default {
       return createAuth(env).handler(request);
     }
 
+    // The room page is a real file (`r/index.html`), but the link people share carries a room
+    // code (`/r/k9x2`), so the path is rewritten before the asset handler sees it.
+    if (url.pathname === "/r" || url.pathname.startsWith("/r/")) {
+      const asset = new URL("/r/", url);
+      return env.ASSETS.fetch(new Request(asset, request));
+    }
+
+    // One value tells the page where the gameplay server lives, so moving the runtime to another
+    // host is a config change and not a code change (see docs/engineering-notes.md, D2).
+    if (url.pathname === "/api/play/config") {
+      return Response.json(
+        {
+          playUrl: env.PLAY_URL || null,
+          gameId: env.PLAY_GAME_ID || "mastermind",
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
     return env.ASSETS.fetch(request);
   },
 };
+

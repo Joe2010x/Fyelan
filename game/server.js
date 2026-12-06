@@ -333,6 +333,27 @@ function createGameServer({
       return json(res, 200, room.snapshot(entry.room, { game: entry.game }), cors);
     }
 
+    // The UI description ({ palette, feedback, slots }) lives in the game package, which is not
+    // served as a static asset, so the room page reads it from here instead of duplicating it.
+    if (req.method === "GET" && url.pathname === "/catalogue") {
+      return json(
+        res,
+        200,
+        {
+          games: catalogue.map((game) => ({
+            id: game.manifest.id,
+            name: game.manifest.name,
+            summary: game.manifest.summary,
+            players: game.manifest.players,
+            config: game.manifest.config,
+            limits: game.manifest.limits,
+            ui: game.ui,
+          })),
+        },
+        cors,
+      );
+    }
+
     return json(res, 404, { error: "not found" }, cors);
   });
 

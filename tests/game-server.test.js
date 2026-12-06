@@ -129,6 +129,21 @@ test("the http surface answers, creates rooms and reports them", async (t) => {
   assert.equal((await fetch(`${url}/nope`)).status, 404);
 });
 
+test("the catalogue exposes the ui description the room page renders from", async (t) => {
+  const { url } = await start(t);
+
+  const response = await fetch(`${url}/catalogue`);
+  assert.equal(response.status, 200);
+
+  const { games } = await response.json();
+  const mastermind = games.find((game) => game.id === "mastermind");
+  assert.ok(mastermind, "mastermind should be in the catalogue");
+  assert.equal(mastermind.config.slots, 4);
+  assert.equal(mastermind.ui.palette.length, mastermind.config.colors);
+  assert.equal(mastermind.ui.slots, mastermind.config.slots);
+  assert.equal(mastermind.ui.feedback.exact.color, "#111111");
+});
+
 test("two players join and both see the same room", async (t) => {
   const { url, wsUrl } = await start(t);
   const code = await newRoomCode(url);
@@ -322,3 +337,50 @@ test("a reconnect keeps the attempt history and comes back online", async (t) =>
   assert.equal(health.rooms, 1);
   assert.equal(health.connections, 1);
 });
+
+test("the page's reducer understands the frames the server actually sends", async (t) => {
+  const { url, wsUrl } = await start(t);
+  const code = await newRoomCode(url);
+  const page = require("../scripts/room.js");
+
+  const socket = new WebSocket(`${wsUrl}/r/${code}`, { origin: ORIGIN });
+  let state = page.initialState();
+  socket.on("message", (raw) => {
+    state = page.applyFrame(state, JSON.parse(raw.toString("utf8")));
+  });
+
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
+
+  await waitFor(() => state.connected, "the ready frame");
+  socket.send(JSON.stringify({ t: "join", name: "ann" }));
+
+  await waitFor(() => state.snapshot !== null, "the welcome frame");
+  assert.equal(state.identity.name, "ann");
+  assert.equal(state.identity.token.length, 32);
+
+  await waitFor(() => state.snapshot.phase === "playing", "the first match");
+  assert.equal(page.attemptsLeft(state.snapshot, state.identity.playerId), 10);
+  assert.equal(state.snapshot.match.secret, null, "the page never sees the code");
+  assert.equal(page.describeFinish(state.snapshot), null);
+  assert.equal(state.snapshot.you.presence, "online");
+
+  socket.send(JSON.stringify({ t: "guess", move: [0, 1, 2, 3] }));
+  await waitFor(
+    () => page.playerBoard(state.snapshot, state.identity.playerId).attempts.length === 1,
+    "the guess to come back",
+  );
+
+  const attempt = page.playerBoard(state.snapshot, state.identity.playerId).attempts[0];
+  assert.equal(attempt.colors.length, 4);
+  assert.equal(attempt.exact + attempt.misplaced <= 4, true);
+  assert.equal(page.attemptsLeft(state.snapshot, state.identity.playerId), 9);
+
+  socket.close();
+});
+

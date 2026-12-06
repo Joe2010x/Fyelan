@@ -36,7 +36,7 @@ Rules of engagement:
 
 | Path | Role | Served publicly? |
 | --- | --- | --- |
-| `index.html`, `joe/`, `privacy/`, `account/`, `styles/`, `scripts/` | the static multi-page site, no bundler | yes |
+| `index.html`, `joe/`, `privacy/`, `account/`, `r/`, `styles/`, `scripts/` | the static multi-page site, no bundler; `r/index.html` + `scripts/room.js` are the room client | yes |
 | `src/index.js`, `src/auth.js` | Worker entry: `/api/auth/*` → Better Auth, everything else → assets | no (`/src/`) |
 | `database/schema/*.sql` | D1 migrations (Better Auth tables) | no (`/database/`) |
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
@@ -62,11 +62,16 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
 | 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
 | 3 — transport, L4 tests | **accepted** | see `git log -- game/server.js` |
-| 4–7 | not started | — |
+| 4 — room page, `/api/play/config`, `/r/*` routing | **accepted** | see `git log -- r/index.html` |
+| 5a–7 | not started | — |
 
-Verified on the dev machine: `npm test` → **79 tests pass** (9 site + 70 game, ~0.9 s);
+Verified on the dev machine: `npm test` → **95 tests pass** (9 site + 86 game/page/config, ~1.4 s);
 `npm run play -- --demo` exits 0; `npm run game` serves `/healthz`. `node v26.14.0`.
 CI (`Tests`) runs all of it on every push and PR.
+
+The Worker's `/r/<code>` rewrite is verified locally as well: `npm run smoke:worker` boots
+`wrangler dev` (workerd ships with wrangler and *is* installed here) and checks the room link, the
+trailing-slash form, `/api/play/config`, and that an untouched page still serves.
 
 `docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
 it did before this branch.
@@ -110,9 +115,12 @@ is on a **preview build of this branch** (see P16), where the file exists but mu
 *When adding a directory that must stay private, add it to `.assetsignore` in the same commit.*
 
 **P2 — the room link `/r/<code>` returns 404.**
-The homepage already promises `fyelan.com/r/k9x2`, but `run_worker_first` only lists `/api/*`
+The homepage already promises `fyelan.com/r/k9x2`, but `run_worker_first` only listed `/api/*`
 and a static site has no file at `/r/k9x2`.
-*Fix (step 4):* `"run_worker_first": ["/api/*", "/r/*"]` and let the Worker return the room page.
+*Fix:* `"run_worker_first": ["/api/*", "/r/*"]`, and the Worker rewrites `/r/…` to `/r/` before
+asking the asset handler.
+*Resolved in step 4*, and guarded twice: `tests/workflow.test.js` reads the config, and
+`npm run smoke:worker` boots `wrangler dev` and fetches the link for real.
 
 **P3 — `require()` of an ES module fails.**
 `package.json` has no `"type": "module"`, and `npm test` uses CommonJS `require`. Anything
@@ -134,10 +142,12 @@ Cloudflare Worker Previews use the isolated `fyelan-auth-preview` D1, not produc
 *Fix:* `npm run db:migrate:preview`, and keep `previews.vars.BETTER_AUTH_URL` equal to the real
 preview URL. A mismatch shows up as a 503 "Authentication database is not configured." from
 `src/index.js`, or as broken sign-in.
-*Live defect:* `wrangler.jsonc` currently pins `previews.vars.BETTER_AUTH_URL` to
-`https://feature-user-management-fyelan.aijo26se.workers.dev`, so any **other** branch's preview
-inherits that host and its cookies/redirect will mismatch. Fix it to the current branch's URL,
-or move the value into an environment-specific config, before step 4 is accepted.
+*Live defect:* `wrangler.jsonc` used to pin `previews.vars.BETTER_AUTH_URL` to the
+`feature-user-management` preview, so every other branch's preview inherited that host and its
+cookies/redirect mismatched.
+*Resolved in step 4* for this branch (it now names `feature-game-platform-fyelan.aijo26se.workers.dev`).
+The rule stands: **when a new preview alias is created, update `previews.vars` in the same commit**,
+and `tests/workflow.test.js` fails if the preview URL is ever equal to the production one.
 
 **P7 — secrets leak or the session breaks.**
 `.dev.vars` is gitignored; never paste its contents into a commit, a log, or a browser file.
@@ -244,8 +254,21 @@ server socket, and to any promise nobody awaits.
 
 **P20 — the frame-size guard is not the one that fires.**
 `WebSocketServer({ maxPayload })` closes oversized frames before the `message` handler runs, so an
-explicit `if (data.length > MAX_FRAME_BYTES)` check is defence in depth, not the primary guard.
+explicit `if (data.length > MAX_BYTES)` check is defence in depth, not the primary guard.
 Keep both, but do not expect the `message` handler to be reached for a huge frame.
+
+**P21 — every `/r/…` path serves the room page, deliberately.**
+`/r/TOOLONGCODE` returns 200 with the room page; the page then finds no valid code and offers to
+create a room. This is a product decision, not a routing bug: a broken shared link should land
+somewhere useful instead of on a 404. Do not "fix" it into a 404 without changing the page too.
+
+**P22 — an npm "install scripts not approved" warning does not mean the binary is missing.**
+Wrangler's log printed `npm warn install-scripts workerd@… (postinstall: node install.js)` and the
+warning is easy to read as "workerd never downloaded, `wrangler dev` cannot run".
+Reality on this machine: `node_modules/@cloudflare/workerd-darwin-64/bin/workerd` was present
+(159 MB) and `wrangler dev` booted fine.
+*Rule:* before writing a limitation into the docs, check the artifact
+(`ls node_modules/@cloudflare/workerd-*/bin`) or run the command — a warning is not a fact.
 
 ## 5. Acceptance checklists
 
@@ -299,10 +322,14 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 4 — Room page
 
-- [ ] `run_worker_first` includes `/r/*`; `https://<preview>/r/<code>` returns the page (no 404)
-- [ ] two browser tabs complete a match with no page reload
-- [ ] closing a tab and reopening it inside the grace window restores the attempt list
-- [ ] every new UI string exists in `en`, `sv`, `no`, `zh-CN` (the i18n test enforces this)
+- [x] `run_worker_first` includes `/r/*`; `/r/AB12C` returns the room page — `npm run smoke:worker`
+- [x] `/api/play/config` answers `{ playUrl, gameId }`; the page falls back to its own origin
+- [x] the palette comes from `GET /catalogue` on the runtime, not a copy of `ui.json`
+- [x] every new UI string exists in `en`, `sv`, `no`, `zh-CN` (the i18n test now covers `r/index.html`)
+- [x] the frame reducer is exercised against the server's **real** frames, not fixtures
+- [x] identity is stored per room; a corrupt entry is ignored; `player_gone` clears it
+- [ ] two browser tabs complete a match with no page reload — needs a human in a real browser
+- [ ] closing a tab and reopening inside the grace window restores the attempt list — same
 
 ### Step 5a — Image built in CI
 

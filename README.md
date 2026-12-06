@@ -13,6 +13,23 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
 - `/docs` — internal engineering docs (not served publicly): `promptplay-platform.md` (design of the game platform) and `engineering-notes.md` (decisions, pitfalls, per-step acceptance checklists).
 
+## Game runtime (PromptPlay)
+
+The portable gameplay server lives in `game/` and is started with `npm run game` (honours `PORT`,
+`HOST`, `PUBLIC_ORIGIN`). It speaks plain HTTP plus one WebSocket per room:
+
+- `POST /rooms` → `{ code }`, `GET /rooms/<code>` → public snapshot, `GET /catalogue` → the UI
+  description the room page renders from, `GET /healthz` → liveness;
+- `WS /r/<code>` → `join` / `hello` / `guess` / `leave`, broadcast as `state` frames.
+
+The site side is `r/index.html` + `scripts/room.js`; the Worker routes `/r/<code>` and
+`/api/play/config` (see `run_worker_first` in `wrangler.jsonc`). Set `PLAY_URL` to point the page at
+a runtime on another host. `npm run smoke:worker` boots `wrangler dev` and checks that routing;
+`npm run play -- --demo` plays a scripted match in the terminal.
+
+Design and decisions: `docs/promptplay-platform.md` (what and why) and `docs/engineering-notes.md`
+(decisions D1–D14, pitfalls, per-step acceptance checklists).
+
 ## Account API (setup in progress)
 
 The account page calls Better Auth endpoints under `/api/auth/*`. The Worker expects a D1 binding named `DB`, plus `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. Copy `.dev.vars.example` to `.dev.vars` for local secrets; never commit `.dev.vars` or expose the secret in browser code. The `fyelan-auth` production D1 database and the isolated `fyelan-auth-preview` database have been created in Western Europe. Both use the Better Auth schema in `database/schema/`.

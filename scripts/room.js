@@ -1,0 +1,528 @@
+/**
+ * The room page client: a thin reducer over the frames from `game/server.js`.
+ *
+ * Loaded as a plain script (like the rest of the site, no bundler) and also require-able from
+ * `node --test`, so the pure parts — parsing, storage, the frame reducer, the board projection —
+ * are covered without a browser. `mount()` is the only part that needs a DOM.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root) root.FyelanRoom = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  const STORAGE_PREFIX = "fyelan:room:";
+  const CODE_PATTERN = /^\/r\/([0-9A-Za-z]{5})\/?$/;
+
+  /** `/r/AB12c` → `AB12c`; anything else → null. */
+  function parseRoomCode(pathname) {
+    const match = CODE_PATTERN.exec(pathname || "");
+    return match ? match[1] : null;
+  }
+
+  function storageKey(code) {
+    return `${STORAGE_PREFIX}${code}`;
+  }
+
+  /** The token is the identity (D8); it is kept per room so two rooms do not clash. */
+  function readIdentity(storage, code) {
+    try {
+      const raw = storage.getItem(storageKey(code));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.playerId !== "string" || typeof parsed.token !== "string") {
+        return null;
+      }
+      return { playerId: parsed.playerId, token: parsed.token, name: parsed.name || "" };
+    } catch {
+      return null;
+    }
+  }
+
+  function saveIdentity(storage, code, identity) {
+    try {
+      storage.setItem(
+        storageKey(code),
+        JSON.stringify({
+          playerId: identity.playerId,
+          token: identity.token,
+          name: identity.name || "",
+        }),
+      );
+    } catch {
+      /* private browsing: play as a stranger, nothing breaks */
+    }
+  }
+
+  function forgetIdentity(storage, code) {
+    try {
+      storage.removeItem(storageKey(code));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function baseUrl(playUrl, origin) {
+    const base = playUrl && playUrl !== "" ? playUrl : origin;
+    return String(base).replace(/\/+$/, "");
+  }
+
+  function apiUrl(playUrl, path, origin) {
+    return `${baseUrl(playUrl, origin)}${path}`;
+  }
+
+  function socketUrl(playUrl, code, origin) {
+    return `${baseUrl(playUrl, origin).replace(/^http/, "ws")}/r/${code}`;
+  }
+
+  function playerBoard(snapshot, playerId) {
+    if (!snapshot || !snapshot.match) return null;
+    return snapshot.match.players.find((player) => player.id === playerId) || null;
+  }
+
+  function attemptsLeft(snapshot, playerId) {
+    const board = playerBoard(snapshot, playerId);
+    return board ? board.attemptsLeft : null;
+  }
+
+  function guessReady(guess, slots) {
+    return (
+      Array.isArray(guess) &&
+      guess.length === slots &&
+      guess.every((colour) => Number.isInteger(colour))
+    );
+  }
+
+  /** Pure reducer over the wire frames, so the client state is testable on its own. */
+  function applyFrame(state, frame) {
+    if (!frame || typeof frame.t !== "string") return state;
+
+    switch (frame.t) {
+      case "ready":
+        return { ...state, connected: true, connectionId: frame.connectionId };
+      case "welcome":
+        return {
+          ...state,
+          player: frame.player,
+          identity: {
+            playerId: frame.player.id,
+            token: frame.player.token || (state.identity && state.identity.token) || "",
+            name: frame.player.name || "",
+          },
+          snapshot: frame.snapshot,
+          error: null,
+        };
+      case "state":
+        return { ...state, snapshot: frame.snapshot, events: frame.events || [], error: null };
+      case "left":
+        return { ...state, player: null };
+      case "error":
+        return { ...state, error: { code: frame.code, message: frame.message } };
+      default:
+        return state;
+    }
+  }
+
+  function initialState() {
+    return {
+      connected: false,
+      connectionId: null,
+      player: null,
+      identity: null,
+      snapshot: null,
+      events: [],
+      error: null,
+    };
+  }
+
+  /** What the result banner should say, as an i18n key plus the winner's name. */
+  function describeFinish(snapshot) {
+    if (!snapshot || snapshot.phase !== "finished" || !snapshot.match) return null;
+
+    const winner = snapshot.match.winner;
+    if (winner) {
+      const player = snapshot.players.find((entry) => entry.id === winner);
+      return { key: "room.win", name: player ? player.name : "" };
+    }
+    if (snapshot.match.finishReason === "deadline") return { key: "room.lostDeadline", name: "" };
+    if (snapshot.match.finishReason === "abandoned") return { key: "room.lostAbandoned", name: "" };
+    return { key: "room.lostAttempts", name: "" };
+  }
+
+  /** The only part that needs a DOM: rendering, wiring and reconnection. */
+  function mount(doc, win) {
+    const i18n = win.FyelanI18n;
+    const t = (key) => (i18n ? i18n.translate(doc.documentElement.lang, key) : key);
+    const byId = (id) => doc.getElementById(id);
+
+    const panels = { create: byId("room-create"), join: byId("join-panel"), game: byId("game-panel") };
+    const message = byId("room-message");
+    const codeLabel = byId("room-code");
+    const playerList = byId("player-list");
+    const attemptList = byId("attempt-list");
+    const attemptsLeftLabel = byId("attempts-left");
+    const statusLabel = byId("room-status");
+    const resultPanel = byId("result-panel");
+    const resultText = byId("result-text");
+    const revealed = byId("revealed");
+    const slotHost = byId("guess-slots");
+    const paletteHost = byId("palette");
+
+    const code = parseRoomCode(win.location.pathname);
+    let state = initialState();
+    let palette = [];
+    let guess = [];
+    let slots = 4;
+    let socket = null;
+    let retryMs = 0;
+    let playUrl = null;
+
+    function open(node, visible) {
+      if (node) node.hidden = !visible;
+    }
+
+    function setText(node, key) {
+      if (!node) return;
+      node.dataset.i18n = key;
+      node.textContent = t(key);
+    }
+
+    function setMessage(text) {
+      if (!message) return;
+      message.textContent = text || "";
+      message.dataset.error = text ? "true" : "false";
+    }
+
+    function swatch(colourIndex) {
+      const colour = palette[colourIndex] || { color: "#8a8f9c", label: String(colourIndex) };
+      const node = doc.createElement("span");
+      node.className = "swatch";
+      node.style.background = colour.color;
+      node.title = colour.label;
+      node.setAttribute("aria-label", colour.label);
+      return node;
+    }
+
+    function dot(kind) {
+      const node = doc.createElement("span");
+      node.className = `dot dot--${kind}`;
+      node.setAttribute("aria-label", t(`room.${kind}`));
+      return node;
+    }
+
+    function renderSlots() {
+      if (!slotHost) return;
+      slotHost.replaceChildren();
+      for (let index = 0; index < slots; index += 1) {
+        const slot = doc.createElement("button");
+        slot.type = "button";
+        slot.className = index < guess.length ? "slot slot--filled" : "slot";
+        if (index < guess.length) slot.append(swatch(guess[index]));
+        slot.addEventListener("click", () => {
+          if (index < guess.length) {
+            guess.splice(index, 1);
+            renderSlots();
+          }
+        });
+        slotHost.append(slot);
+      }
+    }
+
+    function renderPalette() {
+      if (!paletteHost) return;
+      paletteHost.replaceChildren();
+      palette.forEach((colour, index) => {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "palette-button";
+        button.style.background = colour.color;
+        button.title = colour.label;
+        button.setAttribute("aria-label", colour.label);
+        button.addEventListener("click", () => {
+          if (guess.length >= slots) return;
+          guess.push(index);
+          renderSlots();
+        });
+        paletteHost.append(button);
+      });
+    }
+
+    function renderAttempts(playerId) {
+      if (!attemptList) return;
+      attemptList.replaceChildren();
+      const board = playerBoard(state.snapshot, playerId);
+      if (!board) return;
+
+      board.attempts.forEach((attempt, index) => {
+        const row = doc.createElement("li");
+        row.className = "room-attempt";
+
+        const number = doc.createElement("span");
+        number.className = "room-attempt-index";
+        number.textContent = String(index + 1);
+
+        const colours = doc.createElement("span");
+        colours.className = "room-attempt-colours";
+        attempt.colors.forEach((colour) => colours.append(swatch(colour)));
+
+        const verdict = doc.createElement("span");
+        verdict.className = "room-attempt-dots";
+        for (let hit = 0; hit < attempt.exact; hit += 1) verdict.append(dot("exact"));
+        for (let near = 0; near < attempt.misplaced; near += 1) verdict.append(dot("misplaced"));
+        for (let miss = attempt.exact + attempt.misplaced; miss < slots; miss += 1) verdict.append(dot("miss"));
+
+        row.append(number, colours, verdict);
+        attemptList.append(row);
+      });
+    }
+
+    function renderPlayers() {
+      if (!playerList) return;
+      playerList.replaceChildren();
+      const players = (state.snapshot && state.snapshot.players) || [];
+
+      players.forEach((player) => {
+        const row = doc.createElement("li");
+        row.className =
+          player.presence === "online" ? "room-player" : `room-player room-player--${player.presence}`;
+
+        const name = doc.createElement("span");
+        name.className = "room-player-name";
+        name.textContent = player.name; // names are data, never markup
+
+        const meta = doc.createElement("span");
+        meta.className = "room-player-meta";
+        const bits = [`${player.wins}★`];
+        if (player.isHost) bits.push(t("room.host"));
+        if (player.presence === "disconnected") bits.push(t("room.reconnecting"));
+        if (player.presence === "left") bits.push(t("room.presenceLeft"));
+        meta.textContent = bits.join(" · ");
+
+        row.append(name, meta);
+        playerList.append(row);
+      });
+    }
+
+    function renderResult() {
+      const finish = describeFinish(state.snapshot);
+      if (!resultPanel) return;
+      resultPanel.hidden = finish === null;
+      if (!finish) return;
+
+      resultText.replaceChildren();
+      const sentence = doc.createElement("span");
+      sentence.dataset.i18n = finish.key;
+      sentence.textContent = t(finish.key);
+      resultText.append(sentence);
+      if (finish.name) {
+        const winner = doc.createElement("strong");
+        winner.textContent = ` ${finish.name}`;
+        resultText.append(winner);
+      }
+
+      revealed.replaceChildren();
+      const label = doc.createElement("span");
+      label.dataset.i18n = "room.revealed";
+      label.textContent = `${t("room.revealed")}: `;
+      revealed.append(label);
+      const secret = (state.snapshot.match && state.snapshot.match.secret) || [];
+      secret.forEach((colour) => revealed.append(swatch(colour)));
+    }
+
+    function render() {
+      const playerId = state.identity ? state.identity.playerId : null;
+      const snapshot = state.snapshot;
+
+      if (snapshot) {
+        renderAttempts(playerId);
+        renderPlayers();
+        renderResult();
+
+        const left = attemptsLeft(snapshot, playerId);
+        if (attemptsLeftLabel) {
+          attemptsLeftLabel.textContent = left === null ? "" : `${t("room.attempts")}: ${left}`;
+        }
+
+        if (snapshot.phase === "finished") setText(statusLabel, "room.nextRound");
+        else if (playerId) setText(statusLabel, "room.yourGuess");
+        else setText(statusLabel, "room.waiting");
+      }
+
+      if (state.error) setMessage(state.error.message);
+    }
+
+    function send(frame) {
+      if (socket && socket.readyState === 1) socket.send(JSON.stringify(frame));
+    }
+
+    function scheduleReconnect() {
+      retryMs = Math.min(8000, retryMs === 0 ? 500 : retryMs * 2);
+      win.setTimeout(connect, retryMs);
+    }
+
+    function connect() {
+      if (!code) return;
+      socket = new win.WebSocket(socketUrl(playUrl, code, win.location.origin));
+
+      socket.addEventListener("open", () => {
+        retryMs = 0;
+        setMessage("");
+      });
+
+      socket.addEventListener("message", (event) => {
+        let frame = null;
+        try {
+          frame = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+
+        state = applyFrame(state, frame);
+
+        if (frame.t === "ready" && state.identity) {
+          send({ t: "hello", playerId: state.identity.playerId, token: state.identity.token });
+        }
+        if (frame.t === "welcome") {
+          if (state.identity && state.identity.token) saveIdentity(win.localStorage, code, state.identity);
+          open(panels.join, false);
+          open(panels.game, true);
+        }
+        if (frame.t === "error" && (frame.code === "player_gone" || frame.code === "bad_token")) {
+          forgetIdentity(win.localStorage, code);
+          state.identity = null;
+          open(panels.game, false);
+          open(panels.join, true);
+        }
+        render();
+      });
+
+      socket.addEventListener("close", () => {
+        state = { ...state, connected: false };
+        render();
+        scheduleReconnect();
+      });
+    }
+
+    async function loadConfig() {
+      try {
+        const response = await win.fetch(apiUrl(null, "/api/play/config", win.location.origin), {
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const config = await response.json();
+        playUrl = config.playUrl || null;
+      } catch {
+        playUrl = null; // same origin is the default, which is what local development uses
+      }
+    }
+
+    async function loadCatalogue() {
+      try {
+        const response = await win.fetch(apiUrl(playUrl, "/catalogue", win.location.origin));
+        if (!response.ok) return;
+        const body = await response.json();
+        const game = (body.games || [])[0];
+        if (!game) return;
+        slots = (game.config && game.config.slots) || slots;
+        palette = (game.ui && game.ui.palette) || [];
+      } catch {
+        /* the board still renders, just without colours */
+      }
+    }
+
+    async function boot() {
+      if (codeLabel) codeLabel.textContent = code || "";
+      await loadConfig();
+
+      if (!code) {
+        open(panels.create, true);
+        const createButton = byId("create-room");
+        if (!createButton) return;
+        createButton.addEventListener("click", async () => {
+          createButton.disabled = true;
+          try {
+            const response = await win.fetch(apiUrl(playUrl, "/rooms", win.location.origin), {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: "{}",
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const created = await response.json();
+            win.location.href = `/r/${created.code}`;
+          } catch (error) {
+            createButton.disabled = false;
+            setMessage(error.message);
+          }
+        });
+        return;
+      }
+
+      await loadCatalogue();
+      renderPalette();
+      renderSlots();
+
+      state.identity = readIdentity(win.localStorage, code);
+      open(panels.join, state.identity === null);
+      open(panels.game, state.identity !== null);
+
+      const form = byId("join-form");
+      const nameInput = byId("player-name");
+      if (form) {
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          send({ t: "join", name: nameInput ? nameInput.value : "" });
+        });
+      }
+
+      const submit = byId("submit-guess");
+      if (submit) {
+        submit.addEventListener("click", () => {
+          if (!guessReady(guess, slots)) {
+            setMessage(t("room.guessIncomplete"));
+            return;
+          }
+          send({ t: "guess", move: guess.slice() });
+          guess = [];
+          renderSlots();
+          setMessage("");
+        });
+      }
+
+      const clear = byId("clear-guess");
+      if (clear) {
+        clear.addEventListener("click", () => {
+          guess = [];
+          renderSlots();
+        });
+      }
+
+      connect();
+    }
+
+    boot();
+    return { getState: () => state };
+  }
+
+  return {
+    STORAGE_PREFIX,
+    parseRoomCode,
+    storageKey,
+    readIdentity,
+    saveIdentity,
+    forgetIdentity,
+    baseUrl,
+    apiUrl,
+    socketUrl,
+    playerBoard,
+    attemptsLeft,
+    guessReady,
+    applyFrame,
+    initialState,
+    describeFinish,
+    mount,
+  };
+});
+
+if (typeof window !== "undefined" && window.FyelanRoom && window.FyelanRoom.mount) {
+  window.FyelanRoom.mount(document, window);
+}
+
