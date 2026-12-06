@@ -118,6 +118,8 @@ games/mastermind/
 ```js
 createState({ manifest, playerIds, rng, now, secret? })  // -> state (holds the secret)
 applyMove(state, { playerId, move, now })                // -> { state, events } | { error }
+enlist(state, playerId)                                  // -> { state, events } — late arrival
+retire(state, playerId, now)                             // -> { state, events } — gone for good
 tick(state, now)                                         // -> { state, events } — deadline only
 view(state, viewerId)                                    // -> client-safe projection
 isFinished(state)                                        // -> boolean
@@ -127,6 +129,10 @@ summary(state)                                           // -> result for histor
 `now` and `rng` are mandatory arguments, never defaults: the rules may not read the clock or
 call `Math.random()` (D6). `tick` carries the only time-driven transition, so `isFinished` stays
 a pure state check and tests move time by passing a different `now`.
+
+`enlist` and `retire` exist because presence belongs to the room (§7) but the player list belongs
+to the match: a late arrival must be able to guess, and a leaver must not keep a match alive
+forever. Both are no-ops on a finished match.
 
 **`view()` is the security boundary.** The secret never leaves the server; the old
 `Master-mind-backend` only revealed `Combination` when a winner existed, and we keep that
@@ -300,7 +306,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | --- | --- | --- | --- |
 | 0 | this document + branch | `git diff --stat` | **done** |
 | 1 | `games/mastermind/` + `game/registry.js` + `game/rng.js` + L1/L2/registry tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` (43 tests) · `npm run play -- --demo` | **done** |
-| 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` | |
+| 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` (67 tests) | **done** |
 | 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | |
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | |

@@ -143,8 +143,41 @@ function finish(next, now, reason, winner) {
   next.finishedAt = now;
   next.finishReason = reason;
   next.winner = winner;
-  next.version += 1;
   return { type: "match_finished", reason, winner };
+}
+
+/**
+ * A player joining a match that is already running (someone opened the room link late).
+ * They start with a full attempt budget — in race mode that is the fair reading.
+ */
+function enlist(state, playerId) {
+  if (isFinished(state) || state.players[playerId]) return { state, events: [] };
+
+  const next = structuredClone(state);
+  next.players[playerId] = { attempts: [], solvedAt: null };
+  next.version += 1;
+  return { state: next, events: [] };
+}
+
+/**
+ * A player who is gone for good: drop them from the match so the others can still finish it.
+ * Without this, one leaver with attempts left would keep the match alive forever.
+ */
+function retire(state, playerId, now) {
+  if (isFinished(state) || !state.players[playerId]) return { state, events: [] };
+
+  const next = structuredClone(state);
+  delete next.players[playerId];
+  next.version += 1;
+  const events = [];
+
+  if (Object.keys(next.players).length === 0) {
+    events.push(finish(next, now, "abandoned", null));
+  } else if (everyoneExhausted(next)) {
+    events.push(finish(next, now, "max_attempts", null));
+  }
+
+  return { state: next, events };
 }
 
 /**
@@ -194,6 +227,7 @@ function tick(state, now) {
     return { state, events: [] };
   }
   const next = structuredClone(state);
+  next.version += 1;
   return { state: next, events: [finish(next, now, "deadline", null)] };
 }
 
@@ -250,6 +284,8 @@ module.exports = {
   score,
   createState,
   applyMove,
+  enlist,
+  retire,
   tick,
   view,
   isFinished,

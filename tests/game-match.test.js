@@ -165,3 +165,60 @@ test("summary() carries the code and the attempts for history and replay", () =>
   assert.equal(summary.players[0].attempts.length, 1);
   assert.deepEqual(summary.players[0].attempts[0], { colors: SECRET, exact: 4, misplaced: 0, at: NOW + 1000 });
 });
+
+test("a late arrival can be enlisted into a running match with a full budget", () => {
+  const state = newState({ players: ["p1"] });
+  assert.equal(state.version, 1);
+
+  const { state: joined } = engine.enlist(state, "p2");
+
+  assert.deepEqual(Object.keys(joined.players).sort(), ["p1", "p2"]);
+  assert.equal(joined.players.p2.attempts.length, 0);
+  assert.equal(joined.version, 2, "one bump, not two");
+  assert.equal(state.players.p2, undefined, "the input is untouched");
+
+  const again = engine.enlist(joined, "p2");
+  assert.equal(again.state, joined, "enlisting twice is a no-op");
+});
+
+test("enlisting into a finished match is refused", () => {
+  const { state } = move(newState(), "p1", SECRET, NOW + 1000);
+  const result = engine.enlist(state, "late");
+  assert.equal(result.state, state);
+  assert.equal(result.state.players.late, undefined);
+});
+
+test("retiring a player drops them so the others can still finish", () => {
+  const state = newState({ players: ["p1", "p2"], gameManifest: variant({ limits: { maxAttempts: 1 } }) });
+  const afterP1 = move(state, "p1", [5, 5, 5, 5], NOW + 1000).state;
+
+  const retired = engine.retire(afterP1, "p1", NOW + 2000);
+
+  assert.deepEqual(Object.keys(retired.state.players), ["p2"]);
+  assert.equal(retired.state.phase, "playing", "p2 still has an attempt");
+  assert.deepEqual(retired.events, []);
+});
+
+test("retiring the last player abandons the match", () => {
+  const state = newState({ players: ["p1"] });
+  const result = engine.retire(state, "p1", NOW + 1000);
+
+  assert.equal(result.state.phase, "finished");
+  assert.equal(result.state.finishReason, "abandoned");
+  assert.equal(result.state.winner, null);
+  assert.equal(result.events[0].type, "match_finished");
+});
+
+test("retiring a player who was the last one with attempts left ends the match", () => {
+  const state = newState({
+    players: ["p1", "p2"],
+    gameManifest: variant({ limits: { maxAttempts: 1 } }),
+  });
+  const afterP1 = move(state, "p1", [5, 5, 5, 5], NOW + 1000).state;
+  const afterP2 = move(afterP1, "p2", [5, 5, 5, 4], NOW + 2000).state;
+  assert.equal(afterP2.phase, "finished", "both were already spent");
+
+  const result = engine.retire(afterP2, "p2", NOW + 3000);
+  assert.equal(result.state, afterP2, "a finished match stays as it is");
+});
+

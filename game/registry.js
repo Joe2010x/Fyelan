@@ -14,7 +14,16 @@ const RUNTIME_API = 1;
 const GAMES_DIR = join(__dirname, "..", "games");
 
 /** Everything the room needs to drive a match. */
-const REQUIRED_ENGINE_EXPORTS = ["createState", "applyMove", "tick", "view", "isFinished", "summary"];
+const REQUIRED_ENGINE_EXPORTS = [
+  "createState",
+  "applyMove",
+  "enlist",
+  "retire",
+  "tick",
+  "view",
+  "isFinished",
+  "summary",
+];
 
 function invalid(message) {
   const error = new Error(message);

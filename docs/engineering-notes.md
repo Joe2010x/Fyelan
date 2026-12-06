@@ -42,7 +42,7 @@ Rules of engagement:
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
 | `docs/` | this file + design notes | no (`/docs/`) |
-| `game/` | runtime: `registry.js` (package loader + validation), `rng.js` (seeded randomness) | no (`/game/`) |
+| `game/` | runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js` (grace/host/idle/TTL rules) | no (`/game/`) |
 | `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
 | `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
 | `.github/workflows/tests.yml` | `npm test` + a demo match on every push and PR | no (`/.github/`) |
@@ -60,9 +60,10 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 0b — machine limits, CI-first image build | **accepted** | `db24520` |
 | 0c — this file: decisions, pitfalls, acceptance | **accepted** | see `git log docs/engineering-notes.md` |
 | 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
-| 2–7 | not started | — |
+| 2 — room, presence, scheduler, L3 tests | **accepted** | see `git log -- game/room.js` |
+| 3–7 | not started | — |
 
-Verified on the dev machine: `npm test` → **43 tests pass** (9 site tests + 34 game tests, ~360 ms);
+Verified on the dev machine: `npm test` → **67 tests pass** (9 site + 58 game, ~370 ms);
 `npm run play -- --demo` exits 0. `node v26.14.0`. CI (`Tests`) runs both on every push and PR.
 
 `docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
@@ -247,14 +248,20 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 2 — Room and presence (pure, clock-injected)
 
-- [ ] join creates `playerId` + `token`; rejoining with a token resumes the same player
-- [ ] duplicate names get a suffix; names are 1–10 chars
-- [ ] `tick(room, t0 + 31_000)` after a disconnect → `left`; at `t0 + 29_000` → still resumable
-- [ ] attempts and wins survive a disconnect/reconnect cycle
-- [ ] host hand-off goes to the earliest-joined **online** player
-- [ ] empty room → `idleSince` set → dropped after `ROOM_TTL`
-- [ ] second connection with the same token → older socket gets `superseded`
-- [ ] the whole suite runs in well under a second (proves nothing sleeps)
+- [x] join creates `playerId` + `token`; rejoining with a token resumes the same player
+- [x] a wrong token is refused (`bad_token`), a left player cannot resume (`player_gone`)
+- [x] duplicate names get a suffix and never exceed 10 chars; bad names are refused
+- [x] room is capped by `manifest.players.max` (`room_full`)
+- [x] `tick(room, t0 + 29_000)` after a disconnect → still `disconnected`; `t0 + 30_000` → `left`
+- [x] attempts and wins survive a disconnect/reconnect cycle
+- [x] host hand-off goes to the earliest-joined **online** player, immediately on leaving and after grace
+- [x] empty room → `idleSince` stamped once → dropped after `ROOM_TTL`, not before
+- [x] second connection with the same token → older connection comes back in `superseded`
+- [x] leaving retires the player from the running match (`finishReason: "abandoned"` when last out)
+- [x] a player joining mid-match is enlisted with a full attempt budget
+- [x] the next match starts by itself after `rematchSeconds`; wins carry over
+- [x] `tick` with the same clock is a no-op: same object back, no events
+- [x] the whole suite runs in ~0.37 s (proves nothing sleeps)
 
 ### Step 3 — Transport
 
