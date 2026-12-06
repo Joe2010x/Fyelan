@@ -78,7 +78,7 @@ Consequences, all deliberate:
 
 | | runtime location | database | auth |
 | --- | --- | --- | --- |
-| local | `docker compose up` (or `npm run game`) | SQLite in a named volume | session stub, or `wrangler dev` |
+| local | `npm run game` — no Docker on the dev machine, see §14 | SQLite file in `./data` | session stub, or `wrangler dev` |
 | preview | evroc VM, one container | SQLite volume | `BETTER_AUTH_URL` = preview worker |
 | production | evroc VM (or k8s later), N replicas behind a room→instance table | Postgres or SQLite volume | `https://fyelan.com` |
 
@@ -291,11 +291,12 @@ Each step ends with a reviewable diff and a command that proves it works.
 | Step | Deliverable | Proof | Status |
 | --- | --- | --- | --- |
 | 0 | this document + branch | `git diff --stat` | **done** |
-| 1 | `games/mastermind/` + `game/rules.js` + L1/L2 tests + `scripts/play.js` CLI | `npm test` · `npm run play -- --demo` | next |
+| 1 | `games/mastermind/` + `game/rules.js` + L1/L2 tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` · `npm run play -- --demo` | next |
 | 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` | |
 | 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | |
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |
-| 5 | `docker/Dockerfile` + `compose.yaml` + L5/L6, deploy to evroc, point `playUrl` at it | `docker compose up` · live room link | |
+| 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | |
+| 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | live room link opened from the Mac | |
 | 6 | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
 | 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
 
@@ -313,4 +314,39 @@ the loop.
    Automatic is friendlier for "instant room link"; host control avoids surprise starts.
 4. **Account requirement** — guests allowed (current design). Should a *game author* need an
    account? Suggestion: yes, from step 6.
+
+## 14. Local environment constraints
+
+The development machine is the limit here, so it is written down rather than rediscovered:
+**iMac13,2** — a 2012 27" iMac with a quad-core **i7-3770 (Ivy Bridge, no AVX2)**, 16 GB RAM,
+~43 GB free, running **macOS 15.3.2** where that model officially stops at Catalina, i.e. an
+OpenCore Legacy Patcher install. `kern.hv_support = 1`, so virtualisation exists in principle.
+
+What that rules out:
+
+| Tool | Status | Why |
+| --- | --- | --- |
+| Homebrew | **not installed, installer refuses** | do not make anything depend on it |
+| OrbStack | **impossible** | Apple Silicon only |
+| Docker Desktop | **unreliable** | current releases assume supported hardware; OCLP + pre-Haswell CPU |
+| Local `docker build` / `compose` | **not available** | — |
+
+So the rule for this repo: **the local loop is Node only.** No step may require a container,
+a package manager or Apple Silicon on the development machine.
+
+| Need | Where it happens instead |
+| --- | --- |
+| image build | GitHub Actions (`ubuntu-latest` already has Docker) → push to GHCR |
+| L5 containment test, L6 smoke test | the same CI job |
+| running the runtime | `npm run game` locally; the container only on the evroc VM |
+| evroc CLI | `curl -fsSL https://docs.evroc.com/install.sh \| bash` — the script maps `x86_64 → darwin_amd64` and drops the binary in `/usr/local/bin`; no brew involved |
+| GitHub auth | `gh auth login` (`gh 2.106.1` is already installed) |
+
+Verified working on this machine: `node v26.14.0`, `git 2.39.5`, `curl 8.7.1`,
+`python3 3.9.6`, `gh 2.106.1`, Xcode command line tools. `npm test` runs green.
+
+That constraint is a feature for portability: because the image is built in CI and the
+container only ever runs on the server, the runtime is forced to stay a plain, self-contained
+Node program — exactly the property §3 asks for.
+
 
