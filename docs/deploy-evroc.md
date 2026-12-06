@@ -10,7 +10,7 @@ this project actually has (checked with the CLI on 2026-12-06).
 > | --- | --- |
 > | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm |
 > | Public IP | `fyelan-game-ip` → `194.14.81.212` |
-> | Image | `ghcr.io/joe2010x/fyelan-game:6995dae84510` in `docker/.env` |
+> | Image | `ghcr.io/joe2010x/fyelan-game:3c68b912aadf` in `docker/.env` (the P29 fix) |
 > | Containers | `caddy` (80/443, the only published ports) + `game` (8080, compose network only, healthy) |
 > | Still open | the site serves `main`, so `fyelan.com/r/<code>` 404s until this branch is merged and deployed |
 

@@ -70,7 +70,7 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 6–7 | not started | — |
 
 **Live:** `https://play.fyelan.com` (Caddy → runtime) on VM `fyelan-game`, public IP
-`194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:6995dae84510`. Verified over the public
+`194.14.81.212`, image `ghcr.io/joe2010x/fyelan-game:3c68b912aadf`. Verified over the public
 internet: `/healthz`, `/catalogue`, `POST /rooms`, a `101` WebSocket upgrade with
 `Origin: https://fyelan.com`, a `403` for a foreign origin, and a two-player round in the compose
 network.
