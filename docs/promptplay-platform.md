@@ -116,12 +116,17 @@ games/mastermind/
 `(state, input, now, rng)` so a whole match can be exercised in milliseconds:
 
 ```js
-createState(config, rng, now)                 // -> state (includes the secret)
-applyMove(state, { playerId, move, now })     // -> { state, events } | { error }
-view(state, viewerId)                         // -> client-safe projection
-isFinished(state)                             // -> boolean
-summary(state)                                // -> result for history / replay
+createState({ manifest, playerIds, rng, now, secret? })  // -> state (holds the secret)
+applyMove(state, { playerId, move, now })                // -> { state, events } | { error }
+tick(state, now)                                         // -> { state, events } — deadline only
+view(state, viewerId)                                    // -> client-safe projection
+isFinished(state)                                        // -> boolean
+summary(state)                                           // -> result for history / replay
 ```
+
+`now` and `rng` are mandatory arguments, never defaults: the rules may not read the clock or
+call `Math.random()` (D6). `tick` carries the only time-driven transition, so `isFinished` stays
+a pure state check and tests move time by passing a different `now`.
 
 **`view()` is the security boundary.** The secret never leaves the server; the old
 `Master-mind-backend` only revealed `Combination` when a winner existed, and we keep that
@@ -294,7 +299,7 @@ Each step ends with a reviewable diff and a command that proves it works.
 | Step | Deliverable | Proof | Status |
 | --- | --- | --- | --- |
 | 0 | this document + branch | `git diff --stat` | **done** |
-| 1 | `games/mastermind/` + `game/rules.js` + L1/L2 tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` · `npm run play -- --demo` | next |
+| 1 | `games/mastermind/` + `game/registry.js` + `game/rng.js` + L1/L2/registry tests + `scripts/play.js` CLI + `.github/workflows/tests.yml` | `npm test` (43 tests) · `npm run play -- --demo` | **done** |
 | 2 | `game/room.js` + `game/presence.js` + L3 tests (pure, clock-injected) | `npm test` | |
 | 3 | `game/server.js`: `node:http` + `ws`, `/healthz`, `/r/:code` upgrade, L4 tests | `npm run game` + two browsers | |
 | 4 | `r/index.html` room client (vanilla, like the rest of the site) + `/api/play/config` + `run_worker_first: ["/api/*", "/r/*"]` | two tabs play a full match | |

@@ -42,7 +42,11 @@ Rules of engagement:
 | `tests/*.test.js` | `node --test`, CommonJS, flat directory | no (`/tests/`) |
 | `wrangler.jsonc` | Worker, D1 bindings, preview isolation | no |
 | `docs/` | this file + design notes | no (`/docs/`) |
-| `game/`, `games/`, `docker/` | **not created yet** (steps 1–5b) | reserved in `.assetsignore` |
+| `game/` | runtime: `registry.js` (package loader + validation), `rng.js` (seeded randomness) | no (`/game/`) |
+| `games/<id>/` | one game package: `manifest.json` + `engine.js` + `ui.json` | no (`/games/`) |
+| `scripts/play.js` | terminal client; `npm run play -- --demo` is the CI smoke test | yes, like the other scripts |
+| `.github/workflows/tests.yml` | `npm test` + a demo match on every push and PR | no (`/.github/`) |
+| `docker/` | **not created yet** (steps 5a–5b) | reserved in `.assetsignore` |
 
 ## 2. Current state
 
@@ -55,13 +59,14 @@ Better Auth sessions, and that branch is not merged yet). Pushed to
 | 0 — design + branch | **accepted** | `7b21bf9` |
 | 0b — machine limits, CI-first image build | **accepted** | `db24520` |
 | 0c — this file: decisions, pitfalls, acceptance | **accepted** | see `git log docs/engineering-notes.md` |
-| 1 — Mastermind engine, L1/L2 tests, CLI, CI | next | — |
+| 1 — Mastermind engine, registry, CLI, CI | **accepted** | see `git log -- games/mastermind` |
 | 2–7 | not started | — |
 
-Verified on the dev machine: `npm test` → 9 tests pass; `node v26.14.0`.
+Verified on the dev machine: `npm test` → **43 tests pass** (9 site tests + 34 game tests, ~360 ms);
+`npm run play -- --demo` exits 0. `node v26.14.0`.
 
-Nothing in `game/`, `games/`, `docker/` exists yet, and `src/index.js` is untouched, so the
-live site behaves exactly as it did before this branch.
+`docker/` does not exist yet and `src/index.js` is untouched, so the live site behaves exactly as
+it did before this branch.
 
 ## 3. Decisions
 
@@ -213,14 +218,16 @@ list into the commit message or the PR description so the next session can see w
 
 ### Step 1 — Mastermind engine (pure, no IO)
 
-- [ ] `games/mastermind/manifest.json` loads, declares `runtime: 1`, `slots: 4`, `colors: 6`
-- [ ] `game/registry.js` **refuses** a manifest with an unknown `runtime` version (test)
-- [ ] scoring: 4 exact / all wrong / **repeated colours** `[1,1,2,3]` vs `[1,2,1,1]` → 1 exact, 2 misplaced
-- [ ] reject: wrong slot count, colour out of range, move after `finished`, second move in a turn
-- [ ] `view(state, viewerId)` never exposes `secret` (assert on `JSON.stringify` of every frame)
-- [ ] match ends on win, on `maxAttempts`, and on `matchSeconds`
-- [ ] `npm test` green · `npm run play -- --demo` prints a full match and exits 0
-- [ ] `.github/workflows/tests.yml` runs `npm test` on push and pull request
+- [x] `games/mastermind/manifest.json` loads, declares `runtime: 1`, `slots: 4`, `colors: 6`
+- [x] `game/registry.js` **refuses** a manifest with an unknown `runtime` version (test)
+- [x] scoring: 4 exact / all wrong / **repeated colours** `[1,1,2,3]` vs `[1,2,1,1]` → 1 exact, 2 misplaced
+- [x] reject: wrong slot count, colour out of range, repeats when disabled, move after `finished`,
+      move after the deadline, guess by an exhausted player, guess by a non-player
+- [x] `view()` never exposes `secret` while playing (asserted on `JSON.stringify`), reveals it when over
+- [x] match ends on win, on `maxAttempts` (only when **every** player is spent), and on the deadline
+- [x] `applyMove` does not mutate its input (asserted by deep-comparing the state before/after)
+- [x] `npm test` green (43) · `npm run play -- --demo` plays two matches and exits 0
+- [ ] `.github/workflows/tests.yml` runs `npm test` on push and pull request — first green run pending
 
 ### Step 2 — Room and presence (pure, clock-injected)
 

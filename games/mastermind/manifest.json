@@ -1,0 +1,11 @@
+{
+  "id": "mastermind",
+  "runtime": 1,
+  "name": "Code Breaker",
+  "summary": "Guess the hidden four-colour code in as few attempts as possible.",
+  "author": { "type": "builtin", "id": "fyelan" },
+  "players": { "min": 1, "max": 8 },
+  "limits": { "maxAttempts": 10, "matchSeconds": 300, "rematchSeconds": 5 },
+  "config": { "slots": 4, "colors": 6, "allowRepeats": true },
+  "ui": "ui.json"
+}
