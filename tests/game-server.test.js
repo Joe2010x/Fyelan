@@ -179,8 +179,18 @@ test("the scheduler starts a match and both clients receive the same version", a
 
   ann.send({ t: "guess", move: [0, 1, 2, 3] });
 
-  const afterAnn = await ann.next((message) => message.t === "state" && message.snapshot.match);
-  const afterBob = await bob.next((message) => message.t === "state" && message.snapshot.match);
+  // The predicate has to name the frame, not "a frame with a match in it": the match-start state
+  // also satisfies that, so two clients could each pick a different one and compare versions of
+  // two different moments.
+  const sawTheGuess = (message) =>
+    message.t === "state" &&
+    message.snapshot.match &&
+    message.snapshot.match.players.some(
+      (player) => player.id === ann.playerId && player.attempts.length === 1,
+    );
+
+  const afterAnn = await ann.next(sawTheGuess);
+  const afterBob = await bob.next(sawTheGuess);
 
   assert.equal(afterAnn.version, afterBob.version, "one version per state change");
 

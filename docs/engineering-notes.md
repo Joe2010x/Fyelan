@@ -329,6 +329,11 @@ the test polls until `connections === 0` and then asserts it. The same rule that
 now)` testable (D6) applies to the transport: if a behaviour is worth asserting, it is worth
 exposing a fact to poll.
 
+The companion rule, learned the hard way on a broadcast test: **make the predicate name the frame**.
+`snapshot.match` matched both the match-start state and the guess state, so two clients each grabbed
+a different frame and the test compared two different moments (version 4 vs 5). Waiting for "a player
+I know has exactly one attempt" is unambiguous, and it is the thing the test is actually about.
+
 **P26 — GHCR answers `401` to an unauthenticated `/v2/…` request even for public packages.**
 Symptom: the package shows **Public** in GitHub's UI, yet
 `curl -o /dev/null -w '%{http_code}' https://ghcr.io/v2/<owner>/<name>/tags/list` prints `401`, so
