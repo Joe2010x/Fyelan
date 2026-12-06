@@ -303,3 +303,72 @@ Verified on 2026-12-06 against the live deployment:
       match is lost — accepted until step 6)
 - [ ] `fyelan.com/r/<code>` works end to end — blocked on merging this branch and deploying the
       Worker, which is where `PLAY_URL` lives
+
+## 11. Auto-deploy from GitHub Actions — one-time setup checklist
+
+Goal (not wired yet): once set up, every push/merge to `main` — after the Image workflow has
+built, containment-checked and smoked the image — runs a `deploy` job that SSHes to the VM, points
+`GAME_IMAGE` at the new tag and recreates the `game` container. Feature branches keep building
+images but never deploy. **Until the secrets below exist, keep deploying by hand** (§7).
+
+### Why the order matters
+The `deploy` job reads repository Secrets; a job that references a missing secret fails on `main`.
+So create the **key and Secrets first**, then add the job. Sequence:
+
+1. **Create a dedicated deploy key** on the Mac (separate from your personal key, no passphrase):
+   ```bash
+   ssh-keygen -t ed25519 -C "fyelan-deploy" -f ~/.ssh/fyelan_deploy -N ""
+   ```
+2. **Install the public key on the VM and prove it works**:
+   ```bash
+   ssh-copy-id -i ~/.ssh/fyelan_deploy.pub ubuntu@play.fyelan.com
+   ssh -i ~/.ssh/fyelan_deploy ubuntu@play.fyelan.com 'id && docker compose version'
+   ```
+   - `id` must list the `docker` group, or the deploy needs `sudo` — add once with
+     `sudo usermod -aG docker ubuntu`, then reconnect.
+   - Pin the host key so CI cannot be MITM'd:
+     ```bash
+     ssh-keyscan -H play.fyelan.com 2>/dev/null > ~/fyelan_known_hosts; cat ~/fyelan_known_hosts
+     ```
+3. **Add repository secrets** — GitHub → repo → Settings → Secrets and variables → Actions →
+   *New repository secret*:
+
+   | Secret | Value |
+   | --- | --- |
+   | `VM_HOST` | `play.fyelan.com` (or `194.14.81.212`) |
+   | `VM_USER` | `ubuntu` |
+   | `VM_SSH_KEY` | the whole **private** key (`~/.ssh/fyelan_deploy`, the `BEGIN…END` lines) |
+   | `VM_KNOWN_HOSTS` | the pinned line(s) from `ssh-keyscan` above |
+
+   Recommended: add an **Environment** named `production` with a required reviewer, so the deploy
+   waits for one click (semi-automatic) instead of going straight to prod.
+4. **Only now** add the `deploy` job to `.github/workflows/image.yml` (it consumes those four
+   secrets, runs `needs: image`, and `if: github.ref == 'refs/heads/main'`).
+
+### Security baseline
+- One purpose-built key, revocable: delete its line from `~ubuntu/.ssh/authorized_keys` to stop CI
+  deploys immediately.
+- Restrict it in `authorized_keys`, e.g. prefix
+  `restrict,no-port-forwarding,no-agent-forwarding,no-x11-forwarding `.
+- Harden sshd: `PasswordAuthentication no`, `PubkeyAuthentication yes`; add `fail2ban`.
+- `docker/.env` stays untracked; the job only `sed`-edits `GAME_IMAGE` — never commits the file.
+- The image package is public, so the VM pulls with no registry credentials.
+
+### What the job will do (once the secrets exist)
+`needs: image` · `if: github.ref == 'refs/heads/main'` · one deploy at a time (concurrency group):
+```
+ssh $VM_USER@$VM_HOST
+  cd ~/Fyelan && git fetch origin main && git switch -C main FETCH_HEAD
+  cd docker && sed -i 's#^GAME_IMAGE=.*#GAME_IMAGE=<registry>/fyelan-game:<sha12>#' .env
+  docker compose pull && docker compose up -d && docker image prune -f
+curl -fsS https://play.fyelan.com/healthz
+curl -fsS https://play.fyelan.com/catalogue | grep -q '"id":"gomoku"'
+```
+`<sha12>` is `${GITHUB_SHA::12}` (the same tag the Image job pushes); roll back by pointing
+`GAME_IMAGE` at an older tag.
+
+### Not covered here
+The **site** (the Worker that serves `/r`, the sound and the animation) is a separate deploy target.
+With Cloudflare's Git integration it auto-deploys on `main`; otherwise add a `npx wrangler deploy`
+step. "Merge → everything automatic" needs both this runtime job and the Worker deploy.
+
