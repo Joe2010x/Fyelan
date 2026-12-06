@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="home.about.title">
+  <meta name="description" content="What Forever Young means, and the founder behind the studio.">
+  <meta name="fyelan-description" content="home.about.lead">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/r" data-i18n="nav.play">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="studio">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">ABOUT THE STUDIO</span>
+          <h1 class="section-title" data-i18n="home.about.title">Why “Forever Young” &amp; fy-élan?</h1>
+          <p class="section-lead" data-i18n="home.about.lead">
+            <strong>Élan</strong> means vital momentum, spirit, and flair. Forever Young (<code>fyelan.com</code>) was founded on a simple belief: technology is at its best when it preserves curiosity, sparks laughter among friends, and turns personal creativity into lasting memories.
+          </p>
+        </div>
+
+        <div class="cards-3">
+          <article class="card">
+            <h3 data-i18n="home.playful.title">Playful by Design</h3>
+            <p data-i18n="home.playful.body">
+              From tabletop classics and party games to expressive digital avatars, we build software people open for joy—not just chores.
+            </p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="home.engineering.title">Full-Stack Engineering</h3>
+            <p data-i18n="home.engineering.body">
+              Playful products still need serious infrastructure: isolated execution, reliable databases, real-time state sync, and clean cloud deployment.
+            </p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="home.share.title">Built to Share</h3>
+            <p data-i18n="home.share.body">
+              Every creation—whether a custom 5-minute game room or an animated birthday egg—is designed to travel via a single link.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="people">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">THE FOUNDER</span>
+          <h2 class="section-title" data-i18n="home.people.title">The builder behind Forever Young</h2>
+          <p class="section-lead" data-i18n="home.people.lead">
+            Started as an independent studio in Sweden, combining enterprise-grade full-stack engineering with creative AI product experiments.
+          </p>
+        </div>
+
+        <article class="card person-card">
+          <div class="avatar-wrap" aria-label="Dongping Joe Sun avatar">
+            <img src="/assets/joe.jpeg" alt="Dongping Joe Sun" onerror="this.remove()">
+            <span aria-hidden="true">JS</span>
+          </div>
+
+          <div>
+            <div class="venture-top" style="margin-bottom: 6px;">
+              <h3>Dongping Joe Sun</h3>
+              <span class="status-pill status-emerald">Founder · AI Application Developer</span>
+            </div>
+            <p style="margin-bottom: 12px;" data-i18n="home.person.description">
+              AI application developer and backend/full-stack engineer based in Stockholm, with 6+ years building business-critical systems in C#/.NET, ASP.NET, and SQL Server across Norway and Sweden. Also works with React/TypeScript, RabbitMQ/Docker, and AI agent development. 2&times; 2026 Hackathon Award winner (1st Place Safe &amp; Healthy Workplace; 2nd Place &amp; Demo at Databricks World Tour Stockholm).
+            </p>
+            <div class="tag-row" style="padding-top: 0;">
+              <span class="tag">C# / .NET / ASP.NET</span>
+              <span class="tag">SQL Server &amp; RabbitMQ</span>
+              <span class="tag">React / TypeScript</span>
+              <span class="tag">AI Agents &amp; MCP</span>
+              <span class="tag">Databricks &amp; Azure</span>
+            </div>
+          </div>
+
+          <div>
+            <a href="/joe" class="btn btn-primary" data-i18n="home.person.cta">Personal Page &amp; Resume &rarr;</a>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/account" data-i18n="nav.account">Account</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+</body>
+</html>

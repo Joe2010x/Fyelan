@@ -27,11 +27,10 @@
           <span class="brand-sub">fyelan.com</span>
         </span>
       </a>
-      <nav class="nav-links" id="nav-links">
-        <a href="/#ventures" data-i18n="nav.ventures">Ventures</a>
-        <a href="/#about" data-i18n="nav.about">About Us</a>
-        <a href="/#people" data-i18n="nav.people">People</a>
-        <a href="/joe" data-i18n="nav.resume">Joe Sun &rarr;</a>
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/r" data-i18n="nav.play">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
       </nav>
       <div class="nav-actions">
         <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
@@ -40,8 +39,8 @@
           <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
           <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
         </div>
-        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle color theme">☾</button>
-        <a href="/" class="btn btn-outline btn-sm">&larr; Home</a>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
         <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
       </div>
     </div>
@@ -82,7 +81,8 @@
       <span>&copy; 2026 Forever Young (fyelan.com).</span>
       <div class="footer-links">
         <a href="/">Home</a>
-        <a href="/joe">Joe Sun</a>
+        <a href="/about">About</a>
+        <a href="/account">Account</a>
       </div>
     </div>
   </footer>

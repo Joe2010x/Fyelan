@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Create — AnimaGift | Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="home.gift.title">
+  <meta name="description" content="The AnimaGift creator: build a digital character, generate a song or story, and render a shareable 2D/3D scene.">
+  <meta name="fyelan-description" content="home.gift.description">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/r" data-i18n="nav.play">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="create">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="home.idea2.status">Idea 02 · In Concept</span>
+          <h1 class="section-title" data-i18n="home.gift.title">AnimaGift — Living Characters, Songs &amp; Stories</h1>
+          <p class="section-lead" data-i18n="home.gift.description">
+            Craft a persistent digital character—yourself, a pet, an idol, an animal, or even an egg—save it, and bring it to life with music, storytelling, and 2D/3D animation.
+          </p>
+        </div>
+
+        <article class="card">
+          <div class="venture-top">
+            <div class="venture-icon" aria-hidden="true">🥚</div>
+            <span class="status-pill status-indigo" data-i18n="home.roadmap.soon">Coming soon</span>
+          </div>
+          <p data-i18n="create.placeholder">This is where the AnimaGift creator will live: build a character, generate a song or story, and render a 2D or 3D scene you can share as a gift. Check back soon.</p>
+          <a href="/#ventures" class="btn btn-outline" data-i18n="home.hero.explore">Explore Upcoming Ventures</a>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/account" data-i18n="nav.account">Account</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+</body>
+</html>

@@ -4,7 +4,9 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 
 ## Structure
 
-- `/` (`index.html`) — Landing page, interactive concept preview, reserved roadmap for the two upcoming ventures (**PromptPlay** & **AnimaGift**), **About Us**, **People**, and **Contact**.
+- `/` (`index.html`) — Landing page with a short studio intro and the roadmap for the two upcoming ventures (**PromptPlay** → `/r`; **AnimaGift** → `/create`). Contact and utility links live in the footer.
+- `/about` (`about/index.html`) — Lightweight studio page: what "Forever Young" and élan mean, plus the founder.
+- `/create` (`create/index.html`) — Placeholder for the AnimaGift creator (`create.fyelan.com`); content lands later.
 - `/joe` (`joe/index.html`) — Personal homepage and printable resume for **Dongping Joe Sun**.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
 - `/account` (`account/index.html`) — Sign-up/sign-in and profile controls backed by Better Auth once Cloudflare bindings are configured.
