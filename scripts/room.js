@@ -546,6 +546,35 @@
       win.setTimeout(connect, retryMs);
     }
 
+    let lastReportedMatch = -1;
+
+    /**
+     * Report a finished room match to the signed-in player's profile (D21). Silent when the
+     * account API is unreachable or nobody is signed in; a spectator has no colour and is skipped.
+     * `matchIndex` de-duplicates, so a re-delivered `match_finished` frame counts once.
+     */
+    function reportFinishedMatch() {
+      if (!win.FyelanProfile) return;
+      const snapshot = state.snapshot;
+      if (!snapshot || snapshot.phase !== "finished" || !snapshot.match) return;
+      const me = state.identity ? state.identity.playerId : null;
+      if (!me) return;
+      if (snapshot.matchIndex === lastReportedMatch) return;
+
+      const match = snapshot.match;
+      let result = "draw";
+      if (snapshot.gameId === "gomoku") {
+        if (!match.yourColor) return; // watching, not playing
+        if (match.winnerColor === 0) result = "draw";
+        else result = match.winnerColor === match.yourColor ? "win" : "loss";
+      } else {
+        result = match.winner ? (match.winner === me ? "win" : "loss") : "draw";
+      }
+
+      lastReportedMatch = snapshot.matchIndex;
+      win.FyelanProfile.record({ gameId: snapshot.gameId, result, detail: match.finishReason || null });
+    }
+
     function connect() {
       if (!code) return;
       socket = new win.WebSocket(socketUrl(playUrl, code, win.location.origin));
@@ -592,6 +621,7 @@
           Array.isArray(frame.events) &&
           frame.events.some((event) => event && event.type === "match_finished");
         if (frame.t === "welcome" || finished) refreshBoard();
+        if (finished) reportFinishedMatch();
       });
 
       socket.addEventListener("close", () => {

@@ -40,6 +40,12 @@ The account page calls Better Auth endpoints under `/api/auth/*`. The Worker exp
 
 The production Worker is currently configured as static-assets-only. `wrangler.jsonc` adds a Worker entrypoint, routes `/api/*` through it, and preserves both custom domains plus the `workers.dev` URL. Cloudflare Worker Previews use an isolated D1 database. The account API becomes active when the Git-connected Worker deploys this config and has the `BETTER_AUTH_SECRET` secret set. Schema changes are tracked under `database/schema/` and can be applied to local, preview, or production D1 with `npm run db:migrate:local`, `npm run db:migrate:preview`, or `npm run db:migrate:remote`.
 
+### Player profile
+
+Signed-in players get a profile at `/account`: a **nickname** (Better Auth `name`), a **password** (change with `change-password`), an **avatar** chosen from the built-in locker (`scripts/avatars.js`, stored as the `avatar` field), and a short **signature** (`bio`). Both extra fields are Better Auth additional fields (see `src/auth.js`) backed by `database/schema/0003_user_profile.sql` — apply that migration before deploying, or session reads will fail.
+
+Finished games report a result to `POST /api/profile/results` and the page aggregates them through `GET /api/profile/summary`. This is **early access: results are reported by the browser**, not server-verified yet (engineering-notes D21); the runtime's authoritative results (M1-5) will replace the writer without changing the reader or the page. Records live in `database/schema/0004_game_results.sql`; `client_id` de-duplicates retries, and a win rate only counts decided games (dino solo runs record as `run`, never as wins or losses). The pure parts are covered by `tests/avatars.test.js` and `tests/profile-client.test.js`.
+
 ## Language Selection
 
 The site detects the browser's preferred language on first visit (English is the fallback). A manually selected language is saved in `localStorage` and shared across pages. Run `npm test` to check that each language pack includes every English translation key and that missing keys fall back to English.

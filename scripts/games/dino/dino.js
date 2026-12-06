@@ -507,6 +507,11 @@
       playCrash();
       playJingle();
       updateHud();
+      // A finished run is a solo score, not a win or loss (D21): report it so the profile can show
+      // the best score without distorting a head-to-head win rate. Silent when signed out/offline.
+      if (win.FyelanProfile) {
+        win.FyelanProfile.record({ gameId: "dino", result: "run", score: score(state) });
+      }
     }
 
     function begin() {

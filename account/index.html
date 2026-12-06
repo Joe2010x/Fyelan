@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Account — Forever Young</title>
-  <meta name="description" content="Create an account or manage your Forever Young profile.">
+  <title>Your account — Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="account.page.title">
+  <meta name="description" content="Sign in, choose an avatar, set your nickname and signature, and track your game record.">
+  <meta name="fyelan-description" content="account.page.description">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
@@ -14,65 +16,151 @@
   <header class="site-header">
     <div class="container nav-inner">
       <a href="/" class="brand" aria-label="Forever Young Home">
-        <span class="brand-mark" aria-hidden="true">FY</span>
-        <span>Forever Young<span class="brand-sub">fyelan.com</span></span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          Forever Young
+          <span class="brand-sub">fyelan.com</span>
+        </span>
       </a>
-      <a href="/" class="btn btn-outline btn-sm">Home</a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
+        <a href="/about" data-i18n="nav.about">About Us</a>
+        <a href="/play" data-i18n="nav.play">Play</a>
+        <a href="/create" data-i18n="nav.create">Create</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
+        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+      </div>
     </div>
   </header>
   <main>
     <section class="section account-section">
       <div class="container account-container">
         <div class="section-header">
-          <span class="eyebrow">PLAYER ACCOUNT</span>
-          <h1 class="section-title">Your account</h1>
-          <p class="section-lead">Sign in to save your profile and, later, your games and results.</p>
+          <span class="eyebrow" data-i18n="account.eyebrow">PLAYER ACCOUNT</span>
+          <h1 class="section-title" data-i18n="account.title">Your account</h1>
+          <p class="section-lead" data-i18n="account.lead">Sign in to save your nickname, avatar, signature and game record.</p>
         </div>
 
         <p id="account-message" class="account-message" role="status" aria-live="polite"></p>
 
         <section id="auth-panel" class="cards-2 account-panels" aria-label="Sign in or create an account">
           <form id="sign-in-form" class="card account-form">
-            <h2>Sign in</h2>
-            <label>Email<input name="email" type="email" autocomplete="email" required></label>
-            <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-            <button class="btn btn-primary" type="submit">Sign in</button>
+            <h2 data-i18n="account.signin.title">Sign in</h2>
+            <label><span data-i18n="account.field.email">Email</span><input name="email" type="email" autocomplete="email" required></label>
+            <label><span data-i18n="account.field.password">Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+            <button class="btn btn-primary" type="submit" data-i18n="account.signin.submit">Sign in</button>
           </form>
           <form id="sign-up-form" class="card account-form">
-            <h2>Create account</h2>
-            <label>Display name<input name="name" type="text" autocomplete="name" maxlength="80" required></label>
-            <label>Email<input name="email" type="email" autocomplete="email" required></label>
-            <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
-            <button class="btn btn-accent" type="submit">Create account</button>
+            <h2 data-i18n="account.signup.title">Create account</h2>
+            <label><span data-i18n="account.field.displayName">Display name</span><input name="name" type="text" autocomplete="name" maxlength="80" required></label>
+            <label><span data-i18n="account.field.email">Email</span><input name="email" type="email" autocomplete="email" required></label>
+            <label><span data-i18n="account.field.password">Password</span><input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+            <button class="btn btn-accent" type="submit" data-i18n="account.signup.submit">Create account</button>
           </form>
         </section>
 
-        <section id="profile-panel" class="card account-profile" hidden>
-          <div class="account-profile-header">
-            <div>
-              <h2>Profile</h2>
-              <p id="profile-email" class="section-lead"></p>
+        <section id="profile-panel" class="account-profile" hidden>
+          <div class="profile-hero card">
+            <div class="profile-hero-main">
+              <div class="avatar avatar-lg" id="profile-avatar" aria-hidden="true"></div>
+              <div class="profile-identity">
+                <span class="eyebrow" data-i18n="account.profile.badge">PLAYER PROFILE</span>
+                <h2 id="profile-name-display"></h2>
+                <p id="profile-bio-display" class="profile-bio"></p>
+                <p id="profile-meta" class="profile-meta"></p>
+              </div>
             </div>
-            <button id="sign-out-button" class="btn btn-outline" type="button">Sign out</button>
+            <button id="sign-out-button" class="btn btn-outline btn-sm" type="button" data-i18n="account.signout">Sign out</button>
           </div>
-          <form id="profile-form" class="account-form">
-            <label>Display name<input id="profile-name" name="name" type="text" maxlength="80" required></label>
-            <button class="btn btn-primary" type="submit">Save name</button>
-          </form>
-          <form id="password-form" class="account-form account-password-form">
-            <h3>Change password</h3>
-            <label>Current password<input name="currentPassword" type="password" autocomplete="current-password" required></label>
-            <label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="8" required></label>
-            <button class="btn btn-outline" type="submit">Update password</button>
-          </form>
+
+          <div class="profile-stats-head">
+            <h3 data-i18n="account.stats.heading">Your record</h3>
+            <span class="profile-record-note" data-i18n="account.record.note">Early access: results are reported by your browser.</span>
+          </div>
+          <div class="profile-stats" id="profile-stats"></div>
+
+          <div class="profile-block">
+            <h3 data-i18n="account.games.heading">By game</h3>
+            <div class="profile-games" id="profile-games"></div>
+          </div>
+
+          <div class="profile-block">
+            <h3 data-i18n="account.recent.heading">Recent matches</h3>
+            <ol class="profile-recent" id="profile-recent"></ol>
+          </div>
+
+          <div class="account-profile-grid">
+            <form id="profile-form" class="card account-form">
+              <h3 data-i18n="account.settings.heading">Edit profile</h3>
+              <div class="avatar-field">
+                <span class="field-label" data-i18n="account.avatar.heading">Avatar</span>
+                <p class="field-hint" data-i18n="account.avatar.hint">Pick one from the locker.</p>
+                <div class="avatar-picker" id="avatar-picker" role="group" aria-label="Avatar"></div>
+              </div>
+              <label><span data-i18n="account.field.nickname">Nickname</span><input id="profile-name" name="name" type="text" maxlength="80" required></label>
+              <label><span data-i18n="account.field.bio">Signature</span><input id="profile-bio" name="bio" type="text" maxlength="140" placeholder="One short line about you" data-i18n-attr="placeholder:account.field.bioPlaceholder"></label>
+              <button class="btn btn-primary" type="submit" data-i18n="account.save">Save profile</button>
+            </form>
+
+            <form id="password-form" class="card account-form">
+              <h3 data-i18n="account.password.heading">Change password</h3>
+              <label><span data-i18n="account.field.currentPassword">Current password</span><input name="currentPassword" type="password" autocomplete="current-password" required></label>
+              <label><span data-i18n="account.field.newPassword">New password</span><input name="newPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+              <button class="btn btn-outline" type="submit" data-i18n="account.password.submit">Update password</button>
+            </form>
+          </div>
+
           <div class="account-email-note">
-            <h3>Email address</h3>
-            <p>Email changes need a verification message. Email delivery is not configured yet, so the address is read-only for now.</p>
+            <h3 data-i18n="account.email.heading">Email address</h3>
+            <p id="profile-email"></p>
+            <p data-i18n="account.email.note">Email changes need a verification message. Email delivery is not configured yet, so the address is read-only for now.</p>
           </div>
+
         </section>
       </div>
     </section>
   </main>
-  <script src="/scripts/account.js" defer></script>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/account" data-i18n="nav.account" aria-current="page">Account</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/avatars.js"></script>
+  <script src="/scripts/games/catalog.js"></script>
+  <script src="/scripts/profile-client.js"></script>
+  <script src="/scripts/account.js"></script>
+
+
 </body>
 </html>
