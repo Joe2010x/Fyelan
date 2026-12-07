@@ -117,3 +117,47 @@ jobs:
           docker push "$IMAGE:$TAG"
           echo "pushed $IMAGE:$TAG"
           echo "deploy with: GAME_IMAGE=$IMAGE:$TAG PUBLIC_ORIGIN=https://... docker compose -f docker/compose.yaml up -d" >> "$GITHUB_STEP_SUMMARY"
+
+  # Deploys the freshly built image to the evroc VM — only on main. Requires the four repository
+  # secrets and the one-time setup in docs/deploy-evroc.md §11. The site Worker is a separate
+  # deploy target; this job only updates play.fyelan.com.
+  deploy:
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Compute image reference
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fyelan-game" >> "$GITHUB_ENV"
+          echo "TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VM_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VM_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Deploy on the VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" \
+            "set -euo pipefail; cd ~/Fyelan; (git fetch origin main && git switch -C main FETCH_HEAD) || echo 'WARN: using existing checkout'; cd docker; sed -i 's#^GAME_IMAGE=.*#GAME_IMAGE=${IMAGE}:${TAG}#' .env; grep '^GAME_IMAGE=' .env; docker compose pull; docker compose up -d; docker image prune -f"
+
+      - name: Verify the live runtime
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused -o /dev/null https://play.fyelan.com/healthz
+          curl -fsS https://play.fyelan.com/catalogue | grep -q '"id":"gomoku"'
+          curl -fsS -X POST https://play.fyelan.com/rooms -H 'content-type: application/json' -d '{"gameId":"gomoku"}' | grep -q '"code"'
+          echo "OK: runtime healthy, catalogue has gomoku, a gomoku room was created"
+
