@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { checksumOf, discoverBrowserGames, buildCatalogue } = require("../scripts/games/catalog-build.js");
+const { checksumOf, discoverBrowserGames, buildCatalogue, writeBrowserCatalogue } = require("../scripts/games/catalog-build.js");
 const catalog = require("../scripts/games/catalog.js");
 
 const GAMES_DIR = path.join(__dirname, "..", "scripts", "games");
@@ -133,4 +133,16 @@ test("the committed generated catalogue (what /play loads) matches the hand-auth
   assert.equal(generated.listGames().length, catalog.listGames().length, "listGames agrees");
   assert.ok(generated.getGame("dino"), "getGame finds a game");
   assert.equal(generated.getGame("nope"), null, "getGame returns null for an unknown game");
+});
+
+test("the committed generated catalogue is exactly what the build produces (no build drift, 3-min)", () => {
+  // The deploy-time build (scripts/build-catalogue.js) must produce the committed
+  // scripts/games/catalog.generated.js byte-for-byte: if a package changed but the committed file
+  // was not re-built (or was hand-edited), this fails. It is the CI drift gate the workflow runs
+  // (npm run build:catalogue + git diff --exit-code) as a node test too, so the "deploy-time,
+  // immutable" guarantee holds wherever the suite runs. docs/promptplay-platform.md §12, 6b / 3-min.
+  const roomGames = catalog.games.filter((game) => game.host === "room");
+  const built = writeBrowserCatalogue(GAMES_DIR, { roomGames });
+  const committed = fs.readFileSync(path.join(GAMES_DIR, "catalog.generated.js"), "utf8");
+  assert.equal(built, committed, "a fresh build matches the committed catalogue — no drift");
 });

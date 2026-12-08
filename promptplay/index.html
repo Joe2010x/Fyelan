@@ -50,11 +50,11 @@
             <h2 class="design-sub" data-i18n="pp.chat">Chat</h2>
             <div id="chat-log" class="chat-log"></div>
             <div class="chat-bar">
-              <input id="user-input" type="text" data-i18n-attr="placeholder:pp.yourTurn" aria-label="Your message" />
-              <button id="send" type="button" class="btn btn-primary btn-sm" data-i18n="pp.yourTurn">Your turn</button>
+              <input id="user-input" type="text" data-i18n-attr="placeholder:pp.yourTurnPlaceholder" aria-label="Your message" />
+              <button id="send" type="button" class="btn btn-primary btn-sm" data-i18n="pp.send">Send</button>
             </div>
             <div class="design-actions">
-              <button id="spark-decides" type="button" class="btn btn-outline btn-sm" data-i18n="pp.sparkDecides">Spark decides</button>
+              <button id="spark-decides" type="button" class="btn btn-outline btn-sm" data-i18n="pp.sparkDecides" data-i18n-attr="title:pp.sparkDecidesHint">Spark decides</button>
               <button id="confirm" type="button" class="btn btn-accent btn-sm" data-i18n="pp.confirm" disabled>Confirm</button>
             </div>
           </div>
@@ -89,6 +89,7 @@
   <script src="/promptplay/schema.js"></script>
   <script src="/promptplay/persona.js"></script>
   <script src="/promptplay/fields.js"></script>
+  <script src="/promptplay/safety.js"></script>
   <script src="/promptplay/loop.js"></script>
   <script src="/promptplay/llm.js"></script>
   <script src="/promptplay/generate.js"></script>
