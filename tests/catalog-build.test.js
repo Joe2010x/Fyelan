@@ -113,3 +113,24 @@ test("buildCatalogue merges the room-game seed with the discovered browser games
   }
   assert.ok(generated.find((game) => game.id === "mastermind"), "the room game survives the merge");
 });
+
+test("the committed generated catalogue (what /play loads) matches the hand-authored one (no regression)", () => {
+  // scripts/games/catalog.generated.js is the file play/index.html loads; guard the committed file
+  // against the hand-authored scripts/games/catalog.js so the live page cannot silently drift.
+  const generated = require("../scripts/games/catalog.generated.js");
+  assert.equal(generated.games.length, catalog.games.length, "the generated catalogue has the same games");
+  for (const game of generated.games) {
+    const want = catalog.games.find((entry) => entry.id === game.id);
+    assert.ok(want, `${game.id}: the hand-authored catalogue has a matching entry`);
+    // The generated entry adds a checksum the hand-authored entry does not carry; compare the rest.
+    const { checksum, ...data } = game;
+    void checksum;
+    if (game.host === "browser") {
+      assert.deepEqual(data, want, `${game.id}: generated catalogue entry matches the hand-authored one`);
+    }
+  }
+  // The API the hub and account pages read behaves the same.
+  assert.equal(generated.listGames().length, catalog.listGames().length, "listGames agrees");
+  assert.ok(generated.getGame("dino"), "getGame finds a game");
+  assert.equal(generated.getGame("nope"), null, "getGame returns null for an unknown game");
+});

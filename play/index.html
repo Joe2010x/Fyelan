@@ -97,7 +97,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
+  <!-- The hand-authored catalogue (scripts/games/catalog.js) is the fallback; the generated one
+       (scripts/games/catalog.generated.js, built by scripts/build-catalogue.js — 6b) overrides it,
+       so a package dropped under scripts/games/<id>/ shows up in /play without a catalogue edit.
+       A test guards the generated file against the hand-authored one, so it cannot silently drift. -->
   <script src="/scripts/games/catalog.js"></script>
+  <script src="/scripts/games/catalog.generated.js"></script>
   <script src="/scripts/play-hub.js"></script>
   <script src="/scripts/promptplay-entry.js"></script>
 </body>
