@@ -134,3 +134,35 @@ test("step is pure: it never mutates the session it was given", () => {
   assert.equal(JSON.stringify(session), before);
 });
 
+test("a blocked content update is dropped and reframed, never entering the spec", () => {
+  let session = createSession({ spec: schema.emptyDesign(), turnBudget: 3 });
+  ({ session } = step(session, { type: "greet" }));
+
+  // "kill" is a prohibited category; the value must never enter the spec (D24).
+  const { session: next, response } = step(session, {
+    type: "utterance",
+    updates: { "rules.mechanic": "kill the enemy" },
+  });
+  assert.equal(response.type, "reframe");
+  assert.equal(response.category, "violence");
+  // The blocked value did not enter the spec, so the field is still empty and the turn is no-progress.
+  assert.equal(next.spec.rules.mechanic, "");
+  assert.equal(next.turnsSinceProgress, 1);
+  assert.equal(fields.roadmap(next.spec).counts.red, 0, "a blocked value is not a red field");
+});
+
+test("a mixed utterance keeps the safe value and reframes the blocked one", () => {
+  let session = createSession({ spec: schema.emptyDesign() });
+  ({ session } = step(session, { type: "greet" }));
+  const { session: next, response } = step(session, {
+    type: "utterance",
+    updates: { "meta.name": "Sudoku", "rules.mechanic": "bet on violence" },
+  });
+  assert.equal(response.type, "reframe");
+  // The safe value applied; the blocked one did not.
+  assert.equal(next.spec.meta.name, "Sudoku");
+  assert.equal(next.spec.rules.mechanic, "");
+  // The safe progress reset the stall counter even though a value was blocked.
+  assert.equal(next.turnsSinceProgress, 0);
+});
+

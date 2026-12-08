@@ -32,6 +32,17 @@
     feasibility: "Can this be built?",
   };
 
+  /**
+   * The stub's reframe line (the no-key baseline): a gentle, family-facing redirect that declines
+   * the blocked topic without echoing it and points to the next field. The live provider words the
+   * same intent in the current locale; this is the deterministic stand-in it is measured against.
+   */
+  function reframeLine(response) {
+    const target = response && response.target;
+    const label = target ? FIELD_LABELS[target] || target : "the next part";
+    return `I keep this a simple, family-friendly game — let's work on ${label} instead.`;
+  }
+
   /** The default each field takes on a "Spark decides" tap; content fields (name, concept, …) have none. */
   const DEFAULT_UPDATES = {
     type: { "game.type": "single-player" },
@@ -92,6 +103,11 @@
           return { text: "We've gone a few rounds without progress — want to save a draft and finish? You can come back anytime.", kind: "spark" };
         case "not-ready":
           return { text: `Not quite — ${(response.blockers || []).length} thing(s) still need work.`, kind: "spark" };
+        case "reframe":
+          // A gentle, in-language-agnostic redirect: the blocked topic is declined without echoing
+          // it (the category is a safe name, not the user's words), and the nudge points to the
+          // next field so the conversation keeps guiding. The live provider words it in the locale.
+          return { text: reframeLine(response), kind: "spark" };
         case "confirmed":
           return { text: "Done — the design is ready to generate.", kind: "spark" };
         case "concluded":
@@ -103,22 +119,50 @@
   };
 
   /**
-   * The live provider interface (2b): a model the design page calls over the evroc design API.
-   * The key never reaches the browser — it is held by the evroc side, so `available` is false
-   * without a key and the fallback chain falls through to the stub. For Phase 2-prep the real
-   * extract/word are not implemented (they throw); a live key is never resolved to this in 2a, and
-   * `withFallback` guards the moment they are.
+   * The live provider (2b): a model the design page calls over the Worker's design API
+   * (`/api/design/llm`). The Worker holds the key and calls evroc's inference — the key never
+   * reaches the browser (D23): the client only sends the design context, the Worker does the model
+   * call. `available` is false without a key, so `resolve` falls through to the stub. The hooks are
+   * async (they fetch); `withFallback` degrades a rejected call to the stub, so a flaky model never
+   * reaches the UI.
    */
-  function httpProvider({ endpoint } = {}) {
-    const notImplemented = () => { throw new Error("live provider not implemented (2b)"); };
+  function httpProvider({ endpoint = "/api/design/llm", getLanguage = () => undefined } = {}) {
+    async function call(body) {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(`design llm ${response.status}`);
+      return response.json();
+    }
     return {
       name: "http",
       available({ key } = {}) {
         return Boolean(key);
       },
-      extract: notImplemented,
-      defaultFor: (target) => DEFAULT_UPDATES[target] || {},
-      word: notImplemented,
+      // The Worker returns { updates } for an extract; the hook returns the updates object (as the
+      // stub does), so the loop can apply it without knowing which provider answered.
+      extract: async (spec, message, session) => {
+        const result = await call({
+          kind: "extract", spec, message,
+          lastNudge: session.lastNudge, language: getLanguage(),
+        });
+        return result.updates || {};
+      },
+      // "Spark decides" applies a field's default — a deterministic value, no model needed.
+      defaultFor(target) {
+        return DEFAULT_UPDATES[target] || {};
+      },
+      // The Worker returns { text, kind } for a word; the hook returns it (as the stub does).
+      word: async (response, session) => {
+        const result = await call({
+          kind: "word", response,
+          lastNudge: session.lastNudge, language: getLanguage(),
+        });
+        return { text: result.text || "", kind: result.kind || "spark" };
+      },
       endpoint,
     };
   }
@@ -148,11 +192,13 @@
     return {
       name: provider && provider.name,
       available: provider.available,
-      extract: (spec, message, session) => {
+      // The provider's hooks may be async (the live one fetches); await works on a sync result too,
+      // so the stub and the live provider share this same guarded shape.
+      extract: async (spec, message, session) => {
         try {
-          return provider.extract(spec, message, session);
+          return await provider.extract(spec, message, session);
         } catch {
-          return stubProvider.extract(spec, message, session);
+          return await stubProvider.extract(spec, message, session);
         }
       },
       defaultFor: (target) => {
@@ -162,11 +208,11 @@
           return stubProvider.defaultFor(target);
         }
       },
-      word: (response, session) => {
+      word: async (response, session) => {
         try {
-          return provider.word(response, session);
+          return await provider.word(response, session);
         } catch {
-          return stubProvider.word(response, session);
+          return await stubProvider.word(response, session);
         }
       },
       // kept so a caller can tell which provider is active

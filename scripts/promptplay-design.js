@@ -35,8 +35,9 @@
 
   // The provider is the swappable model: resolve the chain (a live provider if a key is set) and
   // guard it so a throw at call time degrades to the stub. Phase 2-prep has no key, so this is the
-  // stub — the deterministic, tested baseline.
-  const provider = withFallback(resolve({ providers: [httpProvider({ endpoint: "/api/design/llm" })], key: null }));
+  // stub — the deterministic, tested baseline. The live provider (2b) fetches the Worker, which
+  // holds the key and calls evroc's inference; `getLanguage` keeps the wording in the current locale.
+  const provider = withFallback(resolve({ providers: [httpProvider({ endpoint: "/api/design/llm", getLanguage: () => doc.documentElement.lang })], key: null }));
 
   // Field labels for the roadmap; the provider also owns these for wording.
   const FIELD_LABELS = llm.FIELD_LABELS;
@@ -78,29 +79,29 @@
     chatLog.scrollTop = chatLog.scrollHeight;
   }
 
-  /** The wording: a response object → a line in the chat (the provider speaks it). */
-  function renderResponse(response) {
-    const line = provider.word(response, session);
+  /** The wording: a response object → a line in the chat (the provider speaks it; may be a live call). */
+  async function renderResponse(response) {
+    const line = await provider.word(response, session);
     if (line) addMessage(line.text, line.kind);
   }
 
-  function onUtterance(updates) {
+  async function onUtterance(updates) {
     const { session: next, response } = loop.step(session, { type: "utterance", updates });
     session = next;
     addMessage(input.value.trim() || "…", "user");
     input.value = "";
     renderRoadmap();
-    renderResponse(response);
+    await renderResponse(response);
   }
 
   // Extraction: the provider maps a user message to field updates (the stub is deterministic; a
   // live provider is a config change). Nothing to fill → {} → a no-progress turn (the budget
   // bounds this, the loop decides it).
-  doc.getElementById("send").addEventListener("click", () => {
+  doc.getElementById("send").addEventListener("click", async () => {
     const message = input.value.trim();
     if (!message) return;
-    const updates = provider.extract(session.spec, message, session);
-    onUtterance(updates);
+    const updates = await provider.extract(session.spec, message, session);
+    await onUtterance(updates);
   });
 
   // "Spark decides" applies the current field's default (the guiding behaviour the user asked for).
@@ -117,11 +118,11 @@
     addMessage(loop.isConcluded(session) ? "Design confirmed — ready to generate." : "Review found more to fix.", "spark");
   });
 
-  function init() {
+  async function init() {
     const { session: greeted, response } = loop.step(session, { type: "greet" });
     session = greeted;
     renderRoadmap();
-    renderResponse(response);
+    await renderResponse(response);
   }
 
   init();

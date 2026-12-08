@@ -1,5 +1,6 @@
 import { createAuth } from "./auth.js";
 import { handleProfile } from "./profile.js";
+import { handleDesignLlm } from "./design-llm.js";
 
 export default {
   async fetch(request, env) {
@@ -25,6 +26,13 @@ export default {
       }
 
       return handleProfile(request, env);
+    }
+
+    // The design LLM endpoint: the PromptPlay model gateway (promptplay/llm.js). The page calls it;
+    // it holds the key and calls evroc's inference, degrading to 503 (the client's withFallback then
+    // falls back to the stub) on any failure — the key never reaches the browser (D23).
+    if (url.pathname === "/api/design/llm") {
+      return handleDesignLlm(request, env);
     }
 
     // The room page is a real file (`r/index.html`), but the link people share carries a room

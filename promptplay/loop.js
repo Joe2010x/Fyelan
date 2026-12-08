@@ -25,12 +25,13 @@
     typeof module !== "undefined" ? require("./schema.js") : root.FyelanPromptPlaySchema,
     typeof module !== "undefined" ? require("./fields.js") : root.FyelanPromptPlayFields,
     typeof module !== "undefined" ? require("./persona.js") : root.FyelanPromptPlayPersona,
+    typeof module !== "undefined" ? require("./safety.js") : root.FyelanPromptPlaySafety,
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayLoop = api;
 })(
   typeof globalThis !== "undefined" ? globalThis : this,
-  function (schema, fields, persona) {
+  function (schema, fields, persona, safety) {
     const { FIELD_KEYS, clone } = schema;
     const { roadmap } = fields;
     const { GREET, turnBudgetForLevel } = persona;
@@ -95,9 +96,14 @@
     }
 
     function handleUtterance(session, event) {
+      // The content guardrail (D24): a proposed value is gated before it can touch the spec. A
+      // blocked value is dropped — it advances nothing — so the field stays red/empty (no
+      // progress) and the turn is a no-progress turn (the turn budget bounds a run of them). The
+      // safe values still apply, so a mixed utterance keeps the parts that are fine.
+      const { safe, blocked } = safety.gate(event.updates);
       const before = roadmap(session.spec);
       // Clone first so applying the updates never mutates the session's spec (step must be pure).
-      const spec = applyUpdates(clone(session.spec), event.updates);
+      const spec = applyUpdates(clone(session.spec), safe);
       const after = roadmap(spec);
       const didProgress = progressed(before, after);
       const next = {
@@ -107,25 +113,31 @@
         turnsSinceProgress: didProgress ? 0 : session.turnsSinceProgress + 1,
       };
 
+      // A blocked value never entered the spec, so instead of a plain nudge the response is a
+      // reframe (the word hook words a gentle, in-language redirect to the next field). The safe
+      // part still guided the roadmap; only the chat line changes.
+      const reframe = (response) =>
+        blocked.length > 0 ? { ...response, type: "reframe", category: blocked[0].category } : response;
+
       // The confirm gate: every field green. The model cannot get here by self-reporting.
       if (after.isComplete) {
         return {
           session: { ...next, phase: "confirm" },
-          response: { type: "confirm-offer", text: "everything checks out — shall I confirm?" },
+          response: reframe({ type: "confirm-offer", text: "everything checks out — shall I confirm?" }),
         };
       }
       // The turn budget bounds the stall: no progress for `turnBudget` turns → offer to conclude.
       if (next.turnsSinceProgress >= session.turnBudget) {
         return {
           session: { ...next, phase: "stall" },
-          response: { type: "conclude-offer", reason: "no progress", draft: true },
+          response: reframe({ type: "conclude-offer", reason: "no progress", draft: true }),
         };
       }
       // Otherwise guide to the most important remaining field.
       const target = pickNudge(after);
       return {
         session: { ...next, phase: "wait", lastNudge: target },
-        response: { type: "nudge", target, status: target ? after.fields[target].status : null },
+        response: reframe({ type: "nudge", target, status: target ? after.fields[target].status : null }),
       };
     }
 

@@ -79,7 +79,7 @@ test("resolve falls back to the stub without a key, to the live provider with on
   assert.equal(resolve({ providers: [broken], key: "secret" }).name, "stub");
 });
 
-test("withFallback degrades to the stub when a provider throws at call time", () => {
+test("withFallback degrades to the stub when a provider throws at call time", async () => {
   const broken = {
     name: "broken",
     available: () => true,
@@ -89,12 +89,13 @@ test("withFallback degrades to the stub when a provider throws at call time", ()
   };
   const guarded = withFallback(broken);
   // The stub fills the nudged field in place of the broken provider — the UI never sees an error.
-  assert.deepEqual(guarded.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
+  assert.deepEqual(await guarded.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
+  // defaultFor stays synchronous (a Spark-decides tap needs no model call).
   assert.deepEqual(guarded.defaultFor("type"), { "game.type": "single-player" });
-  assert.equal(guarded.word({ type: "confirmed" }).text, "Done — the design is ready to generate.");
+  assert.equal((await guarded.word({ type: "confirmed" })).text, "Done — the design is ready to generate.");
   // A working provider is untouched.
   const ok = withFallback(stubProvider);
-  assert.deepEqual(ok.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
+  assert.deepEqual(await ok.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
 });
 
 test("the provider only proposes updates; it never carries a status or a complete decision", () => {
@@ -130,13 +131,13 @@ test("the provider can fill a design green and the gate then opens, exactly as t
   assert.equal(session.confirmed, true);
 });
 
-test("a guarded live provider resolves to itself with a key, but a call that throws falls back to the stub", () => {
+test("a guarded live provider resolves to itself with a key, but a failed call falls back to the stub", async () => {
   // The chain picks the live provider when a key is present.
   const http = httpProvider({ endpoint: "/api/design/llm" });
   const resolved = resolve({ providers: [http], key: "secret" });
   assert.equal(resolved.name, "http");
-  // But the live provider's hooks are not implemented yet (2b): a call throws, and withFallback
-  // degrades to the stub so the design page stays up.
+  // The live provider's hooks fetch the Worker; a call that fails (here, no server in the test)
+  // throws, and withFallback degrades to the stub so the design page stays up.
   const guarded = withFallback(resolved);
-  assert.deepEqual(guarded.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
+  assert.deepEqual(await guarded.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
 });
