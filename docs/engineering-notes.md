@@ -18,7 +18,7 @@ Run this first:
 ```bash
 cd /Users/js-tm/Projects/Fyelan
 git status --short --branch      # expect: clean, on main, level with origin/main
-npm test                         # expect 136 passing — green before you touch anything
+npm test                         # expect 223 passing — green before you touch anything
 ./scripts/vm.sh status           # expect VMIsRunning Ready + healthz {"ok":true}
 curl -sS https://www.fyelan.com/api/play/config   # expect {"playUrl":"https://play.fyelan.com",...}
 ```
@@ -84,6 +84,7 @@ Rules of engagement:
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
 | Gomoku — browser solo (rule-based AI, end-anytime, scoreboard) + turn-based room game | **ready (tests green)** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku`, `scripts/scoreboard.js` (D20) |
+| PromptPlay Phase A — design (contract, 16 deterministic validators, spark loop, `/play` login-gated entry) | **ready (tests green)** | `git log -- promptplay/`, `tests/promptplay-*.test.js`, `scripts/promptplay-design.js` (D15–D17) |
 | 6b — catalogue + sandboxes | not started | — |
 | 7 — PromptPlay (LLM authoring) | not started | — |
 
@@ -114,7 +115,7 @@ Checked again on 2026-12-06 after the M1-3 deploy, on `f6a88d0c4a62`:
 - `https://www.fyelan.com/r/<code>` serves the new page (the `Board` card) — check with `curl -sSL`,
   see P33.
 
-Local loop: `npm test` → **151 tests pass** (~1.5 s), `npm run play -- --demo`, `npm run game`,
+Local loop: `npm test` → **223 tests pass** (~1.5 s), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
 
 Not runnable on this machine by design (P8): the image build, L5 inside the container, L6. They run

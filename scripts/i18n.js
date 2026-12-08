@@ -6,6 +6,13 @@
   const supported = ["en", "sv", "no", "zh-CN"];
   const messages = {
     en: {
+      "pp.design.title": "Design a game", "pp.design.lead": "Chat with Spark and design a game, one step at a time.", "pp.design.cta": "Design a game →",
+      "pp.eyebrow": "PROMPTPLAY · DESIGN A GAME", "pp.heading": "Design a game",
+      "pp.lead": "Describe what you want to play. Spark helps you fill in every part — and tells you honestly what the MVP can and can't build.",
+      "pp.greeting": "Welcome — I'm Spark. Let's design a game together. What would you like to make?",
+      "pp.status.empty": "Not decided", "pp.status.yellow": "Needs more", "pp.status.red": "Needs fixing", "pp.status.green": "Done",
+      "pp.confirm": "Confirm", "pp.save": "Save draft", "pp.generate": "Generate the game",
+      "pp.notSignedIn": "Sign in to design a game.", "pp.checklist": "Design checklist", "pp.chat": "Chat", "pp.yourTurn": "Your turn", "pp.sparkDecides": "Spark decides",
       "nav.about": "About Us", "nav.people": "People", "nav.contact": "Contact", "nav.ventures": "Ventures",
       "nav.resume": "Joe Sun →", "nav.home": "Home", "nav.account": "Account",
       "nav.achievements": "Achievements", "nav.experience": "Experience", "nav.skills": "Skills", "nav.education": "Education",
@@ -231,6 +238,13 @@
       "account.result.run": "Run"
     },
     sv: {
+      "pp.design.title": "Designa ett spel", "pp.design.lead": "Prata med Spark och designa ett spel, steg för steg.", "pp.design.cta": "Designa ett spel →",
+      "pp.eyebrow": "PROMPTPLAY · DESIGNERA ETT SPEL", "pp.heading": "Designa ett spel",
+      "pp.lead": "Beskriva vad du vill spela. Spark hjälper dig att fylla i allt — och säger ärligt vad MVP kan och inte kan bygga.",
+      "pp.greeting": "Välkommen — jag är Spark. Låt oss designa ett spel tillsammans. Vad vill du göra?",
+      "pp.status.empty": "Obesluten", "pp.status.yellow": "Behöver mer", "pp.status.red": "Behöver fixas", "pp.status.green": "Klar",
+      "pp.confirm": "Bekräfta", "pp.save": "Spara utkast", "pp.generate": "Skapa spelet",
+      "pp.notSignedIn": "Logga in för att designa ett spel.", "pp.checklist": "Designkollista", "pp.chat": "Chatt", "pp.yourTurn": "Din tur", "pp.sparkDecides": "Spark bestämmer",
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Projekt",
       "nav.resume": "Joe Sun →", "nav.home": "Hem", "nav.account": "Konto",
       "nav.achievements": "Utmärkelser", "nav.experience": "Erfarenhet", "nav.skills": "Kompetenser", "nav.education": "Utbildning",
@@ -454,6 +468,13 @@
       "account.result.run": "Omgång"
     },
     no: {
+      "pp.design.title": "Design et spill", "pp.design.lead": "Prata med Spark og design et spill, steg for steg.", "pp.design.cta": "Design et spill →",
+      "pp.eyebrow": "PROMPTPLAY · DESIGN ET SPILL", "pp.heading": "Design et spill",
+      "pp.lead": "Beskriv hva du vil spille. Spark hjelper deg med å fylle i alt — og sier ærlig hva MVP kan og ikke kan bygge.",
+      "pp.greeting": "Velkommen — jeg er Spark. La oss designe et spill sammen. Hva vil du lage?",
+      "pp.status.empty": "Uavgjort", "pp.status.yellow": "Behøver mer", "pp.status.red": "Behøver fikses", "pp.status.green": "Ferdig",
+      "pp.confirm": "Bekreft", "pp.save": "Lagre utkast", "pp.generate": "Lag spillet",
+      "pp.notSignedIn": "Logg inn for å designe et spill.", "pp.checklist": "Designsjekkliste", "pp.chat": "Chat", "pp.yourTurn": "Din tur", "pp.sparkDecides": "Spark bestemmer",
       "nav.about": "Om oss", "nav.people": "Personer", "nav.contact": "Kontakt", "nav.ventures": "Prosjekter",
       "nav.resume": "Joe Sun →", "nav.home": "Hjem", "nav.account": "Konto",
       "nav.achievements": "Utmerkelser", "nav.experience": "Erfaring", "nav.skills": "Ferdigheter", "nav.education": "Utdanning",
@@ -677,6 +698,13 @@
       "account.result.run": "Runde"
     },
     "zh-CN": {
+      "pp.design.title": "设计一个游戏", "pp.design.lead": "和 Spark 对话，一步步设计你的游戏。", "pp.design.cta": "设计游戏 →",
+      "pp.eyebrow": "PROMPTPLAY · 设计游戏", "pp.heading": "设计一个游戏",
+      "pp.lead": "描述你想玩什么。Spark 帮你逐项填好，并如实告诉你 MVP 能做和不能做什么。",
+      "pp.greeting": "欢迎，我是 Spark。我们一起设计一个游戏吧，你想做什么？",
+      "pp.status.empty": "未定", "pp.status.yellow": "待补充", "pp.status.red": "待修改", "pp.status.green": "已完成",
+      "pp.confirm": "确认", "pp.save": "存草稿", "pp.generate": "生成游戏",
+      "pp.notSignedIn": "登录后即可设计游戏。", "pp.checklist": "设计清单", "pp.chat": "对话", "pp.yourTurn": "轮到你了", "pp.sparkDecides": "Spark 决定",
       "nav.about": "关于我们", "nav.people": "团队", "nav.contact": "联系", "nav.ventures": "项目",
       "nav.resume": "Joe Sun →", "nav.home": "首页", "nav.account": "账户",
       "nav.achievements": "成就", "nav.experience": "工作经历", "nav.skills": "技能", "nav.education": "教育背景",

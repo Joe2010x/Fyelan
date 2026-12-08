@@ -361,9 +361,10 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | **done** |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | `https://play.fyelan.com/healthz` · `docs/deploy-evroc.md` | **done** |
 | 6a | persistence: `node:sqlite` store, room snapshots, match history, room board query | a restart keeps a room with players (tests + live VM) | **done** |
-| M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (136) | **done** |
+| M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (223) | **done** |
 | 6b | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
-| 7 | PromptPlay: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
+| 7a | PromptPlay Phase A — design: the `spec` contract, 16 deterministic field validators (empty / yellow / red / green), the spark loop (`GREET`…`EXIT`) and the `/play` login-gated entry | `npm test` (223, incl. `promptplay-*.test.js`) · the roadmap renders, the loop is exercised | **ready (tests green)** |
+| 7 | PromptPlay Phase B — generation: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
 
 Steps 1–3 are pure Node with zero infrastructure, which is why they come first: the rules and
 the disconnect semantics get nailed down by fast tests before any socket or container is in
