@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.js",
+  "build:catalogue": "node scripts/build-catalogue.js",
     "play": "node scripts/play.js",
     "game": "node game/server.js",
     "smoke:worker": "node scripts/smoke-worker.js",

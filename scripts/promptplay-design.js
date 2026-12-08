@@ -45,6 +45,57 @@
 
   let session = loop.createSession({ spec: schema.emptyDesign() });
 
+  // The generated game's live play area (the D25 hand-off): the deterministic baseline is *mounted*
+  // here so a confirmed design is not just announced ("generated") but actually played. The engine's
+  // pure verbs read only (state, dt, rng) (D6); only its `mount(doc, win)` touches the DOM, the
+  // clock and Math.random — the same split scripts/games/<id>/ and scripts/room.js use. It is
+  // mounted once: a second mount would start a second requestAnimationFrame loop (the engine does
+  // not expose a stop), so re-mounting a later game is a deliberate future concern, not a default.
+  let playArea = null;
+  let mounted = false;
+
+  /**
+   * The minimal DOM the engine's `mount` expects: a tap surface, a score readout and a restart
+   * button — the same ids scripts/promptplay-design.js' generated engine looks up. Created once and
+   * appended to <main>; the inline styles keep this self-contained (no main.css change). Plain
+   * English, matching the existing chat-message wording (the roadmap is the i18n'd half).
+   */
+  function ensurePlayArea() {
+    if (playArea) return playArea;
+    const section = doc.createElement("section");
+    section.className = "section generated-play-section";
+    section.id = "generated-play";
+    section.innerHTML =
+      '<div class="container">' +
+      '<h2 class="design-sub">Play your generated game</h2>' +
+      '<p class="generated-hint">A runnable baseline (honestly, not the finished game). Tap the surface to score — the match is bounded and ends on its own.</p>' +
+      '<div id="game-surface" class="game-surface" role="button" aria-label="Tap to score" ' +
+      'style="width:100%;min-height:160px;display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid currentColor;border-radius:12px;background:rgba(128,128,128,.08);touch-action:manipulation;user-select:none">Tap to score</div>' +
+      '<div id="game-score" class="game-score" aria-live="polite" style="font-size:2.5rem;font-weight:700;margin:.5rem 0">0</div>' +
+      '<button id="game-restart" type="button" class="btn btn-outline btn-sm">Restart</button>' +
+      "</div>";
+    doc.querySelector("main").append(section);
+    playArea = section;
+    return section;
+  }
+
+  /**
+   * Mount the confirmed design's baseline so the user can play it now. The local deterministic
+   * generator the page always has yields the full package (including the engine); only that path
+   * carries code to mount, so the baseline is what runs here and the specialised mechanic (a later
+   * live hook) is not pretended to. Refused when the package is not valid (the generator decides,
+   * never the generator self-reports — same as promptplay/fields.js).
+   */
+  function mountBaseline(spec) {
+    if (mounted) return;
+    const generated = generate.generatePackage(spec);
+    if (!generated || !generated.ok) return; // the announcement already covered a failure; nothing to mount
+    ensurePlayArea();
+    mounted = true;
+    generated.package.engine.mount(doc, window);
+    if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
+  }
+
   function renderRoadmap() {
     const rm = fields.roadmap(session.spec);
     roadmapEl.replaceChildren();
@@ -52,10 +103,14 @@
       const { status, reason } = rm.fields[key];
       const li = doc.createElement("li");
       li.className = `roadmap-item roadmap-${status}`;
-      li.dataset.i18n = keyI18n;
       const label = doc.createElement("span");
       label.className = "roadmap-label";
-      label.textContent = FIELD_LABELS[key] || key;
+      // The field label is i18n'd by the field's key (not a fixed English string), so the checklist
+      // follows the current language. A missing key falls back to the provider's English label, then
+      // the raw key. No data-i18n on the <li>: applyLanguage would otherwise overwrite the whole row
+      // (label + status + reason) — re-render on a language switch instead (see init).
+      const translated = t(keyI18n);
+      label.textContent = translated === keyI18n ? FIELD_LABELS[key] || key : translated;
       const statusLabel = doc.createElement("span");
       statusLabel.className = "roadmap-status";
       statusLabel.textContent = t(`pp.status.${status}`);
@@ -118,10 +173,10 @@
     session = reviewed;
     if (loop.isConcluded(session)) {
       // The confirmed hand-off (D25): a confirmed design is generated into a game package.
-      addMessage("Design confirmed — generating…", "spark");
+      addMessage(t("pp.confirmGenerating"), "spark");
       generateGame(session.spec).then(renderGenerated);
     } else {
-      addMessage("Review found more to fix.", "spark");
+      addMessage(t("pp.reviewMore"), "spark");
     }
   });
 
@@ -153,21 +208,34 @@
 
   function renderGenerated(result) {
     if (!result || !result.ok) {
-      addMessage("Couldn't generate the game just now — confirm again and we'll try.", "spark");
+      addMessage(t("pp.couldntGenerate"), "spark");
       return;
     }
     const manifest = result.manifest;
     const name = manifest && manifest.name ? manifest.name : "your game";
     // Honest (D25): a generated package is a runnable baseline, not the finished, specialised game.
     addMessage(
-      `Generated ${name} — a ${manifest ? manifest.runtime : "browser-1"} game (baseline). The full mechanic is being specialised.`,
+      t("pp.generatedBaseline")
+        .replace("{name}", name)
+        .replace("{runtime}", manifest ? manifest.runtime : "browser-1"),
       "spark",
     );
+    // The baseline is the deterministic generator the page always has — mount it so the user can
+    // actually play it now (not just see "generated"). The full mechanic is a later live hook.
+    mountBaseline(session.spec);
   }
 
   async function init() {
     const { session: greeted, response } = loop.step(session, { type: "greet" });
     session = greeted;
+    // The checklist is added dynamically (after i18n.applyLanguage ran), so a language switch never
+    // re-translates it — watch <html lang> and re-render to keep the dynamic half in-language too.
+    if (doc.documentElement && "MutationObserver" in win) {
+      new MutationObserver(() => renderRoadmap()).observe(doc.documentElement, {
+        attributes: true,
+        attributeFilter: ["lang"],
+      });
+    }
     renderRoadmap();
     await renderResponse(response);
   }

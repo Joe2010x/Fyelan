@@ -1949,29 +1949,36 @@ img {
 .chat-log {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  max-height: 320px;
+  gap: 0.65rem;
+  max-height: 440px;
   overflow-y: auto;
   margin-bottom: 1rem;
+  padding-right: 0.25rem;
 }
 
 .chat-line {
   margin: 0;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.75rem;
+  max-width: 85%;
+  padding: 0.65rem 0.9rem;
+  border-radius: 1rem;
   font-size: 0.95rem;
-  line-height: 1.4;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
 }
 
 .chat-spark {
+  align-self: flex-start;
   background: var(--surface-2, #f3f4f6);
   color: var(--text, #111827);
+  border-bottom-left-radius: 0.25rem;
 }
 
 .chat-user {
   align-self: flex-end;
   background: var(--accent, #6d5efc);
   color: #fff;
+  border-bottom-right-radius: 0.25rem;
 }
 
 .chat-bar {
@@ -2002,11 +2009,13 @@ img {
 
 .roadmap-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.6rem 0.85rem;
   border-radius: 0.75rem;
   border: 1px solid var(--border, #e5e7eb);
+  background: var(--surface-2, #f9fafb);
   font-size: 0.9rem;
 }
 

@@ -32,5 +32,12 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Verify the generated catalogue does not drift from its source (6b, 3-min)
+        # The deploy-time catalogue (scripts/games/catalog.generated.js) is a build, not a hand edit.
+        # Re-build it and fail if the committed file differs — the "deploy-time, immutable" gate.
+        run: |
+          npm run build:catalogue
+          git diff --exit-code scripts/games/catalog.generated.js
+
       - name: Play a demo match (exercises the engine end to end)
         run: npm run play -- --demo
