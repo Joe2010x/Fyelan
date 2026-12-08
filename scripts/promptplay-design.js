@@ -21,8 +21,9 @@
   const loop = window.FyelanPromptPlayLoop;
   const persona = window.FyelanPromptPlayPersona;
   const llm = window.FyelanPromptPlayLlm;
+  const generate = window.FyelanPromptPlayGenerate;
   const i18n = window.FyelanI18n;
-  if (!schema || !fields || !loop || !persona || !llm) return;
+  if (!schema || !fields || !loop || !persona || !llm || !generate) return;
   const { resolve, withFallback, httpProvider } = llm;
 
   const doc = document;
@@ -115,8 +116,54 @@
     loop.step(session, { type: "confirm" });
     const { session: reviewed } = loop.step(session, { type: "review" });
     session = reviewed;
-    addMessage(loop.isConcluded(session) ? "Design confirmed — ready to generate." : "Review found more to fix.", "spark");
+    if (loop.isConcluded(session)) {
+      // The confirmed hand-off (D25): a confirmed design is generated into a game package.
+      addMessage("Design confirmed — generating…", "spark");
+      generateGame(session.spec).then(renderGenerated);
+    } else {
+      addMessage("Review found more to fix.", "spark");
+    }
   });
+
+  /**
+   * Generation: the confirmed design → a game package (promptplay/generate.js). The live endpoint
+   * (D25) returns the baseline; on any failure the page degrades to the local deterministic
+   * generator — the same withFallback pattern as the model (D23), so a generation that cannot run
+   * never blocks a confirmed design. Both paths return { ok, package } (or { ok:false, reason }).
+   */
+  async function generateGame(spec) {
+    try {
+      const response = await fetch("/api/design/generate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ spec }),
+      });
+      if (!response.ok) throw new Error(`generate ${response.status}`);
+      return await response.json();
+    } catch {
+      // Degrade to the deterministic baseline (the page always has it, no key needed). Project to the
+      // same data shape the endpoint returns — the engine is code, rebuilt/used locally, not sent.
+      const local = generate.generatePackage(spec);
+      return local.ok
+        ? { ok: true, kind: local.kind, manifest: local.package.manifest, ui: local.package.ui }
+        : { ok: false, reason: local.reason };
+    }
+  }
+
+  function renderGenerated(result) {
+    if (!result || !result.ok) {
+      addMessage("Couldn't generate the game just now — confirm again and we'll try.", "spark");
+      return;
+    }
+    const manifest = result.manifest;
+    const name = manifest && manifest.name ? manifest.name : "your game";
+    // Honest (D25): a generated package is a runnable baseline, not the finished, specialised game.
+    addMessage(
+      `Generated ${name} — a ${manifest ? manifest.runtime : "browser-1"} game (baseline). The full mechanic is being specialised.`,
+      "spark",
+    );
+  }
 
   async function init() {
     const { session: greeted, response } = loop.step(session, { type: "greet" });

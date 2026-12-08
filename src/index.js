@@ -1,6 +1,7 @@
 import { createAuth } from "./auth.js";
 import { handleProfile } from "./profile.js";
 import { handleDesignLlm } from "./design-llm.js";
+import { handleDesignGenerate } from "./design-generate.js";
 
 export default {
   async fetch(request, env) {
@@ -33,6 +34,14 @@ export default {
     // falls back to the stub) on any failure — the key never reaches the browser (D23).
     if (url.pathname === "/api/design/llm") {
       return handleDesignLlm(request, env);
+    }
+
+    // The generation endpoint (D25): a confirmed design → a game package (promptplay/generate.js).
+    // The page calls it on the `confirmed` hand-off; it returns the deterministic baseline package
+    // and degrades to 503 (the client falls back to the local generator) on any failure — the same
+    // pattern as /api/design/llm (D23). A not-complete design is refused (422), the confirm gate.
+    if (url.pathname === "/api/design/generate") {
+      return handleDesignGenerate(request, env);
     }
 
     // The room page is a real file (`r/index.html`), but the link people share carries a room

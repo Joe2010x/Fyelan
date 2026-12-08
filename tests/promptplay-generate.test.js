@@ -1,0 +1,161 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const schema = require("../promptplay/schema.js");
+const generate = require("../promptplay/generate.js");
+
+/**
+ * Contract tests for the PromptPlay *generation* layer (stage B, part ①): a confirmed design `spec`
+ * → a runnable `browser-1` game package (promptplay/generate.js). These run in node (no DOM, no
+ * network, no container — the local loop is node only, P8): the generator is pure and the engine is
+ * exercised like the built-in games' (tests/game-catalog.test.js), proving "pure and bounded" by
+ * running it (D6/D7) instead of static-analysing it.
+ */
+
+/** The confirmed, all-green reference design (every field green — promptplay/schema.js). */
+function confirmedSpec() {
+  return schema.sampleDesign();
+}
+
+/** A spec that is all-green except one blanked field — the confirm gate must refuse it. */
+function incompleteSpec() {
+  const spec = schema.sampleDesign();
+  spec.meta.name = ""; // blanking the name turns it red/empty → not complete
+  return spec;
+}
+
+/** A fresh, not-complete spec (the emptyDesign is not all-green). */
+function draftSpec() {
+  return schema.emptyDesign();
+}
+
+/** A seeded rng for the tests: a fixed sequence, so two runs with it are identical (D6). */
+function seededRng() {
+  let i = 7;
+  return () => {
+    i = (i * 1103515245 + 12345) & 0x7fffffff;
+    return i / 0x7fffffff;
+  };
+}
+
+/** Run a generated engine to its bounded end, returning the final state (the match is bounded, D7). */
+function runToCompletion(engine) {
+  let state = engine.createState();
+  state = engine.start(state);
+  let guard = 0;
+  while (!engine.isFinished(state) && guard < 2_000_000) {
+    state = engine.step(state, 0.05, seededRng());
+    guard += 1;
+  }
+  return { state, guard };
+}
+
+test("a confirmed, all-green design generates a valid browser-1 package", () => {
+  const result = generate.generatePackage(confirmedSpec());
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.equal(result.kind, "baseline");
+  assert.ok(result.package, "a generated package is returned");
+
+  const { manifest } = result.package;
+  assert.equal(manifest.host, "browser");
+  assert.equal(manifest.runtime, "browser-1");
+  assert.equal(manifest.mode, "solo");
+  assert.deepEqual(manifest.players, { min: 1, max: 1 });
+  assert.equal(manifest.name, "Sudoku");
+  assert.equal(manifest.id, "sudoku-20261207-0001");
+});
+
+test("generation is refused when the design is not all-green (the confirm gate, mirrored)", () => {
+  const result = generate.generatePackage(draftSpec());
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, "refused");
+  assert.match(result.reason, /not complete/i);
+});
+
+test("canGenerate agrees with the design confirm gate", () => {
+  assert.equal(generate.canGenerate(confirmedSpec()), true);
+  assert.equal(generate.canGenerate(draftSpec()), false);
+  assert.equal(generate.canGenerate(incompleteSpec()), false);
+});
+
+test("the generated engine is the browser-1 surface the catalogue expects", () => {
+  const { package: pkg } = generate.generatePackage(confirmedSpec());
+  const { engine } = pkg;
+  for (const name of ["createState", "isFinished", "summary", "mount"]) {
+    assert.equal(typeof engine[name], "function", `engine exports ${name}()`);
+  }
+  // The engine manifest does not drift from the package manifest (the same guard the catalogue test).
+  assert.deepEqual(engine.manifest, pkg.manifest);
+});
+
+test("the generated engine is pure and bounded: it ends within its deadline (D6/D7)", () => {
+  const { engine } = generate.generatePackage(confirmedSpec()).package;
+  const { state, guard } = runToCompletion(engine);
+  // It ends (a bounded match), not running to the guard.
+  assert.ok(guard < 2_000_000, "the match is bounded, it ended on its own");
+  assert.equal(engine.isFinished(state), true);
+  // The deadline (the sample's pacing, 900s) bounds the run.
+  assert.equal(state.maxSeconds, 900);
+  assert.equal(Math.round((state.endedAt ?? 0) * 1000), 900_000);
+});
+
+test("the generated engine is deterministic from a seeded rng (D6): two runs match", () => {
+  const { engine } = generate.generatePackage(confirmedSpec()).package;
+  const first = runToCompletion(engine);
+  const second = runToCompletion(engine);
+  // Same seeded rng, same deadline → byte-identical final state.
+  assert.deepEqual(first.state, second.state);
+});
+
+test("a tap scores and the clock advances while running", () => {
+  const { engine } = generate.generatePackage(confirmedSpec()).package;
+  let state = engine.createState();
+  assert.equal(state.phase, "ready");
+  state = engine.start(state);
+  assert.equal(state.phase, "running");
+  state = engine.tap(state);
+  assert.equal(state.hits, 1);
+  assert.equal(state.score, 1); // scoring model "score"
+  const before = state.elapsed;
+  state = engine.step(state, 0.05, seededRng());
+  assert.ok(state.elapsed > before, "step advances the clock");
+});
+
+test("the scoring model the spec carries is honoured by the engine", () => {
+  const attemptsSpec = schema.sampleDesign();
+  attemptsSpec.rules.scoring.model = "attempts";
+  const { engine } = generate.generatePackage(attemptsSpec).package;
+  let state = engine.createState();
+  state = engine.start(state);
+  state = engine.tap(state);
+  state = engine.tap(state);
+  assert.equal(engine.score(state), 2); // "attempts" → hits
+});
+
+test("validatePackage decides validity, never self-reports it: a broken package fails", () => {
+  const { package: pkg } = generate.generatePackage(confirmedSpec());
+  assert.equal(generate.validatePackage(pkg).ok, true);
+
+  // A package whose engine is missing a verb is refused.
+  const broken = { ...pkg, engine: { ...pkg.engine, tap: undefined } };
+  assert.equal(generate.validatePackage(broken).ok, false);
+
+  // A package whose manifest drifts from the runtime is refused.
+  const drifted = { ...pkg, manifest: { ...pkg.manifest, runtime: "1" } };
+  assert.equal(generate.validatePackage(drifted).ok, false);
+});
+
+test("a package that tries to carry a status is refused (the validators decide, not the producer)", () => {
+  const { package: pkg } = generate.generatePackage(confirmedSpec());
+  assert.equal(pkg.status, undefined);
+  assert.equal(pkg.isComplete, undefined);
+  const sneaky = { ...pkg, status: "green" };
+  assert.equal(generate.validatePackage(sneaky).ok, false);
+});
+
+test("generation is idempotent in shape: two generations of one spec agree", () => {
+  const a = generate.generatePackage(confirmedSpec());
+  const b = generate.generatePackage(confirmedSpec());
+  assert.equal(a.ok, b.ok);
+  assert.deepEqual(a.package.manifest, b.package.manifest);
+  assert.deepEqual(a.package.ui, b.package.ui);
+});
