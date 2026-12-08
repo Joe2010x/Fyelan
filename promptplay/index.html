@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Design a game — PromptPlay | Forever Young (fyelan.com)</title>
+  <meta name="fyelan-title" content="pp.heading">
+  <meta name="description" content="Describe what you want to play and Spark helps you design a game, step by step.">
+  <meta name="fyelan-description" content="pp.lead">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="Forever Young Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" /><path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" /><path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>Forever Young <span class="brand-sub">fyelan.com</span></span>
+      </a>
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <a href="/play" class="btn btn-outline btn-sm" data-i18n="nav.play">Play</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="design">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="pp.eyebrow">PROMPTPLAY · DESIGN A GAME</span>
+          <h1 class="section-title" data-i18n="pp.heading">Design a game</h1>
+          <p class="section-lead" data-i18n="pp.lead">Describe what you want to play. Spark helps you fill in every part — and tells you honestly what the MVP can and can't build.</p>
+        </div>
+
+        <div class="design-layout">
+          <!-- The chat: Spark greets and guides. The model is the voice; the loop is the skeleton. -->
+          <div class="design-chat">
+            <h2 class="design-sub" data-i18n="pp.chat">Chat</h2>
+            <div id="chat-log" class="chat-log"></div>
+            <div class="chat-bar">
+              <input id="user-input" type="text" data-i18n-attr="placeholder:pp.yourTurn" aria-label="Your message" />
+              <button id="send" type="button" class="btn btn-primary btn-sm" data-i18n="pp.yourTurn">Your turn</button>
+            </div>
+            <div class="design-actions">
+              <button id="spark-decides" type="button" class="btn btn-outline btn-sm" data-i18n="pp.sparkDecides">Spark decides</button>
+              <button id="confirm" type="button" class="btn btn-accent btn-sm" data-i18n="pp.confirm" disabled>Confirm</button>
+            </div>
+          </div>
+
+          <!-- The roadmap: the checklist, rendered by deterministic validators (never the model). -->
+          <div class="design-roadmap">
+            <h2 class="design-sub" data-i18n="pp.checklist">Design checklist</h2>
+            <ol id="roadmap" class="roadmap"></ol>
+            <p class="roadmap-progress" id="roadmap-progress"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/play" data-i18n="nav.play">Play</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/promptplay/schema.js"></script>
+  <script src="/promptplay/persona.js"></script>
+  <script src="/promptplay/fields.js"></script>
+  <script src="/promptplay/loop.js"></script>
+  <script src="/promptplay/llm.js"></script>
+  <script src="/promptplay/generate.js"></script>
+  <script src="/scripts/promptplay-design.js"></script>
+</body>
+</html>

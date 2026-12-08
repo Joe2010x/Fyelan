@@ -61,6 +61,20 @@
         <div class="cards-2" id="play-grid"></div>
       </div>
     </section>
+
+    <!-- The design entry is hidden until the visitor is signed in (D14: guests only browse/play).
+         A signed-in account is what a design — and its author/star level — attaches to. -->
+    <section class="section" id="design" hidden>
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="pp.eyebrow">PROMPTPLAY · DESIGN A GAME</span>
+          <h2 class="section-title" data-i18n="pp.heading">Design a game</h2>
+          <p class="section-lead" data-i18n="pp.lead">Describe what you want to play. Spark helps you fill in every part — and tells you honestly what the MVP can and can't build.</p>
+        </div>
+        <div class="cards-2" id="design-grid"></div>
+        <p class="profile-empty" data-i18n="pp.notSignedIn" hidden>Sign in to design a game.</p>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
@@ -85,5 +99,6 @@
   <script src="/scripts/main.js"></script>
   <script src="/scripts/games/catalog.js"></script>
   <script src="/scripts/play-hub.js"></script>
+  <script src="/scripts/promptplay-entry.js"></script>
 </body>
 </html>
