@@ -28,7 +28,9 @@ first built-in game. It is *a* game in the catalogue, never *the* platform.
 ### Non-goals for the first milestone
 
 - LLM game generation (PromptPlay's headline feature) — the contract it will plug into is
-  designed here, but nothing calls a model yet.
+  designed here, and the model gateway is in place (`promptplay/llm.js`: a swappable provider with a
+  deterministic stub and a fallback chain), but no live model is called yet (2b — it needs a key and
+  the evroc side).
 - Player-authored code execution. Only built-in, trusted games run in milestone 1.
 - Match replay, leaderboards, achievements, 3D avatars, payments.
 
@@ -361,10 +363,11 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 5a | `docker/Dockerfile` + `compose.yaml` + `.github/workflows/image.yml` → GHCR; L5 containment + L6 smoke run in CI | green CI run, image tag in GHCR | **done** |
 | 5b | evroc: boot disk + VM + security group, `docker compose pull && up`, point `playUrl` at it | `https://play.fyelan.com/healthz` · `docs/deploy-evroc.md` | **done** |
 | 6a | persistence: `node:sqlite` store, room snapshots, match history, room board query | a restart keeps a room with players (tests + live VM) | **done** |
-| M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (223) | **done** |
+| M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (234) | **done** |
 | 6b | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | |
-| 7a | PromptPlay Phase A — design: the `spec` contract, 16 deterministic field validators (empty / yellow / red / green), the spark loop (`GREET`…`EXIT`) and the `/play` login-gated entry | `npm test` (223, incl. `promptplay-*.test.js`) · the roadmap renders, the loop is exercised | **ready (tests green)** |
-| 7 | PromptPlay Phase B — generation: prompt → LLM → game package → tier 3 | the homepage demo becomes real | |
+| 7a | PromptPlay Phase A — design: the `spec` contract, 16 deterministic field validators (empty / yellow / red / green), the spark loop (`GREET`…`EXIT`) and the `/play` login-gated entry | `npm test` (234, incl. `promptplay-*.test.js`) · the roadmap renders, the loop is exercised | **ready (tests green)** |
+| 7-prep | PromptPlay Phase 2-prep — the model gateway (`promptplay/llm.js`): a swappable provider (stub + http interface), `resolve` fallback chain, `withFallback`; the design page consumes it | `npm test` (234, incl. `promptplay-llm.test.js`) · the design page runs on the stub with no key | **ready (tests green)** |
+| 7 | PromptPlay Phase B — generation: prompt → live model → game package → tier 3 (2b, a config change behind the gateway; blocked on a key + the evroc side) | the homepage demo becomes real | |
 
 Steps 1–3 are pure Node with zero infrastructure, which is why they come first: the rules and
 the disconnect semantics get nailed down by fast tests before any socket or container is in

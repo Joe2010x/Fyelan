@@ -85,8 +85,9 @@ Rules of engagement:
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
 | Gomoku — browser solo (rule-based AI, end-anytime, scoreboard) + turn-based room game | **ready (tests green)** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku`, `scripts/scoreboard.js` (D20) |
 | PromptPlay Phase A — design (contract, 16 deterministic validators, spark loop, `/play` login-gated entry) | **ready (tests green)** | `git log -- promptplay/`, `tests/promptplay-*.test.js`, `scripts/promptplay-design.js` (D15–D17) |
+| PromptPlay Phase 2-prep — model gateway (swappable stub/http provider, `resolve` fallback chain, `withFallback`; the design page consumes it, no live model yet) | **ready (tests green)** | `promptplay/llm.js`, `tests/promptplay-llm.test.js` (D23) |
 | 6b — catalogue + sandboxes | not started | — |
-| 7 — PromptPlay (LLM authoring) | not started | — |
+| 7 — PromptPlay live model (2b: a real provider behind the gateway) | not started — blocked on a key + the evroc side | the gateway is ready; 2b is a config change, not a code change |
 
 **Live (verified 2026-12-06):**
 
@@ -115,7 +116,7 @@ Checked again on 2026-12-06 after the M1-3 deploy, on `f6a88d0c4a62`:
 - `https://www.fyelan.com/r/<code>` serves the new page (the `Board` card) — check with `curl -sSL`,
   see P33.
 
-Local loop: `npm test` → **223 tests pass** (~1.5 s), `npm run play -- --demo`, `npm run game`,
+Local loop: `npm test` → **234 tests pass** (~1.5 s), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
 
 Not runnable on this machine by design (P8): the image build, L5 inside the container, L6. They run
@@ -154,6 +155,7 @@ to respect.
 | D20 | The **scoreboard standard** is one shape for every game: `{ matches, players: [{ id, name, wins, played, winRate }] }`, in `scripts/scoreboard.js`. | Solo persists it in `localStorage` (`fyelan:score:<game>`); the room's `GET /rooms/<code>/board` already returns it (keyed `playerId`) and the client normalises it via `scoreboard.fromRoomBoard`. A future account profile aggregates by the same fields — do not invent a per-game result shape. |
 | D21 | A **player profile** (nickname, avatar from a built-in locker, signature, per-game record) is account data in D1. Early access **reports results from the browser** to `/api/profile/results` (`game_results`, `client_id` de-dupes retries); a win rate counts decided games only, and dino records as `run` (a score game) so it cannot drag the rate down. | Server-verified room results (M1-5) replace the *writer* later; the reader, table shape and page do not change. The pure parts are guarded by `tests/avatars.test.js` and `tests/profile-client.test.js`. |
 | D22 | A **Code Breaker round is decided by fewest attempts**, not by who solved first. It settles only when every seated player has solved or spent all attempts (or the deadline passes); the winner is the fewest-attempt solver, and a tie on attempts goes to the earliest solve. | Cracking the code locks that player out but does **not** end the round, so a slower-but-tidier solver can still win. Single winner keeps the DB/history/leaderboard shape unchanged; `tests/game-match.test.js` covers fewest-attempt, tie, lock and deadline cases. The room page also gained synthesized SFX (`scripts/game-audio.js`) and a win animation on `.room-result`. |
+| D23 | The design page's model is a **swappable provider behind a fallback chain** (`promptplay/llm.js`): `resolve` picks the first `available` provider, else the stub; `withFallback` degrades a provider that throws at call time to the stub. The stub is deterministic and is the tested baseline. | A provider only *proposes* field updates and *words* a response — a field's status and the confirm gate are decided by `promptplay/fields.js`/`loop.js`, never the provider (a stub or a live model alike). The key never reaches the browser: `httpProvider.available` is false without one, so 2b is a config change, not a code change. `tests/promptplay-llm.test.js` guards determinism, the fallback chain, and that a bad value can't flip a field green. |
 
 ## 4. Pitfalls
 

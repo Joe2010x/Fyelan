@@ -1,13 +1,17 @@
 /**
- * The PromptPlay design page: renders the roadmap and drives the spark loop. Phase 1 — the model
- * is a stub, not an LLM. The two points where a model plugs in are:
- *   - extraction — a user message → field updates (here, a tiny heuristic that fills the field the
- *     loop is nudging, or applies the field's default);
- *   - wording    — a response object → natural language (here, the response is rendered directly).
+ * The PromptPlay design page: renders the roadmap and drives the spark loop.
+ *
+ * The model is a swappable provider (promptplay/llm.js), not a fixed stub. The two points where a
+ * model plugs in are:
+ *   - extraction — a user message → field updates;
+ *   - wording    — a response object → natural language.
+ * Phase 2-prep resolves to the stub (no key); a live provider is a config change, not a code change
+ * — the key never reaches the browser, it is held by the evroc side (2b).
  *
  * The design is controllable because the roadmap is rendered by the deterministic validators
- * (promptplay/fields.js) and the loop is the finite-state machine (promptplay/loop.js): the stub
- * can ramble, but a field's status and the confirm gate are never the stub's to decide.
+ * (promptplay/fields.js) and the loop is the finite-state machine (promptplay/loop.js): the
+ * provider proposes updates and words a response, but a field's status and the confirm gate are
+ * never the provider's to decide.
  */
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -16,8 +20,10 @@
   const fields = window.FyelanPromptPlayFields;
   const loop = window.FyelanPromptPlayLoop;
   const persona = window.FyelanPromptPlayPersona;
+  const llm = window.FyelanPromptPlayLlm;
   const i18n = window.FyelanI18n;
-  if (!schema || !fields || !loop || !persona) return;
+  if (!schema || !fields || !loop || !persona || !llm) return;
+  const { resolve, withFallback, httpProvider } = llm;
 
   const doc = document;
   const chatLog = doc.getElementById("chat-log");
@@ -27,35 +33,13 @@
   const input = doc.getElementById("user-input");
   const t = (key) => (i18n ? i18n.translate(doc.documentElement.lang, key) : key);
 
-  // English labels for the roadmap (Phase 1; a language pack or the model localises these later).
-  const FIELD_LABELS = {
-    name: "Name", type: "Type", concept: "Concept", mechanic: "Core mechanic",
-    board: "Board & layout", input: "Input", rules: "Rules", winlose: "Win & lose",
-    scoring: "Scoring", difficulty: "Difficulty", pacing: "Pacing & bounds",
-    screens: "Screens", sound: "Sound", randomness: "Randomness", theme: "Theme",
-    feasibility: "Can this be built?",
-  };
+  // The provider is the swappable model: resolve the chain (a live provider if a key is set) and
+  // guard it so a throw at call time degrades to the stub. Phase 2-prep has no key, so this is the
+  // stub — the deterministic, tested baseline.
+  const provider = withFallback(resolve({ providers: [httpProvider({ endpoint: "/api/design/llm" })], key: null }));
 
-  // The default each field takes when Spark decides; content fields (name, concept, …) have none.
-  const DEFAULT_UPDATES = {
-    type: { "game.type": "single-player" },
-    board: { "game.board": { layout: "grid", size: 9 } },
-    input: { "game.input": "click" },
-    winlose: { "rules.win": "You reach the goal.", "rules.lose": "You break a rule." },
-    scoring: { "rules.scoring": { model: "score", rules: "Fewer mistakes and faster solves score higher." } },
-    difficulty: { "game.config.difficulty": ["easy", "medium", "hard"] },
-    pacing: { "limits.matchSeconds": 600 },
-    screens: { "presentation.intro": { screen: "default", sound: "default" }, "presentation.outro": { screen: "default", sound: "default" } },
-    sound: { "presentation.intro.sound": "default", "presentation.outro.sound": "default" },
-    randomness: { "game.rng.seeded": true },
-    theme: { "presentation.theme": "auto" },
-  };
-
-  // Free-text fields a user's message fills directly; everything else is filled by "Spark decides".
-  const CONTENT_FIELDS = {
-    name: "meta.name", concept: "meta.summary", mechanic: "rules.mechanic",
-    rules: "rules.howToPlay",
-  };
+  // Field labels for the roadmap; the provider also owns these for wording.
+  const FIELD_LABELS = llm.FIELD_LABELS;
 
   let session = loop.createSession({ spec: schema.emptyDesign() });
 
@@ -94,33 +78,10 @@
     chatLog.scrollTop = chatLog.scrollHeight;
   }
 
-  /** The stub wording: a response object → a line in the chat. */
+  /** The wording: a response object → a line in the chat (the provider speaks it). */
   function renderResponse(response) {
-    switch (response.type) {
-      case "greet":
-        addMessage(response.text, "spark");
-        break;
-      case "nudge":
-        addMessage(`Let's work on ${FIELD_LABELS[response.target] || response.target}.`, "spark");
-        break;
-      case "confirm-offer":
-        addMessage(response.text, "spark");
-        break;
-      case "conclude-offer":
-        addMessage("We've gone a few rounds without progress — want to save a draft and finish? You can come back anytime.", "spark");
-        break;
-      case "not-ready":
-        addMessage(`Not quite — ${response.blockers.length} thing(s) still need work.`, "spark");
-        break;
-      case "confirmed":
-        addMessage("Done — the design is ready to generate.", "spark");
-        break;
-      case "concluded":
-        addMessage("Draft saved. Come back whenever you like to keep going.", "spark");
-        break;
-      default:
-        break;
-    }
+    const line = provider.word(response, session);
+    if (line) addMessage(line.text, line.kind);
   }
 
   function onUtterance(updates) {
@@ -132,27 +93,20 @@
     renderResponse(response);
   }
 
-  // Extraction stub: a user message fills the field the loop is nudging, or applies its default.
+  // Extraction: the provider maps a user message to field updates (the stub is deterministic; a
+  // live provider is a config change). Nothing to fill → {} → a no-progress turn (the budget
+  // bounds this, the loop decides it).
   doc.getElementById("send").addEventListener("click", () => {
     const message = input.value.trim();
     if (!message) return;
-    const target = session.lastNudge;
-    const updates = {};
-    if (target && CONTENT_FIELDS[target]) {
-      updates[CONTENT_FIELDS[target]] = message;
-    } else if (target && DEFAULT_UPDATES[target]) {
-      Object.assign(updates, DEFAULT_UPDATES[target]);
-    } else {
-      onUtterance({}); // nothing to fill: a no-progress turn (the turn budget bounds this)
-      return;
-    }
+    const updates = provider.extract(session.spec, message, session);
     onUtterance(updates);
   });
 
   // "Spark decides" applies the current field's default (the guiding behaviour the user asked for).
   doc.getElementById("spark-decides").addEventListener("click", () => {
-    const target = session.lastNudge;
-    onUtterance(target && DEFAULT_UPDATES[target] ? DEFAULT_UPDATES[target] : {});
+    const updates = provider.defaultFor(session.lastNudge);
+    onUtterance(updates);
   });
 
   // The confirm gate: only enabled when every field is green (promptplay/fields.js).
