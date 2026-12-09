@@ -38,3 +38,23 @@ test("clone is a deep copy so the caller cannot mutate a returned spec", () => {
   assert.equal(a.meta.name, "");
   assert.equal(a.game.board.size, 0);
 });
+
+test("every field declares the leaf writes a producer may use, and feasibility is read-only", () => {
+  const paths = schema.WRITABLE_PATHS;
+  assert.equal(paths["meta.name"], "string");
+  assert.equal(paths["rules.win"], "string");
+  assert.equal(paths["rules.lose"], "string");
+  assert.equal(paths["game.board"], "object");
+  assert.equal(paths["game.rng.seeded"], "boolean");
+  assert.equal(paths["limits.matchSeconds"], "number");
+  assert.equal(paths["game.config.difficulty"], "array");
+  assert.equal(paths["rules.mechanicKind"], "string");
+  // A parent object is never writable: writing it would overwrite a neighbouring answer.
+  assert.equal("rules" in paths, false);
+  assert.equal("presentation" in paths, false);
+  assert.equal("limits" in paths, false);
+  // The feasibility verdict is computed (promptplay/persona.js), never proposed by a producer.
+  assert.equal("feasibility" in paths, false);
+  assert.equal(schema.FIELD_KEYS.find((field) => field.key === "winlose").writes.length, 2);
+});
+

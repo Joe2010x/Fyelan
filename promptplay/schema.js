@@ -29,23 +29,38 @@
    * promptplay/fields.js, never an edit to the loop.
    */
   const FIELD_KEYS = [
-    { key: "name", path: ["meta", "name"], i18n: "pp.field.name", priority: 1 },
-    { key: "type", path: ["game", "type"], i18n: "pp.field.type", priority: 2 },
-    { key: "concept", path: ["meta", "summary"], i18n: "pp.field.concept", priority: 3 },
-    { key: "mechanic", path: ["rules", "mechanic"], i18n: "pp.field.mechanic", priority: 4 },
-    { key: "board", path: ["game", "board"], i18n: "pp.field.board", priority: 5 },
-    { key: "input", path: ["game", "input"], i18n: "pp.field.input", priority: 6 },
-    { key: "rules", path: ["rules", "howToPlay"], i18n: "pp.field.rules", priority: 7 },
-    { key: "winlose", path: ["rules"], i18n: "pp.field.winlose", priority: 8 },
-    { key: "scoring", path: ["rules", "scoring"], i18n: "pp.field.scoring", priority: 9 },
-    { key: "difficulty", path: ["game", "config", "difficulty"], i18n: "pp.field.difficulty", priority: 10 },
-    { key: "pacing", path: ["limits"], i18n: "pp.field.pacing", priority: 11 },
-    { key: "screens", path: ["presentation"], i18n: "pp.field.screens", priority: 12 },
-    { key: "sound", path: ["presentation"], i18n: "pp.field.sound", priority: 13 },
-    { key: "randomness", path: ["game", "rng", "seeded"], i18n: "pp.field.randomness", priority: 14 },
-    { key: "theme", path: ["presentation", "theme"], i18n: "pp.field.theme", priority: 15 },
-    { key: "feasibility", path: ["feasibility"], i18n: "pp.field.feasibility", priority: 16 },
+    { key: "name", path: ["meta", "name"], writes: ["meta.name"], valueType: "string", i18n: "pp.field.name", priority: 1 },
+    { key: "type", path: ["game", "type"], writes: ["game.type"], valueType: "string", i18n: "pp.field.type", priority: 2 },
+    { key: "concept", path: ["meta", "summary"], writes: ["meta.summary"], valueType: "string", i18n: "pp.field.concept", priority: 3 },
+    { key: "mechanic", path: ["rules", "mechanic"], writes: ["rules.mechanic"], valueType: "string", i18n: "pp.field.mechanic", priority: 4 },
+    { key: "board", path: ["game", "board"], writes: ["game.board"], valueType: "object", i18n: "pp.field.board", priority: 5 },
+    { key: "input", path: ["game", "input"], writes: ["game.input"], valueType: "string", i18n: "pp.field.input", priority: 6 },
+    { key: "rules", path: ["rules", "howToPlay"], writes: ["rules.howToPlay"], valueType: "string", i18n: "pp.field.rules", priority: 7 },
+    { key: "winlose", path: ["rules"], writes: ["rules.win", "rules.lose"], valueType: "string", i18n: "pp.field.winlose", priority: 8 },
+    { key: "scoring", path: ["rules", "scoring"], writes: ["rules.scoring"], valueType: "object", i18n: "pp.field.scoring", priority: 9 },
+    { key: "difficulty", path: ["game", "config", "difficulty"], writes: ["game.config.difficulty"], valueType: "array", i18n: "pp.field.difficulty", priority: 10 },
+    { key: "pacing", path: ["limits"], writes: ["limits.matchSeconds"], valueType: "number", i18n: "pp.field.pacing", priority: 11 },
+    { key: "screens", path: ["presentation"], writes: ["presentation.intro", "presentation.outro"], valueType: "object", i18n: "pp.field.screens", priority: 12 },
+    { key: "sound", path: ["presentation"], writes: ["presentation.intro.sound", "presentation.outro.sound"], valueType: "string", i18n: "pp.field.sound", priority: 13 },
+    { key: "randomness", path: ["game", "rng", "seeded"], writes: ["game.rng.seeded"], valueType: "boolean", i18n: "pp.field.randomness", priority: 14 },
+    { key: "theme", path: ["presentation", "theme"], writes: ["presentation.theme"], valueType: "string", i18n: "pp.field.theme", priority: 15 },
+    // Feasibility is decided by the rubric (promptplay/persona.js), never written by a producer.
+    { key: "feasibility", path: ["feasibility"], writes: [], valueType: "none", i18n: "pp.field.feasibility", priority: 16 },
   ];
+
+  /**
+   * The leaf paths a provider may write, and the value type each must carry. A field's `path` is
+   * where the roadmap reads its status; `writes` is what a producer is allowed to set. They differ
+   * on purpose (win & lose are two leaves, not the whole `rules` object), so a model can never
+   * overwrite a neighbouring answer by writing a parent object.
+   */
+  const WRITABLE_PATHS = {};
+  for (const field of FIELD_KEYS) {
+    for (const path of field.writes) WRITABLE_PATHS[path] = field.valueType;
+  }
+  // The mechanic kind is a label the generation layer reads (not a checklist field), so it is
+  // writable by a preset/model but never affects a field's status.
+  WRITABLE_PATHS["rules.mechanicKind"] = "string";
 
   /**
    * A fresh, structurally valid spec with only the *structural* defaults set. Decidable fields
@@ -74,6 +89,7 @@
       },
       rules: {
         mechanic: "",
+        mechanicKind: "",
         howToPlay: "",
         win: "",
         lose: "",
@@ -113,6 +129,7 @@
     spec.game.rng = { seeded: true };
     spec.game.config = { difficulty: ["easy", "medium", "hard"] };
     spec.rules.mechanic = "Place a digit in an empty cell.";
+    spec.rules.mechanicKind = "grid-deduction";
     spec.rules.howToPlay = "Fill every empty cell with 1–9, one per row, column and 3×3 box.";
     spec.rules.win = "The whole grid is filled and every row, column and box is a valid 1–9.";
     spec.rules.lose = "A cell is filled with a value that breaks a row, column or box.";
@@ -236,6 +253,7 @@
   return {
     RUNTIME_TARGET,
     FIELD_KEYS,
+    WRITABLE_PATHS,
     emptyDesign,
     sampleDesign,
     validateShape,

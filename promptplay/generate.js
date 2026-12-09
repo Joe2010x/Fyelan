@@ -48,6 +48,12 @@
     /** The scoring model the spec carries (promptplay/fields.js keeps these valid). */
     const SCORING_MODELS = ["score", "attempts", "time", "none"];
 
+    /** The mechanic a spec asks for; an absent one keeps the generic tap baseline. */
+    function mechanicOf(spec) {
+      const kind = isObject(spec) && isObject(spec.rules) ? spec.rules.mechanicKind : "";
+      return typeof kind === "string" && kind.trim() !== "" ? kind.trim() : "tap";
+    }
+
     function isObject(value) {
       return value !== null && typeof value === "object" && !Array.isArray(value);
     }
@@ -80,6 +86,9 @@
         author,
         players: { min: 1, max: 1 },
         mode: "solo",
+        // The mechanic the package actually carries (the page tells a playable engine from the
+        // generic baseline by this, and the engine dispatch below uses the same value).
+        mechanic: mechanicOf(spec),
       };
     }
 
@@ -103,9 +112,9 @@
 
     /**
      * The generic engine: a real, bounded, D6-pure `browser-1` game derived from the spec. It is the
-     * *baseline* a confirmed design yields on its own (the stub-provider analog); the live provider
-     * specializes the mechanic later. The pure verbs read only `(state, dt, rng)` — no `Date.now()`,
-     * no `Math.random()` (D6) — so a whole run is reproducible from a seeded `rng` in milliseconds.
+     * *baseline* a confirmed design yields on its own (the stub-provider analog), used for a
+     * mechanic that has no dedicated engine yet. The pure verbs read only `(state, dt, rng)` — no
+     * `Date.now()`, no `Math.random()` (D6) — so a whole run is reproducible from a seeded `rng`.
      *
      *   createState()          -> state (ready)
      *   start(state)          -> state (running)
@@ -116,7 +125,7 @@
      *   summary(state)      -> result for the round-end card
      *   mount(doc, win)      -> the only part that needs a DOM (the clock + Math.random live here)
      */
-    function buildEngine(spec) {
+    function buildGenericEngine(spec) {
       const config = engineConfig(spec);
       const manifest = buildManifest(spec);
 
@@ -204,12 +213,19 @@
        * `Math.random` live here (D6), never in the pure verbs. `win` supplies the RNG the pure engine
        * is fed, so a seeded run (a seeded `win` rng) is reproducible in `node --test`.
        */
-      function mount(doc, win) {
+      function mount(doc, win, labels) {
+        const text = labels || {};
         const surface = doc && doc.getElementById ? doc.getElementById("game-surface") : null;
         const scoreEl = doc && doc.getElementById ? doc.getElementById("game-score") : null;
         const restartBtn = doc && doc.getElementById ? doc.getElementById("game-restart") : null;
         const stateEl = { current: createState() };
         const rng = win && win.Math ? win.Math.random : () => 0;
+
+        if (surface) {
+          surface.setAttribute("role", "button");
+          surface.setAttribute("aria-label", text.tap || "Tap to score");
+          surface.textContent = text.tap || "Tap to score";
+        }
 
         function updateHud() {
           if (scoreEl) scoreEl.textContent = String(score(stateEl.current));
@@ -226,22 +242,40 @@
         function restart() {
           stateEl.current = start(createState());
           updateHud();
+          schedule();
+        }
+
+        let scheduled = false;
+        let stopped = false;
+        function schedule() {
+          if (stopped || scheduled) return;
+          scheduled = true;
+          if (win && win.requestAnimationFrame) win.requestAnimationFrame(loop);
         }
 
         function loop() {
+          scheduled = false;
+          if (stopped) return;
           const s = stateEl.current;
           if (s.phase === "running" && !isFinished(s)) {
             stateEl.current = step(s, MAX_DT, rng);
             if (isFinished(stateEl.current)) updateHud();
           }
-          if (win && win.requestAnimationFrame) win.requestAnimationFrame(loop);
+          // A finished match stops scheduling: no idle rAF loop after the round ends.
+          if (!isFinished(stateEl.current)) schedule();
         }
 
         if (surface) surface.addEventListener("pointerdown", () => press());
         if (restartBtn) restartBtn.addEventListener("click", () => restart());
-        if (win && win.requestAnimationFrame) win.requestAnimationFrame(loop);
+        if (win && win.requestAnimationFrame) schedule();
         updateHud();
-        return { getState: () => stateEl.current, press, restart };
+        return {
+          getState: () => stateEl.current,
+          press,
+          restart,
+          // The page calls stop() before mounting a regenerated game: the loop ends here.
+          stop: () => { stopped = true; },
+        };
       }
 
       return {
@@ -256,6 +290,664 @@
         summary,
         mount,
       };
+    }
+
+    /**
+     * The sliding-blocks engine (华容道 / Klotski): a real, playable 4×5 puzzle. The player slides
+     * one block at a time into the two empty cells and wins when the 2×2 block reaches the exit.
+     *
+     * Pure verbs (D6): `move(state, pieceId, dx, dy)` is one legal step, `tap(state, x, y)` maps a
+     * click on a cell to the first legal step of the block there, and `step` only advances the
+     * clock. `mount` is the only DOM/clock part; it renders the board and wires the clicks.
+     */
+    function buildSlidingBlocksEngine(spec) {
+      const manifest = buildManifest(spec);
+      const config = engineConfig(spec);
+      const W = 4;
+      const H = 5;
+      const MOVES = [[0, -1], [0, 1], [-1, 0], [1, 0]]; // up, down, left, right
+      const LAYOUT = [
+        { id: "caocao", label: "曹", w: 2, h: 2, x: 1, y: 0 },
+        { id: "zhangfei", label: "张", w: 1, h: 2, x: 0, y: 0 },
+        { id: "zhaoyun", label: "赵", w: 1, h: 2, x: 3, y: 0 },
+        { id: "machao", label: "马", w: 1, h: 2, x: 0, y: 2 },
+        { id: "huangzhong", label: "黄", w: 1, h: 2, x: 3, y: 2 },
+        { id: "guanyu", label: "关", w: 2, h: 1, x: 1, y: 2 },
+        { id: "soldier-1", label: "兵", w: 1, h: 1, x: 1, y: 3 },
+        { id: "soldier-2", label: "兵", w: 1, h: 1, x: 2, y: 3 },
+        { id: "soldier-3", label: "兵", w: 1, h: 1, x: 0, y: 4 },
+        { id: "soldier-4", label: "兵", w: 1, h: 1, x: 3, y: 4 },
+      ];
+
+      function cellsOf(piece) {
+        const cells = [];
+        for (let dy = 0; dy < piece.h; dy += 1) {
+          for (let dx = 0; dx < piece.w; dx += 1) cells.push(`${piece.x + dx},${piece.y + dy}`);
+        }
+        return cells;
+      }
+
+      function occupancy(pieces, skipId) {
+        const taken = new Set();
+        for (const piece of pieces) {
+          if (piece.id === skipId) continue;
+          for (const cell of cellsOf(piece)) taken.add(cell);
+        }
+        return taken;
+      }
+
+      function canMove(state, id, dx, dy) {
+        if (Math.abs(dx) + Math.abs(dy) !== 1) return false;
+        const piece = state.pieces.find((entry) => entry.id === id);
+        if (!piece) return false;
+        const nx = piece.x + dx;
+        const ny = piece.y + dy;
+        if (nx < 0 || ny < 0 || nx + piece.w > W || ny + piece.h > H) return false;
+        const taken = occupancy(state.pieces, id);
+        for (let y = ny; y < ny + piece.h; y += 1) {
+          for (let x = nx; x < nx + piece.w; x += 1) {
+            if (taken.has(`${x},${y}`)) return false;
+          }
+        }
+        return true;
+      }
+
+      function isSolved(state) {
+        const king = state.pieces.find((piece) => piece.id === "caocao");
+        return Boolean(king && king.x === 1 && king.y === H - 2);
+      }
+
+      function scoreOf(state) {
+        if (config.scoringModel === "attempts") return state.moves;
+        if (config.scoringModel === "time") return Math.max(0, 100 - Math.floor(state.elapsed));
+        if (config.scoringModel === "none") return 0;
+        return state.won ? Math.max(0, 1000 - state.moves * 10) : Math.max(0, 100 - state.moves);
+      }
+
+      function move(state, id, dx, dy) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        if (!canMove(state, id, dx, dy)) return state;
+        const pieces = state.pieces.map((piece) =>
+          piece.id === id ? { ...piece, x: piece.x + dx, y: piece.y + dy } : piece);
+        const next = { ...state, pieces, moves: state.moves + 1 };
+        if (isSolved(next)) {
+          next.won = true;
+          next.phase = "over";
+          next.endedAt = next.elapsed;
+        }
+        return next;
+      }
+
+      function pieceAt(state, x, y) {
+        return state.pieces.find((entry) =>
+          x >= entry.x && x < entry.x + entry.w && y >= entry.y && y < entry.y + entry.h) || null;
+      }
+
+      function legalDirections(state, id) {
+        const options = [];
+        for (const [dx, dy] of MOVES) if (canMove(state, id, dx, dy)) options.push([dx, dy]);
+        return options;
+      }
+
+      function movesInto(state, x, y) {
+        return state.pieces.filter((piece) => {
+          for (const [dx, dy] of MOVES) {
+            if (!canMove(state, piece.id, dx, dy)) continue;
+            const moved = { ...piece, x: piece.x + dx, y: piece.y + dy };
+            if (cellsOf(moved).includes(`${x},${y}`)) return true;
+          }
+          return false;
+        });
+      }
+
+      /**
+       * A click is only acted on when it is unambiguous: a block with exactly one legal step, or an
+       * empty cell that exactly one block can slide into. Otherwise the player drags a block in the
+       * direction they mean (the mount), so a newly opened gap is never "guessed" the wrong way.
+       */
+      function tap(state, x, y) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        const piece = pieceAt(state, x, y);
+        if (piece) {
+          const options = legalDirections(state, piece.id);
+          return options.length === 1 ? move(state, piece.id, options[0][0], options[0][1]) : state;
+        }
+        const movers = movesInto(state, x, y);
+        if (movers.length !== 1) return state;
+        const mover = movers[0];
+        for (const [dx, dy] of MOVES) {
+          if (!canMove(state, mover.id, dx, dy)) continue;
+          const moved = { ...mover, x: mover.x + dx, y: mover.y + dy };
+          if (cellsOf(moved).includes(`${x},${y}`)) return move(state, mover.id, dx, dy);
+        }
+        return state;
+      }
+
+      function createState() {
+        return {
+          gameId: manifest.id,
+          phase: "ready",
+          pieces: LAYOUT.map((piece) => ({ ...piece })),
+          moves: 0,
+          won: false,
+          elapsed: 0,
+          maxSeconds: config.maxSeconds,
+          scoringModel: config.scoringModel,
+          seeded: config.seeded,
+          endedAt: null,
+        };
+      }
+
+      function start(state) {
+        if (state.phase !== "ready") return state;
+        return { ...state, phase: "running" };
+      }
+
+      function step(state, dt) {
+        if (state.phase !== "running" || !(dt > 0)) return state;
+        const elapsed = Math.min(state.maxSeconds, state.elapsed + Math.min(dt, MAX_DT));
+        if (elapsed >= state.maxSeconds) {
+          return { ...state, phase: "over", elapsed: state.maxSeconds, endedAt: state.maxSeconds };
+        }
+        return { ...state, elapsed };
+      }
+
+      function isFinished(state) {
+        return state.phase === "over";
+      }
+
+      function score(state) {
+        return scoreOf(state);
+      }
+
+      function summary(state) {
+        return {
+          gameId: state.gameId,
+          score: scoreOf(state),
+          moves: state.moves,
+          won: state.won,
+          durationMs: Math.round((state.endedAt ?? state.elapsed) * 1000),
+        };
+      }
+
+      /** The only DOM part: a 4×5 grid of blocks; clicking a block slides it. */
+      function mount(doc, win, labels) {
+        const text = labels || {};
+        const surface = doc.getElementById ? doc.getElementById("game-surface") : null;
+        const scoreEl = doc.getElementById ? doc.getElementById("game-score") : null;
+        const restartBtn = doc.getElementById ? doc.getElementById("game-restart") : null;
+        let state = start(createState());
+        const nodes = new Map();
+        let drag = null;
+        let dragged = false;
+
+        function pieceNow(id) {
+          return state.pieces.find((piece) => piece.id === id) || { x: 0, y: 0 };
+        }
+
+        function render() {
+          for (const piece of state.pieces) {
+            const node = nodes.get(piece.id);
+            if (!node || !node.style) continue;
+            node.style.gridColumn = `${piece.x + 1} / span ${piece.w}`;
+            node.style.gridRow = `${piece.y + 1} / span ${piece.h}`;
+          }
+          if (scoreEl) {
+            scoreEl.textContent = state.won
+              ? String(text.solved || "Solved in {moves} moves!").replace("{moves}", String(state.moves))
+              : String(text.moves || "Moves: {moves}").replace("{moves}", String(state.moves));
+          }
+        }
+
+        if (surface) {
+          surface.textContent = "";
+          surface.setAttribute(
+            "style",
+            "display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(5,1fr);" +
+              "gap:4px;aspect-ratio:4/5;max-width:360px;width:100%;margin:0 auto;" +
+              "background:rgba(128,128,128,.15);border-radius:12px;padding:6px;touch-action:manipulation",
+          );
+          for (let y = 0; y < H; y += 1) {
+            for (let x = 0; x < W; x += 1) {
+              const cell = doc.createElement("div");
+              const exit = y === H - 1 && (x === 1 || x === 2);
+              cell.setAttribute(
+                "style",
+                `grid-column:${x + 1};grid-row:${y + 1};border-radius:6px;cursor:pointer;` +
+                  `background:${exit ? "rgba(109,94,252,.28)" : "rgba(255,255,255,.06)"}`,
+              );
+              // Clicking an empty cell pulls the only block that can slide into it (an unambiguous
+              // move); with several candidates nothing happens — drag a block instead.
+              cell.addEventListener("click", () => {
+                state = tap(state, x, y);
+                render();
+              });
+              surface.append(cell);
+            }
+          }
+          for (const piece of LAYOUT) {
+            const node = doc.createElement("button");
+            node.setAttribute("type", "button");
+            node.setAttribute("aria-label", piece.id);
+            node.textContent = piece.label;
+            node.setAttribute(
+              "style",
+              "padding:0;border:1px solid rgba(0,0,0,.25);border-radius:8px;background:var(--accent,#6d5efc);" +
+                "color:#fff;font-weight:700;font-size:1rem;cursor:pointer;z-index:1;touch-action:none",
+            );
+            // Drag a block one cell in the direction of the gesture — the unambiguous interaction
+            // for a newly opened gap. A plain click still moves a block that has only one legal step.
+            node.addEventListener("pointerdown", (event) => {
+              drag = { id: piece.id, x: event.clientX || 0, y: event.clientY || 0 };
+              dragged = false;
+            });
+            node.addEventListener("pointerup", (event) => {
+              if (!drag || drag.id !== piece.id) return;
+              const dx = (event.clientX || 0) - drag.x;
+              const dy = (event.clientY || 0) - drag.y;
+              drag = null;
+              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; // a tap, not a drag
+              dragged = true;
+              const step = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+              state = move(state, piece.id, step[0], step[1]);
+              render();
+            });
+            node.addEventListener("pointercancel", () => {
+              drag = null;
+            });
+            node.addEventListener("click", () => {
+              if (dragged) {
+                dragged = false;
+                return;
+              }
+              const current = pieceNow(piece.id);
+              state = tap(state, current.x, current.y);
+              render();
+            });
+            surface.append(node);
+            nodes.set(piece.id, node);
+          }
+        }
+
+        if (restartBtn) {
+          restartBtn.addEventListener("click", () => {
+            state = start(createState());
+            render();
+          });
+        }
+        render();
+        return {
+          getState: () => state,
+          press: (id) => {
+            const current = pieceNow(id);
+            state = tap(state, current.x, current.y);
+            render();
+            return state;
+          },
+          slide: (id, dx, dy) => {
+            state = move(state, id, dx, dy);
+            render();
+            return state;
+          },
+          restart: () => {
+            state = start(createState());
+            render();
+            return state;
+          },
+          // Klotski has no loop or document listener; removing the section is the whole teardown.
+          stop: () => {},
+        };
+      }
+
+      return {
+        RUNTIME_API,
+        manifest,
+        createState,
+        start,
+        tap,
+        move,
+        step,
+        isFinished,
+        score,
+        summary,
+        mount,
+      };
+    }
+
+    /**
+     * The falling-blocks engine (俄罗斯方块 / a Tetris-like game): real, playable, bounded. Pieces
+     * fall, move and rotate; a full row clears; the stack reaching the top ends the run. The pure
+     * verbs read `(state, dt, rng)` only (D6) — the seeded rng decides the next piece, so a run is
+     * reproducible; `mount` owns the keyboard, the clock and Math.random.
+     */
+    function buildFallingBlocksEngine(spec) {
+      const manifest = buildManifest(spec);
+      const config = engineConfig(spec);
+      const W = 10;
+      const H = 20;
+      const TYPES = ["I", "O", "T", "S", "Z", "J", "L"];
+      const SHAPES = {
+        I: [[1, 1, 1, 1]],
+        O: [[1, 1], [1, 1]],
+        T: [[0, 1, 0], [1, 1, 1]],
+        S: [[0, 1, 1], [1, 1, 0]],
+        Z: [[1, 1, 0], [0, 1, 1]],
+        J: [[1, 0, 0], [1, 1, 1]],
+        L: [[0, 0, 1], [1, 1, 1]],
+      };
+      const DROP_SECONDS = 0.55;
+      const COLORS = { I: "#22d3ee", O: "#facc15", T: "#a78bfa", S: "#34d399", Z: "#f87171", J: "#60a5fa", L: "#fb923c" };
+
+      function rotate(matrix) {
+        return matrix[0].map((_, x) => matrix.map((row) => row[x]).reverse());
+      }
+      const ROTATIONS = {};
+      for (const type of TYPES) {
+        const list = [SHAPES[type]];
+        for (let index = 1; index < 4; index += 1) list.push(rotate(list[index - 1]));
+        ROTATIONS[type] = list;
+      }
+
+      function emptyBoard() {
+        return Array.from({ length: H }, () => new Array(W).fill(""));
+      }
+
+      function shapeOf(active) {
+        return ROTATIONS[active.type][active.rot];
+      }
+
+      function fits(board, active) {
+        const shape = shapeOf(active);
+        for (let y = 0; y < shape.length; y += 1) {
+          for (let x = 0; x < shape[y].length; x += 1) {
+            if (!shape[y][x]) continue;
+            const bx = active.x + x;
+            const by = active.y + y;
+            if (bx < 0 || bx >= W || by >= H) return false;
+            if (by >= 0 && board[by][bx]) return false;
+          }
+        }
+        return true;
+      }
+
+      function spawn(state, rng) {
+        const pick = Math.min(TYPES.length - 1, Math.floor((typeof rng === "function" ? rng() : 0) * TYPES.length));
+        const active = { type: TYPES[pick], rot: 0, x: 3, y: 0 };
+        if (!fits(state.board, active)) {
+          return { ...state, active: null, phase: "over", endedAt: state.elapsed };
+        }
+        return { ...state, active };
+      }
+
+      function lock(state) {
+        const board = state.board.map((row) => row.slice());
+        const shape = shapeOf(state.active);
+        for (let y = 0; y < shape.length; y += 1) {
+          for (let x = 0; x < shape[y].length; x += 1) {
+            if (!shape[y][x]) continue;
+            const bx = state.active.x + x;
+            const by = state.active.y + y;
+            if (by >= 0 && by < H && bx >= 0 && bx < W) board[by][bx] = state.active.type;
+          }
+        }
+        let cleared = 0;
+        for (let y = H - 1; y >= 0; y -= 1) {
+          if (board[y].every((cell) => cell)) {
+            board.splice(y, 1);
+            board.unshift(new Array(W).fill(""));
+            cleared += 1;
+            y += 1;
+          }
+        }
+        return {
+          ...state,
+          board,
+          active: null,
+          lines: state.lines + cleared,
+          score: state.score + cleared * 100,
+        };
+      }
+
+      function dropOnce(state, rng) {
+        if (!state.active) return spawn(state, rng);
+        const moved = { ...state.active, y: state.active.y + 1 };
+        if (fits(state.board, moved)) return { ...state, active: moved };
+        return spawn(lock(state), rng);
+      }
+
+      function move(state, dx) {
+        if (state.phase !== "running" || !state.active || state.endedAt !== null) return state;
+        const active = { ...state.active, x: state.active.x + dx };
+        return fits(state.board, active) ? { ...state, active } : state;
+      }
+
+      /** One input = rotate (with a small wall kick), the touch-friendly verb. */
+      function tap(state) {
+        if (state.phase !== "running" || !state.active || state.endedAt !== null) return state;
+        for (const kick of [0, -1, 1, -2, 2]) {
+          const active = { ...state.active, rot: (state.active.rot + 1) % 4, x: state.active.x + kick };
+          if (fits(state.board, active)) return { ...state, active };
+        }
+        return state;
+      }
+
+      function softDrop(state, rng) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        return dropOnce(state, rng);
+      }
+
+      function createState() {
+        return {
+          gameId: manifest.id,
+          phase: "ready",
+          board: emptyBoard(),
+          active: null,
+          lines: 0,
+          score: 0,
+          dropTimer: 0,
+          elapsed: 0,
+          maxSeconds: config.maxSeconds,
+          scoringModel: config.scoringModel,
+          seeded: config.seeded,
+          endedAt: null,
+        };
+      }
+
+      function start(state) {
+        if (state.phase !== "ready") return state;
+        return { ...state, phase: "running" };
+      }
+
+      function step(state, dt, rng) {
+        if (state.phase !== "running" || !(dt > 0)) return state;
+        const delta = Math.min(dt, MAX_DT);
+        let next = {
+          ...state,
+          elapsed: Math.min(state.maxSeconds, state.elapsed + delta),
+          dropTimer: state.dropTimer + delta,
+        };
+        const random = typeof rng === "function" ? rng : () => 0;
+        while (next.dropTimer >= DROP_SECONDS && next.phase === "running" && next.endedAt === null) {
+          next = dropOnce({ ...next, dropTimer: next.dropTimer - DROP_SECONDS }, random);
+        }
+        // The first stepped frame spawns the piece, so the board is never empty while running.
+        if (!next.active && next.phase === "running") next = spawn(next, random);
+        if (next.phase === "running" && next.elapsed >= next.maxSeconds) {
+          next = { ...next, phase: "over", endedAt: next.maxSeconds };
+        }
+        return next;
+      }
+
+      function isFinished(state) {
+        return state.phase === "over";
+      }
+
+      function score(state) {
+        if (state.scoringModel === "attempts") return state.lines;
+        if (state.scoringModel === "time") return Math.max(0, 100 - Math.floor(state.elapsed));
+        if (state.scoringModel === "none") return 0;
+        return state.score;
+      }
+
+      function summary(state) {
+        return {
+          gameId: state.gameId,
+          score: score(state),
+          lines: state.lines,
+          durationMs: Math.round((state.endedAt ?? state.elapsed) * 1000),
+        };
+      }
+
+      /** The only DOM part: a 10×20 board, the keyboard (← → ↑ ↓) and a bounded rAF clock. */
+      function mount(doc, win, labels) {
+        const text = labels || {};
+        const surface = doc.getElementById ? doc.getElementById("game-surface") : null;
+        const scoreEl = doc.getElementById ? doc.getElementById("game-score") : null;
+        const restartBtn = doc.getElementById ? doc.getElementById("game-restart") : null;
+        const random = win && win.Math ? win.Math.random : () => 0;
+        let state = start(createState());
+        const cells = [];
+
+        function render() {
+          const painted = state.board.map((row) => row.slice());
+          if (state.active) {
+            const shape = shapeOf(state.active);
+            for (let y = 0; y < shape.length; y += 1) {
+              for (let x = 0; x < shape[y].length; x += 1) {
+                if (!shape[y][x]) continue;
+                const bx = state.active.x + x;
+                const by = state.active.y + y;
+                if (by >= 0 && by < H && bx >= 0 && bx < W) painted[by][bx] = state.active.type;
+              }
+            }
+          }
+          for (let y = 0; y < H; y += 1) {
+            for (let x = 0; x < W; x += 1) {
+              const cell = cells[y * W + x];
+              if (!cell || !cell.style) continue;
+              const type = painted[y][x];
+              cell.style.background = type ? COLORS[type] : "rgba(255,255,255,.05)";
+            }
+          }
+          if (scoreEl) {
+            const pattern = state.phase === "over" ? (text.over || text.lines) : text.lines;
+            scoreEl.textContent = String(pattern || "Lines: {lines} · Score: {score}")
+              .replace("{lines}", String(state.lines))
+              .replace("{score}", String(state.score));
+          }
+        }
+
+        if (surface) {
+          surface.textContent = "";
+          surface.setAttribute(
+            "style",
+            "display:grid;grid-template-columns:repeat(10,1fr);grid-template-rows:repeat(20,1fr);" +
+              "gap:1px;width:100%;max-width:280px;aspect-ratio:1/2;margin:0 auto;background:rgba(128,128,128,.18);" +
+              "border-radius:10px;padding:4px;touch-action:manipulation",
+          );
+          for (let y = 0; y < H; y += 1) {
+            for (let x = 0; x < W; x += 1) {
+              const cell = doc.createElement("div");
+              cell.setAttribute("style", "border-radius:2px;background:rgba(255,255,255,.05)");
+              surface.append(cell);
+              cells.push(cell);
+            }
+          }
+          surface.addEventListener("pointerdown", () => {
+            state = tap(state);
+            render();
+          });
+        }
+
+        function keydown(event) {
+          if (event.key === "ArrowLeft") state = move(state, -1);
+          else if (event.key === "ArrowRight") state = move(state, 1);
+          else if (event.key === "ArrowUp") state = tap(state);
+          else if (event.key === "ArrowDown") state = softDrop(state, random);
+          else return;
+          if (event.preventDefault) event.preventDefault();
+          render();
+        }
+
+        if (doc.addEventListener) doc.addEventListener("keydown", keydown);
+        if (restartBtn) {
+          restartBtn.addEventListener("click", () => {
+            state = start(createState());
+            render();
+            schedule();
+          });
+        }
+
+        let scheduled = false;
+        let stopped = false;
+        function schedule() {
+          if (stopped || scheduled) return;
+          scheduled = true;
+          if (win && win.requestAnimationFrame) win.requestAnimationFrame(loop);
+        }
+
+        function loop() {
+          scheduled = false;
+          if (stopped) return;
+          state = step(state, 0.05, random);
+          render();
+          // Stop scheduling once the match is over; restart() schedules again.
+          if (!isFinished(state)) schedule();
+        }
+        if (win && win.requestAnimationFrame) schedule();
+        render();
+        return {
+          getState: () => state,
+          press: () => {
+            state = tap(state);
+            render();
+            return state;
+          },
+          move: (dx) => {
+            state = move(state, dx);
+            render();
+            return state;
+          },
+          restart: () => {
+            state = start(createState());
+            render();
+            schedule();
+            return state;
+          },
+          // The page calls stop() before mounting a regenerated game: no loop, no key listener.
+          stop: () => {
+            stopped = true;
+            if (doc.removeEventListener) doc.removeEventListener("keydown", keydown);
+          },
+        };
+      }
+
+      return {
+        RUNTIME_API,
+        manifest,
+        createState,
+        start,
+        tap,
+        move,
+        softDrop,
+        step,
+        isFinished,
+        score,
+        summary,
+        mount,
+      };
+    }
+
+    /**
+     * The mechanic dispatch: a spec whose `rules.mechanicKind` names a dedicated engine gets a real,
+     * playable game; anything else falls back to the generic tap baseline (honestly labeled by
+     * `manifest.mechanic`, which the page reads).
+     */
+    function buildEngine(spec) {
+      const mechanic = mechanicOf(spec);
+      if (mechanic === "sliding-blocks") return buildSlidingBlocksEngine(spec);
+      if (mechanic === "falling-blocks") return buildFallingBlocksEngine(spec);
+      return buildGenericEngine(spec);
     }
 
     /** The declarative presentation the package carries (D18 keeps the DOM in `mount`; the spec's intent travels here). */

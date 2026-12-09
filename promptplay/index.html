@@ -48,6 +48,9 @@
           <!-- The chat: Spark greets and guides. The model is the voice; the loop is the skeleton. -->
           <div class="design-chat">
             <h2 class="design-sub" data-i18n="pp.chat">Chat</h2>
+            <!-- Whether the conversation is using the live model or the local rules fallback, with the
+                 reason. A click re-runs the availability probe (after signing in, for example). -->
+            <button type="button" id="design-mode" class="design-mode" aria-live="polite" hidden></button>
             <div id="chat-log" class="chat-log"></div>
             <div class="chat-bar">
               <input id="user-input" type="text" data-i18n-attr="placeholder:pp.yourTurnPlaceholder" aria-label="Your message" />
@@ -90,6 +93,8 @@
   <script src="/promptplay/persona.js"></script>
   <script src="/promptplay/fields.js"></script>
   <script src="/promptplay/safety.js"></script>
+  <script src="/promptplay/phrases.js"></script>
+  <script src="/promptplay/knowledge.js"></script>
   <script src="/promptplay/loop.js"></script>
   <script src="/promptplay/llm.js"></script>
   <script src="/promptplay/generate.js"></script>
