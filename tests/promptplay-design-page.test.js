@@ -225,16 +225,16 @@ function chatTexts(page) {
 }
 
 /**
- * The two steps of the confirm gate since D37: accept the agent's proposals, then confirm. A
- * preset-filled design has five proposals, so `confirm` stays disabled until they are accepted.
+ * The confirm gate since D45: the confirm button is the self-check. A preset-filled design is green
+ * but still the agent's suggestion, so the first press reports those decisions and the second press
+ * — on the same design — keeps them and builds.
  */
-async function acceptAndConfirm(page) {
-  const accept = page.byId.get("accept-proposals");
-  if (accept && !accept.hidden) {
-    accept.click();
-    await flush();
-  }
-  page.byId.get("confirm").click();
+async function confirmTwice(page) {
+  const confirm = page.byId.get("confirm");
+  assert.equal(confirm.disabled, false, "a filled checklist can be self-checked");
+  confirm.click();
+  await flush();
+  confirm.click();
   await flush();
 }
 
@@ -247,6 +247,7 @@ test("the design page boots without crashing: greeting, checklist and a gated co
   assert.match(texts[0], /Spark/);
   assert.equal(page.byId.get("roadmap").children.length, 16);
   assert.equal(page.byId.get("confirm").disabled, true);
+  assert.match(page.byId.get("confirm").title, /13/, "the disabled button says how many parts are undecided");
   assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /);
   assert.equal(page.calls.filter((call) => call.url === "/api/design/llm").length, 1, "the probe is asked once");
   assert.equal(page.byId.get("design-mode").dataset.mode, "local");
@@ -293,14 +294,96 @@ test("a Chinese message fills a whole classic-game preset in one turn, in Chines
   );
   assert.ok(texts.some((text) => /确认/.test(text)), `the all-green review offer is spoken in Chinese: ${texts.join(" | ")}`);
   assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
-  // A preset is the catalogue's decision, not the user's (D37): the checklist is complete, but the
-  // gate waits for the user and offers to accept the five proposals.
-  assert.equal(page.byId.get("confirm").disabled, true);
-  assert.equal(page.byId.get("accept-proposals").hidden, false);
-  assert.match(page.byId.get("accept-proposals").textContent, /\(5\)/);
+  // A preset is the catalogue's decision, not the user's (D37). The checklist is complete, and the
+  // confirm button is the self-check (D45): pressing it reports the five suggestions instead of
+  // silently building them — there is no separate "accept" button any more.
+  assert.equal(page.byId.get("confirm").disabled, false);
+  assert.equal(page.byId.get("accept-proposals"), undefined, "proposals have no outside button");
 });
 
+test("a user message is a right-aligned bubble, distinct from Spark's", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "make a snake game";
+  page.byId.get("send").click();
+  await flush();
+
+  const lines = page.byId.get("chat-log").children;
+  const user = lines.find((node) => node.textContent === "make a snake game");
+  assert.ok(user, "the user line is echoed into the log");
+  assert.match(user.className, /chat-user/, "the user's own words get their own bubble");
+  assert.doesNotMatch(user.className, /chat-spark/, "a user line is never rendered as Spark's");
+  assert.ok(
+    lines.some((node) => /chat-spark/.test(node.className) && node.textContent !== "make a snake game"),
+    "Spark's replies keep their own bubble",
+  );
+});
+
+test("a design stuck on 'can this be built?' says why and offers the repair", async () => {
+  // A sound choice the checklist accepts but the MVP cannot ship: every field is green except
+  // feasibility, which is the reported 15/16 dead end (D45).
+  const spec = schema.sampleDesign();
+  spec.presentation.intro.sound = "custom";
+  spec.presentation.outro.sound = "custom";
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  assert.match(page.byId.get("roadmap-progress").textContent, /^15\/16 /);
+  const confirm = page.byId.get("confirm");
+  assert.equal(confirm.disabled, false, "no field is undecided, so the self-check is offered");
+
+  confirm.click();
+  await flush();
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /Custom sound/.test(text)), `the chat says why: ${texts.join(" | ")}`);
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    0,
+    "an unbuildable design is not generated",
+  );
+
+  // The repair is a button in the chat: clicking it is the user's own decision.
+  const line = page.byId.get("chat-log").children.find((node) => /Custom sound/.test(node.textContent));
+  const repair = line.children.find((node) => /default sound/i.test(node.textContent));
+  assert.ok(repair, "the blocker comes with its fix");
+  repair.click();
+  await flush();
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
+  assert.equal(page.byId.get("design-review").hidden, true, "the finding is gone after the repair");
+});
+
+
+test("a yellow blocker opens its row editor instead of overwriting the user's words", async () => {
+  // One half of the win condition is missing: a yellow blocker, not a missing field. Spark must not
+  // replace the sentence the user already wrote with a default — it opens the row.
+  const spec = schema.sampleDesign();
+  spec.rules.lose = "";
+  spec.rules.goal = { kind: "collect", target: 5, perLevel: 5, levels: 1 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  assert.match(page.byId.get("roadmap-progress").textContent, /^15\/16 /);
+  page.byId.get("confirm").click();
+  await flush();
+
+  const line = page.byId.get("chat-log").children.find((node) => /lose condition/.test(node.textContent));
+  assert.ok(line, `the chat names the blocker: ${chatTexts(page).join(" | ")}`);
+  const edit = line.children[0];
+  assert.match(edit.textContent, /Edit/, "the blocker's action is the editor, not a default");
+  edit.click();
+  await flush();
+
+  const row = page.byId.get("roadmap").children[7]; // win & lose
+  assert.ok(
+    row.children.some((node) => node.tagName === "INPUT"),
+    "the row is now the inline editor",
+  );
+});
+
+
 test("switching the page language re-words the greeting and the local lines", async () => {
+
+
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "make a snake game";
@@ -382,9 +465,8 @@ test("a confirmed design generates and mounts the playable baseline", async () =
   await flush();
 
   const confirm = page.byId.get("confirm");
-  assert.equal(confirm.disabled, true, "a preset-filled design still needs the user's confirmation");
-  assert.equal(page.byId.get("accept-proposals").hidden, false);
-  await acceptAndConfirm(page);
+  assert.equal(confirm.disabled, false, "a preset-filled design can be self-checked");
+  await confirmTwice(page);
 
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /Design confirmed/.test(text)), texts.join(" | "));
@@ -402,7 +484,7 @@ test("the generated Klotski board is playable: clicking a block moves it", async
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  await acceptAndConfirm(page);
+  await confirmTwice(page);
 
   const surface = page.byId.get("game-surface");
   assert.equal(surface.children.length, 30, "20 background cells + 10 blocks");
@@ -418,7 +500,7 @@ test("the generated falling-blocks game renders a board and a falling piece", as
   page.byId.get("user-input").value = "做一个俄罗斯方块";
   page.byId.get("send").click();
   await flush();
-  await acceptAndConfirm(page);
+  await confirmTwice(page);
 
   const surface = page.byId.get("game-surface");
   assert.equal(surface.children.length, 200, "a 10×20 board");
@@ -434,7 +516,7 @@ test("a field can be edited from the checklist and the game regenerated", async 
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  await acceptAndConfirm(page);
+  await confirmTwice(page);
   assert.equal(page.byId.get("game-surface").children.length, 30, "a game is mounted");
   assert.equal(page.byId.get("confirm").disabled, true, "confirm is disabled while playing");
 
@@ -467,7 +549,7 @@ test("the play area has an edit button that returns to the design and regenerate
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  await acceptAndConfirm(page);
+  await confirmTwice(page);
 
   const section = page.main.children.find((node) => node.id === "generated-play");
   const editButton = section.children[0].children.find((node) => node.id === "edit-design");
@@ -536,7 +618,7 @@ test("an available probe upgrades the page to the live model; a failed call degr
 
 
 
-test("confirming twice quickly generates only once", async () => {
+test("a double click on confirm generates only once", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -544,12 +626,11 @@ test("confirming twice quickly generates only once", async () => {
   await flush();
 
   const confirm = page.byId.get("confirm");
-  assert.equal(confirm.disabled, true, "the gate waits for the user's decision");
-  page.byId.get("accept-proposals").click();
+  assert.equal(confirm.disabled, false, "the filled checklist is reviewable");
+  confirm.click(); // the self-check reports the five suggestions
   await flush();
-  assert.equal(confirm.disabled, false);
-  confirm.click();
-  confirm.click();
+  confirm.click(); // the user keeps them: this press builds
+  confirm.click(); // a press while it is already building must not build again
   await flush();
 
   assert.equal(
@@ -560,29 +641,39 @@ test("confirming twice quickly generates only once", async () => {
 });
 
 
-test("the checklist marks the values the agent proposed, and the gate waits for the user", async () => {
+test("the confirm self-check reports the agent's suggestions, and the second press keeps them", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
 
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /, "the content is complete…");
   const rows = page.byId.get("roadmap").children;
-  const proposed = rows.filter((row) => /roadmap-proposed/.test(row.className));
-  assert.equal(proposed.length, 5, "the five gate fields the preset decided");
-  // The badge says whose decision it is, in the page's language (D37).
-  assert.match(proposed[0].children[1].textContent, /confirm/i);
-  const progress = page.byId.get("roadmap-progress").textContent;
-  assert.match(progress, /^16\/16 /, "the content is complete…");
-  assert.equal(page.byId.get("confirm").disabled, true, "…but the decisions are not the user's yet");
+  assert.equal(
+    rows.filter((row) => /roadmap-proposed/.test(row.className)).length,
+    0,
+    "the checklist no longer carries the bookkeeping state",
+  );
+  const confirm = page.byId.get("confirm");
+  assert.equal(confirm.disabled, false, "…and the self-check is offered");
 
-  // Accepting them opens the gate, and the rows lose their "proposed" mark.
-  page.byId.get("accept-proposals").click();
+  // The first press reports the five gate decisions as Spark's suggestions — and builds nothing.
+  confirm.click();
   await flush();
-  assert.equal(page.byId.get("roadmap").children.filter((row) => /roadmap-proposed/.test(row.className)).length, 0);
-  assert.equal(page.byId.get("confirm").disabled, false);
-  // Everything is the user's now, so the offer moves straight to generating.
-  assert.ok(chatTexts(page).some((text) => /确认吗/.test(text)), chatTexts(page).join(" | "));
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /still my suggestion/.test(text)), texts.join(" | "));
+  assert.match(confirm.textContent, /Keep them and build/);
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    0,
+    "nothing is built before the user owns the decisions",
+  );
+
+  // The second press on the unchanged design is the user saying "yes, those are mine".
+  confirm.click();
+  await flush();
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 1);
 });
 
 test("Save draft writes the design to the server before it says it did", async () => {
@@ -615,10 +706,14 @@ test("a saved design is restored on the next visit, with its open proposals stil
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /Welcome back/.test(text)), `the return is announced: ${texts.join(" | ")}`);
   assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
-  // The proposal survived the reload, so the gate is still closed — a saved draft is not a done deal.
-  assert.equal(page.byId.get("accept-proposals").hidden, false);
-  assert.match(page.byId.get("accept-proposals").textContent, /\(5\)/);
-  assert.equal(page.byId.get("confirm").disabled, true);
+  // The proposal survived the reload, so the self-check still reports it — a saved draft is not a done deal.
+  assert.equal(page.byId.get("confirm").disabled, false);
+  page.byId.get("confirm").click();
+  await flush();
+  assert.ok(
+    chatTexts(page).some((text) => /still my suggestion/.test(text)),
+    `the suggestions survived the reload: ${chatTexts(page).join(" | ")}`,
+  );
 });
 
 test("a draft that no longer matches the contract is ignored, and the page starts fresh", async () => {
@@ -676,10 +771,26 @@ test("the design review shows an impossible win condition, and never blocks the 
     `the agent mentions it once: ${chatTexts(page).join(" | ")}`,
   );
 
-  // Advice, not a gate: the review changes nothing about what may be confirmed (D37 still decides).
-  page.byId.get("accept-proposals").click();
+  // Advice, not a gate: the review changes nothing about what may be confirmed — the self-check
+  // still reports the outstanding suggestions instead of skipping straight to generation, then the
+  // building press restates the advice without blocking the build.
+  page.byId.get("confirm").click();
   await flush();
-  assert.equal(page.byId.get("confirm").disabled, false, "a reviewing design can still be generated");
+  assert.ok(
+    chatTexts(page).some((text) => /still my suggestion/.test(text)),
+    "an impossible goal does not make the review skip the self-check",
+  );
+  page.byId.get("confirm").click();
+  await flush();
+  assert.ok(
+    chatTexts(page).some((text) => /review note/.test(text)),
+    "the building press restates the review advice",
+  );
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    1,
+    "advice never blocks the build",
+  );
 });
 
 test("a design whose win condition is slack is flagged, with the numbers", async () => {

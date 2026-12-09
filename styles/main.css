@@ -1937,6 +1937,11 @@ img {
   padding: 1.25rem;
 }
 
+.design-chat {
+  display: flex;
+  flex-direction: column;
+}
+
 .design-sub {
   margin: 0 0 0.75rem;
   font-size: 0.85rem;
@@ -1950,8 +1955,13 @@ img {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
-  max-height: 440px;
+  /* A fixed stage for the conversation (D45): the panel used to grow with every message until the
+     old max-height capped it, so the whole card stretched while you talked. It now scrolls from the
+     first line instead of resizing, which keeps the input and the actions where they were. */
+  height: clamp(320px, 48vh, 520px);
+  flex: none;
   overflow-y: auto;
+  overscroll-behavior: contain;
   margin-bottom: 1rem;
   padding-right: 0.25rem;
 }
@@ -2099,10 +2109,6 @@ img {
 .roadmap-yellow .roadmap-status { color: #92400e; background: #fef3c7; }
 .roadmap-red .roadmap-status { color: #b91c1c; background: #fee2e2; }
 .roadmap-green .roadmap-status { color: #047857; background: #d1fae5; }
-/* A valid value the agent proposed is not the user's decision yet (D37): keep the green content
-   colour but mark the row, so "done" never silently means "the model decided this for you". */
-.roadmap-proposed .roadmap-status { color: #1d4ed8; background: #dbeafe; }
-.roadmap-proposed .roadmap-label { font-weight: 600; }
 
 .roadmap-progress {
   margin: 0.75rem 0 0;
@@ -2129,6 +2135,11 @@ img {
 @media (max-width: 720px) {
   .design-layout {
     grid-template-columns: 1fr;
+  }
+
+  .chat-log {
+    height: 55vh;
+    min-height: 260px;
   }
 }
 

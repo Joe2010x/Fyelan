@@ -58,9 +58,8 @@
             </div>
             <div class="design-actions">
               <button id="spark-decides" type="button" class="btn btn-outline btn-sm" data-i18n="pp.sparkDecides" data-i18n-attr="title:pp.sparkDecidesHint">Spark decides</button>
-              <!-- Accepts the agent's proposals for the gate fields (D37): green content the agent wrote
-                   is a draft until the user says it is theirs. Hidden when nothing is proposed. -->
-              <button id="accept-proposals" type="button" class="btn btn-outline btn-sm" hidden>Confirm these</button>
+              <!-- Confirm is the self-check (D45): it reviews the design, reports what is not
+                   buildable yet and which values are still Spark's suggestion, and only then builds. -->
               <button id="confirm" type="button" class="btn btn-accent btn-sm" data-i18n="pp.confirm" disabled>Confirm</button>
               <!-- Saves the draft and ends this sitting. The design is persisted on every turn
                    (D38), so the "draft saved" line it produces is true. -->

@@ -26,11 +26,12 @@
   const ledger = win.FyelanPromptPlayLedger;
   const planner = win.FyelanPromptPlayPlanner;
   const review = win.FyelanPromptPlayReview;
+  const persona = win.FyelanPromptPlayPersona;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const generate = win.FyelanPromptPlayGenerate;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !llm || !generate) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !generate) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -38,7 +39,6 @@
   const reviewEl = doc.getElementById("design-review");
   const reviewHeading = doc.getElementById("design-review-heading");
   const confirmBtn = doc.getElementById("confirm");
-  const acceptBtn = doc.getElementById("accept-proposals");
   const saveBtn = doc.getElementById("save-draft");
   const input = doc.getElementById("user-input");
   const sendBtn = doc.getElementById("send");
@@ -55,6 +55,26 @@
     return String(template).replace(/\{(\w+)\}/g, (match, key) =>
       params && params[key] != null ? String(params[key]) : match,
     );
+  }
+
+  /** A checklist field's label in the page's language (the same label its row shows). */
+  function fieldLabel(key) {
+    const field = schema.FIELD_KEYS.find((entry) => entry.key === key);
+    const language = lang();
+    if (phrases && field) {
+      const translated = phrases.fieldLabel(language, key);
+      if (translated && translated !== key) return translated;
+    }
+    if (field) {
+      const translated = t(field.i18n);
+      if (translated !== field.i18n) return translated;
+    }
+    return FIELD_LABELS[key] || key;
+  }
+
+  /** A field list for a chat line ("Concept, Core mechanic, Win & lose"). */
+  function fieldList(keys) {
+    return keys.map(fieldLabel).join(", ");
   }
 
   // The chat history is the single source the DOM is rendered from: a language switch re-renders it,
@@ -85,8 +105,21 @@
 
   function buildLine(entry) {
     const node = doc.createElement("p");
-    node.className = `chat-line chat-${entry.kind || "spark"}`;
+    // The speaker decides the bubble (D45): an entry with no `kind` used to fall back to "spark", so
+    // every user line was rendered left-aligned in Spark's colour. The role is the source of truth.
+    const kind = entry.kind || (entry.role === "user" ? "user" : "spark");
+    node.className = `chat-line chat-${kind}`;
     node.textContent = entryText(entry);
+    if (entry.action) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-outline btn-sm review-fix";
+      button.textContent = fill(t(entry.action.key), entry.action.params || {});
+      button.addEventListener("click", () => {
+        if (entry.action && typeof entry.action.run === "function") entry.action.run();
+      });
+      node.append(button);
+    }
     return node;
   }
 
@@ -133,11 +166,20 @@
   }
 
   /**
-   * The design review (D41): the cross-field findings, rendered under the checklist. It is advice,
-   * never a blocker — the confirm gate is unchanged — and it stays silent until the design states the
-   * numbers it needs (`rules.goal`), so a game with no arithmetic gets no lecture.
+   * The design review (D41/D45): the cross-field findings **plus** the deterministic feasibility
+   * issues, rendered under the checklist. It is advice, not a second gate — but every finding whose
+   * repair is known carries it, so "something is too complex" always comes with a way to fix it.
    */
   let currentFindings = [];
+
+  /** The repair label for a feasibility code (the updates travel with the issue itself). */
+  const ISSUE_FIX_KEYS = {
+    unsupportedType: "pp.review.fix.useSolo",
+    advancedInput: "pp.review.fix.useClick",
+    unsupportedInput: "pp.review.fix.useClick",
+    customSound: "pp.review.fix.useDefaultSound",
+    matchTooLong: "pp.review.fix.shortenMatch",
+  };
 
   /**
    * The findings the page can repair deterministically (D43): the only thing wrong is a number, so the
@@ -152,15 +194,47 @@
       : null),
   };
 
+  /**
+   * Review + feasibility in one list (D45). The cross-field review is pure arithmetic; the
+   * feasibility issues are the capability rubric with a stable `code` and, where one exists, the
+   * updates that make the design buildable. Merging them here means a "too complex" part is reported
+   * in the same place, after the same turn, as any other review point.
+   */
+  function assessDesign(spec) {
+    const base = review.assess(spec);
+    const issues = persona.feasibilityIssues ? persona.feasibilityIssues(spec) : [];
+    const findings = base.findings.concat(issues.map((issue) => ({
+      id: `feasibility.${issue.code}`,
+      code: issue.code,
+      severity: issue.severity === "red" ? review.BLOCK : review.WARN,
+      fields: ["feasibility", issue.field].filter(Boolean),
+      value: issue.value,
+      fix: issue.fix,
+    })));
+    return {
+      findings,
+      hasBlockers: findings.some((finding) => finding.severity === review.BLOCK),
+    };
+  }
+
+  /** The repair a finding offers: a goal number, or a feasibility default (D45). */
+  function repairOf(finding) {
+    if (finding.fix && ISSUE_FIX_KEYS[finding.code]) {
+      return { key: ISSUE_FIX_KEYS[finding.code], updates: finding.fix };
+    }
+    const known = REVIEW_FIXES[finding.id];
+    return known ? known(finding) : null;
+  }
+
   function renderReview() {
-    const { findings } = review.assess(session.spec);
+    const { findings } = assessDesign(session.spec);
     if (!reviewEl) return findings;
     reviewEl.replaceChildren();
     for (const finding of findings) {
       const li = doc.createElement("li");
       li.className = `review-item review-${finding.severity}`;
       li.textContent = fill(t(`pp.review.${finding.id}`), finding);
-      const repair = REVIEW_FIXES[finding.id] ? REVIEW_FIXES[finding.id](finding) : null;
+      const repair = repairOf(finding);
       if (repair) {
         const button = doc.createElement("button");
         button.type = "button";
@@ -206,18 +280,27 @@
     if (currentFindings.length > 0) sayKey("pp.review.attention", { count: currentFindings.length });
   }
 
+  // The confirm self-check's memory (D45): the design it last reported, and whether that report was
+  // "these are still my suggestions". A fingerprint — not a flag — so any edit or new value makes the
+  // next press review again instead of silently keeping a stale proposal.
+  let confirmReport = null;
+  function designFingerprint() {
+    return JSON.stringify({ spec: session.spec, ledger: session.ledger });
+  }
+  function confirmKeepPending() {
+    return Boolean(confirmReport && confirmReport.fingerprint === designFingerprint());
+  }
+
   function renderRoadmap() {
     const rm = fields.roadmap(session.spec);
     roadmapEl.replaceChildren();
     for (const { key, i18n: keyI18n } of schema.FIELD_KEYS) {
       const { status, reason } = rm.fields[key];
-      // The validators say whether the content is valid; the ledger says whether the *user* decided
-      // it. A green field the agent proposed is shown as such, so "done" never silently means "the
-      // model decided this for you" (D37).
-      const decision = ledger.stateOf(session.ledger, rm, key);
-      const proposed = decision === ledger.PROPOSED;
+      // The row reports the *content* (the validators). Who decided it is not shown here (D45):
+      // values the agent suggested are reported by the confirm self-check, in the chat, when they
+      // matter — a green row is no longer decorated with a bookkeeping state.
       const li = doc.createElement("li");
-      li.className = `roadmap-item roadmap-${status}${proposed ? " roadmap-proposed" : ""}`;
+      li.className = `roadmap-item roadmap-${status}`;
       const label = doc.createElement("button");
       label.type = "button";
       label.className = "roadmap-label";
@@ -230,7 +313,7 @@
       label.addEventListener("click", () => startEdit(key, li));
       const statusLabel = doc.createElement("span");
       statusLabel.className = "roadmap-status";
-      statusLabel.textContent = proposed ? t("pp.status.proposed") : t(`pp.status.${status}`);
+      statusLabel.textContent = t(`pp.status.${status}`);
       li.append(label, statusLabel);
       if (reason) {
         const note = doc.createElement("span");
@@ -240,17 +323,17 @@
       }
       roadmapEl.append(li);
     }
-    const pending = ledger.proposedKeys(session.ledger, rm);
     progressEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length} ${t("pp.status.green")}`;
-    // The confirm gate has two halves (D37): the checklist must be complete *and* nothing may still
-    // be the agent's proposal. Both are visible: the badge says which, the button says how many.
-    confirmBtn.disabled = !rm.isComplete || pending.length > 0 || busy || Boolean(mountedGame);
-    if (acceptBtn) {
-      acceptBtn.hidden = pending.length === 0;
-      acceptBtn.disabled = busy || pending.length === 0;
-      acceptBtn.textContent = `${t("pp.acceptProposals")} (${pending.length})`;
-      acceptBtn.title = pending.map((key) => FIELD_LABELS[key] || key).join(", ");
-    }
+    // The confirm button *is* the self-check (D45). It is offered as soon as nothing is undecided
+    // (there is a design to review): pressing it reports blockers and suggestions in the chat, and
+    // builds only once the design is green and the user has owned every gate decision. It is never
+    // silently disabled on a finished-looking checklist.
+    const undecided = rm.counts.empty;
+    confirmBtn.disabled = busy || Boolean(mountedGame) || undecided > 0;
+    confirmBtn.textContent = t(confirmKeepPending() ? "pp.confirmKeep" : "pp.confirm");
+    confirmBtn.title = undecided > 0
+      ? fill(t("pp.confirmWaiting"), { count: undecided })
+      : t("pp.confirmHint");
     currentFindings = renderReview();
     return rm;
   }
@@ -790,15 +873,130 @@
   }
 
   /**
-   * The confirm gate, in the FSM's own order: `confirm` opens review only when every field is green
-   * (promptplay/fields.js), and `review` then exits. The confirmed hand-off generates the package.
+   * The action a blocker gets in the chat (D45): a deterministic repair where the page knows one, the
+   * field's default when it has one ("Spark decides", still the user's decision — D37), or the row's
+   * own editor otherwise. Every blocker gets one, so a stuck design always has a way forward.
+   */
+  function blockerAction(blocker) {
+    const issues = persona.feasibilityIssues ? persona.feasibilityIssues(session.spec) : [];
+    const issue = blocker.key === "feasibility"
+      ? issues[0]
+      : issues.find((entry) => entry.field === blocker.key);
+    const target = issue ? issue.field : blocker.key;
+    const label = fieldLabel(target);
+    if (issue && issue.fix && ISSUE_FIX_KEYS[issue.code]) {
+      return { key: ISSUE_FIX_KEYS[issue.code], params: { field: label }, run: () => applyReviewFix(issue.fix) };
+    }
+    // A yellow field already holds the user's words: never replace them with a default. Ask them to
+    // finish it in the row's own editor; only wrong (red) content is reset by a default.
+    if (blocker.status !== "yellow" && llm.DEFAULT_UPDATES[target]) {
+      return { key: "pp.check.letSparkDecide", params: { field: label }, run: () => applyDefault(target) };
+    }
+    return { key: "pp.check.editRow", params: { field: label }, run: () => openRowEditor(target) };
+  }
+
+  /** Open a checklist row's inline editor, scrolling to it (the fix for a field with no default). */
+  function openRowEditor(key) {
+    if (busy) return;
+    const index = schema.FIELD_KEYS.findIndex((entry) => entry.key === key);
+    if (index === -1) return;
+    renderRoadmap();
+    const row = roadmapEl.children[index];
+    if (!row) return;
+    if (row.scrollIntoView) row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    startEdit(key, row);
+  }
+
+  /**
+   * One chat line for a feasibility issue, with its own action (D45): the known default, the field's
+   * own default, or its editor. A design can have more than one ("swipe plus custom sound"), so each
+   * issue is reported and repaired on its own.
+   */
+  function sayFeasibilityIssue(issue) {
+    const label = fieldLabel(issue.field);
+    const text = fill(t(`pp.review.feasibility.${issue.code}`), issue);
+    if (issue.fix && ISSUE_FIX_KEYS[issue.code]) {
+      say({
+        role: "spark", kind: "spark", text,
+        action: { key: ISSUE_FIX_KEYS[issue.code], params: { field: label }, run: () => applyReviewFix(issue.fix) },
+      });
+      return;
+    }
+    if (llm.DEFAULT_UPDATES[issue.field]) {
+      say({
+        role: "spark", kind: "spark", text,
+        action: { key: "pp.check.letSparkDecide", params: { field: label }, run: () => applyDefault(issue.field) },
+      });
+      return;
+    }
+    say({
+      role: "spark", kind: "spark", text,
+      action: { key: "pp.check.editRow", params: { field: label }, run: () => openRowEditor(issue.field) },
+    });
+  }
+
+  /**
+   * Report what stops the design from being built, with at least one action per blocker (D45): the
+   * localised review text when the rubric has one, and otherwise the validator's reason.
+   */
+  function reportBlockers(rm) {
+    const blockers = rm.blockers;
+    sayKey("pp.check.blocked", {
+      count: blockers.length,
+      fields: fieldList(blockers.map((blocker) => blocker.key)),
+    });
+    for (const blocker of blockers) {
+      if (blocker.key === "feasibility") {
+        const issues = persona.feasibilityIssues ? persona.feasibilityIssues(session.spec) : [];
+        if (issues.length > 0) {
+          for (const issue of issues) sayFeasibilityIssue(issue);
+          continue;
+        }
+      }
+      const label = fieldLabel(blocker.key);
+      say({
+        role: "spark", kind: "spark", source: "i18n", key: "pp.check.blocker",
+        params: { field: label, reason: blocker.reason },
+        action: blockerAction(blocker),
+      });
+    }
+  }
+
+  /**
+   * The confirm gate as a self-check (D45). A press does not just try to advance the FSM — it reviews
+   * the design and says, in the chat, what is not buildable yet and which values are still Spark's
+   * suggestion. Every blocker comes with an action, so a design can never be stuck with a grey button
+   * and no explanation. Only an unchanged, fully green design whose gate decisions are the user's own
+   * proceeds to review + generation; a second press after the proposal report is the user saying
+   * "yes, those are mine".
    */
   async function confirmDesign() {
-    if (busy || confirming) return;
+    if (busy || confirming || mountedGame) return;
     confirming = true;
     busy = true;
     renderRoadmap();
     try {
+      const rm = fields.roadmap(session.spec);
+      if (!rm.isComplete) {
+        reportBlockers(rm);
+        trace("confirm-blocked", { blockers: rm.blockers, spec: session.spec });
+        return;
+      }
+      const pending = ledger.proposedKeys(session.ledger, rm);
+      if (pending.length > 0) {
+        if (!confirmKeepPending()) {
+          confirmReport = { fingerprint: designFingerprint(), proposals: pending };
+          sayKey("pp.check.proposals", { count: pending.length, fields: fieldList(pending) });
+          trace("confirm-proposals", { fields: pending, spec: session.spec, ledger: session.ledger });
+          return;
+        }
+        // The fingerprint is unchanged, so this press is the answer to the report above.
+        const accepted = loop.step(session, { type: "accept", keys: pending });
+        session = accepted.session;
+        confirmReport = null;
+        renderRoadmap();
+        trace("accept", { fields: pending, spec: session.spec, ledger: session.ledger });
+      }
       const confirmed = loop.step(session, { type: "confirm" });
       session = confirmed.session;
       renderRoadmap();
@@ -814,6 +1012,7 @@
         return;
       }
       scheduleSave();
+      if (currentFindings.length > 0) sayKey("pp.check.review", { count: currentFindings.length });
       sayKey("pp.confirmGenerating");
       const generated = await generateGame(session.spec);
       // The generated package's data (the engine is code, so it is not in this JSON — D25).
@@ -833,24 +1032,20 @@
     }
   }
 
-  /**
-   * Accept the agent's proposals (D37). The user saying "yes, those are mine" is the only thing that
-   * turns a proposed gate field into a decision — not the model, and not a guess from the chat text.
-   */
-  async function acceptProposals() {
-    if (busy) return;
-    const rm = fields.roadmap(session.spec);
-    const pending = ledger.proposedKeys(session.ledger, rm);
-    if (pending.length === 0) return;
+  /** Apply one field's deterministic default — the "Spark decides" tap, scoped to a field (D45). */
+  async function applyDefault(key) {
+    if (busy || !key) return;
+    const updates = provider.defaultFor(key);
+    if (!updates || Object.keys(updates).length === 0) return;
+    say({ role: "user", text: t("pp.sparkDecides") });
     busy = true;
     renderRoadmap();
+    showTyping();
     try {
-      const { session: next, response } = loop.step(session, { type: "accept", keys: pending });
-      session = next;
-      renderRoadmap();
-      scheduleSave();
-      trace("accept", { fields: pending, spec: session.spec, ledger: session.ledger });
-      await renderResponse(response);
+      const reply = phrases ? phrases.text(session.language || lang(), "default", { fieldKey: key }) : "";
+      hideTyping();
+      // "Spark decides" is the user delegating a choice, so the value is theirs (D37).
+      await applyTurn({ updates, reply, source: "default" });
     } finally {
       busy = false;
       renderRoadmap();
@@ -887,20 +1082,7 @@
       sayPhrase("noIdea");
       return;
     }
-    say({ role: "user", text: t("pp.sparkDecides") });
-    busy = true;
-    renderRoadmap();
-    showTyping();
-    try {
-      const updates = provider.defaultFor(target);
-      const reply = phrases ? phrases.text(session.language || lang(), "default", { fieldKey: target }) : "";
-      hideTyping();
-      // "Spark decides" is the user delegating a choice, so the value is theirs (D37).
-      await applyTurn({ updates, reply, source: "default" });
-    } finally {
-      busy = false;
-      renderRoadmap();
-    }
+    await applyDefault(target);
   }
 
   // ── persistence (D38) ───────────────────────────────────────────────────────────────────────────
@@ -968,7 +1150,6 @@
   });
   decidesBtn.addEventListener("click", sparkDecides);
   confirmBtn.addEventListener("click", confirmDesign);
-  if (acceptBtn) acceptBtn.addEventListener("click", acceptProposals);
   if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());
 

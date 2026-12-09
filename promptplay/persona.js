@@ -69,43 +69,104 @@
   };
 
   /**
-   * The deterministic feasibility gate. Conservative on purpose: it only flags a red when a value
-   * is present *and* clearly out of the MVP capability set. An absent value is "not decided" (the
-   * field is empty), not infeasible. Returns the `feasibility` block the spec carries, so a red
-   * is a reason the user can see and fix — this is how "做不了就是做不了" is honoured, honestly.
+   * The feasibility rubric as structured issues (D45). Each issue carries a stable `code` the UI can
+   * localise, the checklist `field` it belongs to, and — when the repair is a known default rather
+   * than a judgement — the `fix` updates that make the design buildable. The user-facing English
+   * string is derived from the same entry, so the checklist reason and the report can never disagree.
+   *
+   * Conservative on purpose: it only flags a value that is present *and* clearly out of the MVP
+   * capability set. An absent value is "not decided" (the field is empty), not infeasible.
    */
-  function assessFeasibility(spec) {
-    const reasons = [];
-    const needs = [];
-    const game = spec.game || {};
-    const limits = spec.limits || {};
-    const presentation = spec.presentation || {};
+  function feasibilityIssues(spec) {
+    const issues = [];
+    const game = (spec && spec.game) || {};
+    const limits = (spec && spec.limits) || {};
+    const presentation = (spec && spec.presentation) || {};
     const intro = presentation.intro || {};
+    const outro = presentation.outro || {};
 
     if (game.type && !CAPABILITY.types.includes(game.type)) {
-      reasons.push(`type "${game.type}" is not single-player — the MVP is solo only`);
+      issues.push({
+        code: "unsupportedType",
+        severity: "red",
+        field: "type",
+        value: game.type,
+        reason: `type "${game.type}" is not single-player — the MVP is solo only`,
+        fix: { "game.type": "single-player" },
+      });
     }
     const layout = (game.board || {}).layout;
     if (layout && !CAPABILITY.layouts.includes(layout)) {
-      reasons.push(`board layout "${layout}" is not supported by ${"browser-1"}`);
+      issues.push({
+        code: "unsupportedLayout",
+        severity: "red",
+        field: "board",
+        value: layout,
+        reason: `board layout "${layout}" is not supported by browser-1`,
+      });
     }
     const input = game.input;
     if (input) {
       if (CAPABILITY.advancedInputs.includes(input)) {
-        needs.push(`"${input}" input is advanced; the MVP prefers click or keyboard`);
+        issues.push({
+          code: "advancedInput",
+          severity: "yellow",
+          field: "input",
+          value: input,
+          reason: `"${input}" input is advanced; the MVP prefers click or keyboard`,
+          fix: { "game.input": "click" },
+        });
       } else if (!CAPABILITY.inputs.includes(input)) {
-        reasons.push(`input "${input}" is not supported`);
+        issues.push({
+          code: "unsupportedInput",
+          severity: "red",
+          field: "input",
+          value: input,
+          reason: `input "${input}" is not supported`,
+          fix: { "game.input": "click" },
+        });
       }
     }
     const matchSeconds = limits.matchSeconds;
     if (typeof matchSeconds === "number" && matchSeconds > CAPABILITY.matchMaxSeconds) {
-      reasons.push("the match is too long to run in a browser");
+      issues.push({
+        code: "matchTooLong",
+        severity: "red",
+        field: "pacing",
+        value: matchSeconds,
+        reason: "the match is too long to run in a browser",
+        fix: { "limits.matchSeconds": 600 },
+      });
     }
-    if (intro.sound === "custom") {
-      needs.push("a custom sound needs an asset the MVP does not ship yet");
+    // Both screens ship the same sound choice: the outro used to go unchecked, so a custom outro
+    // sound was a green `sound` field that no feasibility rule ever saw (D45).
+    if (intro.sound === "custom" || outro.sound === "custom") {
+      issues.push({
+        code: "customSound",
+        severity: "yellow",
+        field: "sound",
+        value: "custom",
+        reason: "a custom sound needs an asset the MVP does not ship yet",
+        fix: { "presentation.intro.sound": "default", "presentation.outro.sound": "default" },
+      });
     }
 
-    return { runnableInBrowser1: reasons.length === 0, reasons, needs };
+    return issues;
+  }
+
+  /**
+   * The deterministic feasibility gate. Returns the `feasibility` block the spec carries plus the
+   * structured `issues` behind it: a red is a reason the user can see and fix, and a yellow that can
+   * be repaired carries the updates — this is how "做不了就是做不了" is honoured, honestly (D45).
+   */
+  function assessFeasibility(spec) {
+    const issues = feasibilityIssues(spec);
+    return {
+      runnableInBrowser1: !issues.some((issue) => issue.severity === "red"),
+      reasons: issues.filter((issue) => issue.severity === "red").map((issue) => issue.reason),
+      needs: issues.filter((issue) => issue.severity === "yellow").map((issue) => issue.reason),
+      issues,
+    };
   }
 
   /**
@@ -124,6 +185,7 @@
     GREET,
     DEFAULTS,
     CAPABILITY,
+    feasibilityIssues,
     assessFeasibility,
     turnBudgetForLevel,
   };
