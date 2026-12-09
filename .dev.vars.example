@@ -5,3 +5,14 @@ BETTER_AUTH_TRUSTED_ORIGINS=http://localhost:8787,http://127.0.0.1:8787,http://f
 
 # Where the gameplay runtime listens. Leave it out and the room page talks to its own origin.
 PLAY_URL=http://localhost:8123
+
+# Optional: the live PromptPlay design model. With it set, `GET /api/design/llm` answers
+# { available: true } for a signed-in session and the design page upgrades from the deterministic
+# provider to evroc. Without it, the page runs the deterministic provider (still usable).
+# Never commit a real key. Production sets it with `npx wrangler secret put EVROC_LLM_API_KEY`.
+# EVROC_LLM_API_KEY=
+# EVROC_LLM_URL=https://models.think.evroc.com
+# EVROC_LLM_MODEL=google/gemma-4-26B-A4B-it
+# Reasoning is disabled by default so the model answers within the token budget. Set this to "on"
+# only if you want the slower reasoning mode (the gateway retries once if it runs out of budget).
+# EVROC_LLM_THINKING=off

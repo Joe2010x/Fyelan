@@ -3,97 +3,124 @@
  *
  * The model is a swappable provider (promptplay/llm.js), not a fixed stub. The two points where a
  * model plugs in are:
- *   - extraction — a user message → field updates;
- *   - wording    — a response object → natural language.
- * Phase 2-prep resolves to the stub (no key); a live provider is a config change, not a code change
- * — the key never reaches the browser, it is held by the evroc side (2b).
+ *   - a conversational turn — a user message → field updates **and** a spoken reply;
+ *   - wording — a loop response → natural language (when a turn has no reply of its own).
+ * The live provider is chosen by asking the Worker (GET /api/design/llm) whether a model is
+ * available for this signed-in session; the key never reaches the browser (D23). Without one the
+ * page runs the deterministic provider, which still understands classic games and speaks the page's
+ * language — so the experience never degrades to a form that only asks the next question.
  *
  * The design is controllable because the roadmap is rendered by the deterministic validators
- * (promptplay/fields.js) and the loop is the finite-state machine (promptplay/loop.js): the
- * provider proposes updates and words a response, but a field's status and the confirm gate are
- * never the provider's to decide.
+ * (promptplay/fields.js) and the loop is the finite-state machine (promptplay/loop.js): a provider
+ * proposes updates and words a reply, but a field's status and the confirm gate are never its call.
  */
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
 
-  const schema = window.FyelanPromptPlaySchema;
-  const fields = window.FyelanPromptPlayFields;
-  const loop = window.FyelanPromptPlayLoop;
-  const persona = window.FyelanPromptPlayPersona;
-  const llm = window.FyelanPromptPlayLlm;
-  const generate = window.FyelanPromptPlayGenerate;
-  const i18n = window.FyelanI18n;
-  if (!schema || !fields || !loop || !persona || !llm || !generate) return;
-  const { resolve, withFallback, httpProvider } = llm;
-
+  const win = window;
   const doc = document;
+  const schema = win.FyelanPromptPlaySchema;
+  const fields = win.FyelanPromptPlayFields;
+  const loop = win.FyelanPromptPlayLoop;
+  const llm = win.FyelanPromptPlayLlm;
+  const phrases = win.FyelanPromptPlayPhrases;
+  const generate = win.FyelanPromptPlayGenerate;
+  const i18n = win.FyelanI18n;
+  if (!schema || !fields || !loop || !llm || !generate) return;
+
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
   const progressEl = doc.getElementById("roadmap-progress");
   const confirmBtn = doc.getElementById("confirm");
   const input = doc.getElementById("user-input");
-  const t = (key) => (i18n ? i18n.translate(doc.documentElement.lang, key) : key);
+  const sendBtn = doc.getElementById("send");
+  const decidesBtn = doc.getElementById("spark-decides");
+  const modeEl = doc.getElementById("design-mode");
+  let modeKey = null;
 
-  // The provider is the swappable model: resolve the chain (a live provider if a key is set) and
-  // guard it so a throw at call time degrades to the stub. Phase 2-prep has no key, so this is the
-  // stub — the deterministic, tested baseline. The live provider (2b) fetches the Worker, which
-  // holds the key and calls evroc's inference; `getLanguage` keeps the wording in the current locale.
-  const provider = withFallback(resolve({ providers: [httpProvider({ endpoint: "/api/design/llm", getLanguage: () => doc.documentElement.lang })], key: null }));
-
-  // Field labels for the roadmap; the provider also owns these for wording.
+  const lang = () => doc.documentElement.lang || "en";
+  const t = (key) => (i18n ? i18n.translate(lang(), key) : key);
   const FIELD_LABELS = llm.FIELD_LABELS;
 
-  let session = loop.createSession({ spec: schema.emptyDesign() });
-
-  // The generated game's live play area (the D25 hand-off): the deterministic baseline is *mounted*
-  // here so a confirmed design is not just announced ("generated") but actually played. The engine's
-  // pure verbs read only (state, dt, rng) (D6); only its `mount(doc, win)` touches the DOM, the
-  // clock and Math.random — the same split scripts/games/<id>/ and scripts/room.js use. It is
-  // mounted once: a second mount would start a second requestAnimationFrame loop (the engine does
-  // not expose a stop), so re-mounting a later game is a deliberate future concern, not a default.
-  let playArea = null;
-  let mounted = false;
-
-  /**
-   * The minimal DOM the engine's `mount` expects: a tap surface, a score readout and a restart
-   * button — the same ids scripts/promptplay-design.js' generated engine looks up. Created once and
-   * appended to <main>; the inline styles keep this self-contained (no main.css change). Plain
-   * English, matching the existing chat-message wording (the roadmap is the i18n'd half).
-   */
-  function ensurePlayArea() {
-    if (playArea) return playArea;
-    const section = doc.createElement("section");
-    section.className = "section generated-play-section";
-    section.id = "generated-play";
-    section.innerHTML =
-      '<div class="container">' +
-      '<h2 class="design-sub">Play your generated game</h2>' +
-      '<p class="generated-hint">A runnable baseline (honestly, not the finished game). Tap the surface to score — the match is bounded and ends on its own.</p>' +
-      '<div id="game-surface" class="game-surface" role="button" aria-label="Tap to score" ' +
-      'style="width:100%;min-height:160px;display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid currentColor;border-radius:12px;background:rgba(128,128,128,.08);touch-action:manipulation;user-select:none">Tap to score</div>' +
-      '<div id="game-score" class="game-score" aria-live="polite" style="font-size:2.5rem;font-weight:700;margin:.5rem 0">0</div>' +
-      '<button id="game-restart" type="button" class="btn btn-outline btn-sm">Restart</button>' +
-      "</div>";
-    doc.querySelector("main").append(section);
-    playArea = section;
-    return section;
+  /** Fill `{name}` placeholders in an i18n line (translate() has no parameter support). */
+  function fill(template, params) {
+    return String(template).replace(/\{(\w+)\}/g, (match, key) =>
+      params && params[key] != null ? String(params[key]) : match,
+    );
   }
 
-  /**
-   * Mount the confirmed design's baseline so the user can play it now. The local deterministic
-   * generator the page always has yields the full package (including the engine); only that path
-   * carries code to mount, so the baseline is what runs here and the specialised mechanic (a later
-   * live hook) is not pretended to. Refused when the package is not valid (the generator decides,
-   * never the generator self-reports — same as promptplay/fields.js).
-   */
-  function mountBaseline(spec) {
-    if (mounted) return;
-    const generated = generate.generatePackage(spec);
-    if (!generated || !generated.ok) return; // the announcement already covered a failure; nothing to mount
-    ensurePlayArea();
-    mounted = true;
-    generated.package.engine.mount(doc, window);
-    if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
+  // The chat history is the single source the DOM is rendered from: a language switch re-renders it,
+  // so lines the page itself produced follow the new language (model text is kept as written).
+  const history = [];
+  let busy = false;
+  let confirming = false;
+  let typing = false;
+
+  // The provider: the deterministic stub renders immediately; the availability probe upgrades to
+  // the live model, and a failed live call degrades back to the stub for the rest of the session.
+  const http = llm.httpProvider({ endpoint: "/api/design/llm", getLanguage: lang });
+  let provider = llm.withFallback(llm.stubProvider);
+  let liveDown = false;
+
+  let session = loop.createSession({
+    spec: schema.emptyDesign(),
+    language: lang(),
+    greeting: t("pp.greeting"),
+  });
+
+  function entryText(entry) {
+    if (entry.source === "phrases" && phrases) return phrases.text(entry.lang || lang(), entry.key, entry.params || {});
+    if (entry.source === "i18n") return fill(t(entry.key), entry.params || {});
+    return entry.text;
+  }
+
+  function buildLine(entry) {
+    const node = doc.createElement("p");
+    node.className = `chat-line chat-${entry.kind || "spark"}`;
+    node.textContent = entryText(entry);
+    return node;
+  }
+
+  function renderChat() {
+    chatLog.replaceChildren();
+    for (const entry of history) chatLog.append(buildLine(entry));
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function say(entry) {
+    history.push(entry);
+    chatLog.append(buildLine(entry));
+    chatLog.scrollTop = chatLog.scrollHeight;
+    return entry;
+  }
+
+  function sayText(text, kind) {
+    return say({ role: "spark", kind: kind || "spark", text });
+  }
+
+  function sayKey(key, params) {
+    return say({ role: "spark", kind: "spark", source: "i18n", key, params });
+  }
+
+  function sayPhrase(key, params) {
+    if (phrases) return say({ role: "spark", kind: "spark", source: "phrases", key, params, lang: session.language });
+    return sayText(FIELD_LABELS[key] || key);
+  }
+
+  function showTyping() {
+    if (typing) return;
+    typing = true;
+    const node = doc.createElement("p");
+    node.className = "chat-line chat-spark chat-typing";
+    node.textContent = t("pp.thinking");
+    chatLog.append(node);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function hideTyping() {
+    if (!typing) return;
+    typing = false;
+    renderChat();
   }
 
   function renderRoadmap() {
@@ -103,14 +130,16 @@
       const { status, reason } = rm.fields[key];
       const li = doc.createElement("li");
       li.className = `roadmap-item roadmap-${status}`;
-      const label = doc.createElement("span");
+      const label = doc.createElement("button");
+      label.type = "button";
       label.className = "roadmap-label";
-      // The field label is i18n'd by the field's key (not a fixed English string), so the checklist
-      // follows the current language. A missing key falls back to the provider's English label, then
-      // the raw key. No data-i18n on the <li>: applyLanguage would otherwise overwrite the whole row
-      // (label + status + reason) — re-render on a language switch instead (see init).
+      label.title = t("pp.editHint");
+      // The field label follows the current language: the i18n key, then the provider's English
+      // label, then the raw key. The row is re-rendered on a language switch (the observer below)
+      // rather than carrying data-i18n, which would overwrite label + status + reason with one string.
       const translated = t(keyI18n);
       label.textContent = translated === keyI18n ? FIELD_LABELS[key] || key : translated;
+      label.addEventListener("click", () => startEdit(key, li));
       const statusLabel = doc.createElement("span");
       statusLabel.className = "roadmap-status";
       statusLabel.textContent = t(`pp.status.${status}`);
@@ -124,67 +153,381 @@
       roadmapEl.append(li);
     }
     progressEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length} ${t("pp.status.green")}`;
-    confirmBtn.disabled = !rm.isComplete;
+    confirmBtn.disabled = !rm.isComplete || busy || Boolean(mountedGame);
+    return rm;
   }
 
-  function addMessage(text, kind = "spark") {
-    const p = doc.createElement("p");
-    p.className = `chat-line chat-${kind}`;
-    p.textContent = text;
-    chatLog.append(p);
-    chatLog.scrollTop = chatLog.scrollHeight;
+  /**
+   * Edit one field in place: click a checklist row, type the value, save. A manual edit goes through
+   * the loop too (the content gate and the validators still decide), and a mounted game is removed —
+   * it belongs to the previous spec.
+   */
+  function startEdit(key, row) {
+    if (busy) return;
+    const field = schema.FIELD_KEYS.find((entry) => entry.key === key);
+    if (!field || !field.writes || field.writes.length === 0) return; // feasibility is computed
+    const input = doc.createElement("input");
+    input.className = "roadmap-edit-input";
+    input.value = editorText(field);
+    input.setAttribute("aria-label", t(field.i18n));
+    const save = doc.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-primary btn-sm";
+    save.textContent = t("pp.editSave");
+    const cancel = doc.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn btn-outline btn-sm";
+    cancel.textContent = t("pp.editCancel");
+    const note = doc.createElement("span");
+    note.className = "roadmap-reason";
+
+    const apply = () => {
+      let updates;
+      try {
+        updates = parseFieldEdit(field, input.value);
+      } catch {
+        note.textContent = t("pp.editInvalid");
+        row.append(note);
+        return;
+      }
+      const result = loop.step(session, { type: "utterance", updates });
+      session = result.session;
+      unmountGame();
+      renderRoadmap();
+      // A blocked value is reframed in the chat; a clean edit stays silent (the row says it all).
+      if (result.response.type === "reframe") renderResponse(result.response);
+    };
+
+    save.addEventListener("click", apply);
+    cancel.addEventListener("click", () => renderRoadmap());
+    row.replaceChildren(input, save, cancel, note);
+    if (input.focus) input.focus();
   }
 
-  /** The wording: a response object → a line in the chat (the provider speaks it; may be a live call). */
-  async function renderResponse(response) {
-    const line = await provider.word(response, session);
-    if (line) addMessage(line.text, line.kind);
+  /** The fields still not green, as the model sees them (labels localised for the conversation). */
+  function remainingFields() {
+    const rm = fields.roadmap(session.spec);
+    const language = session.language || lang();
+    return schema.FIELD_KEYS
+      .filter((field) => rm.fields[field.key].status !== fields.GREEN)
+      .map((field) => ({
+        key: field.key,
+        label: phrases ? phrases.fieldLabel(language, field.key) : FIELD_LABELS[field.key],
+        writes: field.writes,
+        status: rm.fields[field.key].status,
+        reason: rm.fields[field.key].reason,
+      }));
   }
 
-  async function onUtterance(updates) {
-    const { session: next, response } = loop.step(session, { type: "utterance", updates });
+  /** Does a reply already name the next field? If so the deterministic nudge would only repeat it. */
+  function mentionsField(text, target) {
+    if (!target) return false;
+    const lower = String(text || "").toLowerCase();
+    if (lower.includes(String(target).toLowerCase())) return true;
+    const language = session.language || lang();
+    const label = phrases ? phrases.fieldLabel(language, target) : FIELD_LABELS[target];
+    return Boolean(label) && lower.includes(String(label).toLowerCase());
+  }
+
+  /**
+   * One spark line for a loop response. A turn's own reply wins; otherwise the provider words the
+   * loop's response. A reframe is always worded locally (never the model's reply), because the
+   * model must not echo a blocked topic back to the user.
+   */
+  async function renderResponse(response, reply) {
+    if (reply) {
+      say({ role: "spark", kind: "spark", text: reply.text });
+      return;
+    }
+    if (response.type === "greet") {
+      // The greeting is a static, translated line: keep its key so a language switch re-words it.
+      sayKey("pp.greeting");
+      return;
+    }
+    const spoken = await provider.word(response, session);
+    if (!spoken) return;
+    say({
+      role: "spark",
+      kind: spoken.kind || "spark",
+      text: spoken.text,
+      source: spoken.phrase ? "phrases" : undefined,
+      key: spoken.phrase && spoken.phrase.key,
+      params: spoken.phrase && spoken.phrase.params,
+      // The line is worded in the conversation's language (detected from the user's message), not
+      // the page's UI language; a page language switch re-words every phrase line (the observer).
+      lang: session.language,
+    });
+  }
+
+  /**
+   * Apply one turn: the loop decides every status, then the chat says what happened. The reply is
+   * shown first; the loop's own line is added when it says something the reply did not (a confirm
+   * offer, a refusal, or a nudge the reply did not already name). A reframe always replaces the
+   * reply — a blocked topic is never repeated by the UI.
+   */
+  async function applyTurn(result) {
+    const { session: next, response } = loop.step(session, { type: "utterance", updates: (result && result.updates) || {} });
     session = next;
-    addMessage(input.value.trim() || "…", "user");
-    input.value = "";
+    // A game the user asked about but did not (yet) ask to build stays pending, so a later "yes"
+    // fills its preset instead of re-asking. A preset that was applied clears it.
+    if (result && result.pendingGame !== undefined) session = { ...session, pendingGame: result.pendingGame };
     renderRoadmap();
+    const reply = result && typeof result.reply === "string" && result.reply.trim()
+      ? { text: result.reply.trim() }
+      : null;
+    if (response.type === "reframe") {
+      await renderResponse(response);
+      return;
+    }
+    if (reply) {
+      await renderResponse(response, reply);
+      // A knowledge answer asks a question of its own; adding the next-step nudge there would be
+      // exactly the "one question after another" the design page must avoid. A live model's reply
+      // is the guidance, so the deterministic nudge is suppressed for it too (the stub keeps it:
+      // its ack is short and the nudge is what moves the design on).
+      const awaitingAnswer = typeof result.pendingGame === "string" || result.replyOnly === true;
+      const live = provider && provider.name === "http";
+      const important = ["confirm-offer", "not-ready", "conclude-offer", "review-fail"].includes(response.type);
+      const nudgeRepeats = (response.type === "nudge" || response.type === "re-nudge") &&
+        mentionsField(reply.text, response.target);
+      if (!awaitingAnswer && (important || (!live && !nudgeRepeats))) await renderResponse(response);
+      return;
+    }
     await renderResponse(response);
   }
 
-  // Extraction: the provider maps a user message to field updates (the stub is deterministic; a
-  // live provider is a config change). Nothing to fill → {} → a no-progress turn (the budget
-  // bounds this, the loop decides it).
-  doc.getElementById("send").addEventListener("click", async () => {
-    const message = input.value.trim();
-    if (!message) return;
-    const updates = await provider.extract(session.spec, message, session);
-    await onUtterance(updates);
-  });
+  /** The next field a "Spark decides" tap can fill: the first not-green field with a known default. */
+  function nextDefaultTarget() {
+    const rm = fields.roadmap(session.spec);
+    const field = schema.FIELD_KEYS.find((entry) =>
+      rm.fields[entry.key].status !== fields.GREEN && llm.DEFAULT_UPDATES[entry.key]);
+    return field ? field.key : null;
+  }
 
-  // "Spark decides" applies the current field's default (the guiding behaviour the user asked for).
-  doc.getElementById("spark-decides").addEventListener("click", () => {
-    const updates = provider.defaultFor(session.lastNudge);
-    onUtterance(updates);
-  });
-
-  // The confirm gate: only enabled when every field is green (promptplay/fields.js).
-  confirmBtn.addEventListener("click", () => {
-    loop.step(session, { type: "confirm" });
-    const { session: reviewed } = loop.step(session, { type: "review" });
-    session = reviewed;
-    if (loop.isConcluded(session)) {
-      // The confirmed hand-off (D25): a confirmed design is generated into a game package.
-      addMessage(t("pp.confirmGenerating"), "spark");
-      generateGame(session.spec).then(renderGenerated);
-    } else {
-      addMessage(t("pp.reviewMore"), "spark");
+  /** The Worker's availability probe: a boolean only; the page never guesses from a key it cannot see. */
+  async function probe() {
+    try {
+      const response = await fetch("/api/design/llm", { credentials: "same-origin" });
+      if (!response.ok) {
+        return { available: false, reason: response.status === 401 ? "unauthenticated" : "error" };
+      }
+      return await response.json();
+    } catch {
+      return { available: false, reason: "error" };
     }
-  });
+  }
+
+  /** Show whether the conversation is on the live model or the local rules fallback (and why). */
+  function setMode(mode, key) {
+    if (!modeEl) return;
+    modeKey = key;
+    modeEl.hidden = false;
+    modeEl.dataset.mode = mode;
+    modeEl.textContent = t(key);
+    modeEl.title = t("pp.mode.retryHint");
+  }
+
+  async function upgrade() {
+    setMode("checking", "pp.mode.checking");
+    const info = await probe();
+    if (info && info.available) {
+      liveDown = false;
+      provider = llm.withFallback(http, {
+        onError: () => {
+          if (liveDown) return;
+          liveDown = true;
+          provider = llm.withFallback(llm.stubProvider);
+          setMode("local", "pp.mode.localAfterFailure");
+          sayKey("pp.llmOffline");
+        },
+      });
+      setMode("live", "pp.mode.live");
+      return;
+    }
+    if (info && info.reason === "unauthenticated") {
+      setMode("local", "pp.mode.localGuest");
+      sayKey("pp.notSignedIn");
+      return;
+    }
+    if (info && info.reason === "no_key") {
+      setMode("local", "pp.mode.localNoKey");
+      return;
+    }
+    setMode("local", "pp.mode.localError");
+  }
+
+  // The confirmed hand-off (D25): the deterministic baseline is *mounted*, so a confirmed design is
+  // not just announced but played. The engine's pure verbs read only (state, dt, rng) (D6); only its
+  // `mount(doc, win)` touches the DOM, the clock and Math.random. A later generation replaces it:
+  // the old mount is stopped and its section removed, so a fixed design can be played again.
+  let playArea = null;
+  let mountedGame = null;
+
+  /** Read a dotted path from the spec (undefined when it is absent). */
+  function getPath(spec, path) {
+    return path.split(".").reduce((node, key) => (node == null ? undefined : node[key]), spec);
+  }
+
+  /** The shared leading segments of a field's write paths ("presentation" for screens/sound). */
+  function commonPrefix(paths) {
+    const parts = paths.map((path) => path.split("."));
+    const prefix = [];
+    for (let index = 0; index < parts[0].length - 1; index += 1) {
+      const segment = parts[0][index];
+      if (parts.every((entry) => entry.length > index + 1 && entry[index] === segment)) prefix.push(segment);
+      else break;
+    }
+    return prefix;
+  }
+
+  /** The value an editor shows: a scalar for one write, a keyed object for a composite field. */
+  function fieldEditorValue(field) {
+    if (field.writes.length === 1) return getPath(session.spec, field.writes[0]);
+    const prefix = commonPrefix(field.writes);
+    const value = {};
+    for (const path of field.writes) {
+      value[path.split(".").slice(prefix.length).join(".")] = getPath(session.spec, path);
+    }
+    return value;
+  }
+
+  /** Turn the editor's text back into spec updates (throws on an invalid value). */
+  function parseFieldEdit(field, raw) {
+    if (field.writes.length === 1) {
+      const path = field.writes[0];
+      if (field.valueType === "string") return { [path]: raw };
+      if (field.valueType === "number") {
+        const number = Number(raw);
+        if (!Number.isFinite(number)) throw new Error("not a number");
+        return { [path]: number };
+      }
+      return { [path]: JSON.parse(raw) };
+    }
+    const prefix = commonPrefix(field.writes);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+    const updates = {};
+    for (const path of field.writes) {
+      const key = path.split(".").slice(prefix.length).join(".");
+      if (parsed[key] === undefined) throw new Error(`missing ${key}`);
+      updates[path] = parsed[key];
+    }
+    return updates;
+  }
+
+  function editorText(field) {
+    const value = fieldEditorValue(field);
+    if (value === undefined) return "";
+    return typeof value === "string" ? value : JSON.stringify(value);
+  }
+
+  function ensurePlayArea(mechanic) {
+    if (playArea) return playArea;
+    const section = doc.createElement("section");
+    section.className = "section generated-play-section";
+    section.id = "generated-play";
+
+    const container = doc.createElement("div");
+    container.className = "container";
+    const heading = doc.createElement("h2");
+    heading.className = "design-sub";
+    heading.textContent = t("pp.play.heading");
+    const hint = doc.createElement("p");
+    hint.className = "generated-hint";
+    // The hint is mechanic-specific: the controls for a keyboard game, the goal for Klotski, and
+    // the honest "baseline" wording while a mechanic has no dedicated engine.
+    const hintKey = mechanic === "falling-blocks" ? "pp.play.keys"
+      : mechanic === "sliding-blocks" ? "pp.play.slideHint"
+      : mechanic === "tap" ? "pp.play.hint" : "pp.play.hintPlayable";
+    hint.textContent = t(hintKey);
+    const surface = doc.createElement("div");
+    surface.id = "game-surface";
+    surface.className = "game-surface";
+    surface.setAttribute(
+      "style",
+      "width:100%;min-height:160px;display:flex;align-items:center;justify-content:center;" +
+        "cursor:pointer;border:1px solid currentColor;border-radius:12px;" +
+        "background:rgba(128,128,128,.08);touch-action:manipulation;user-select:none",
+    );
+    const score = doc.createElement("div");
+    score.id = "game-score";
+    score.className = "game-score";
+    score.setAttribute("aria-live", "polite");
+    score.setAttribute("style", "font-size:2.5rem;font-weight:700;margin:.5rem 0");
+    score.textContent = "0";
+    const restart = doc.createElement("button");
+    restart.id = "game-restart";
+    restart.className = "btn btn-outline btn-sm";
+    restart.setAttribute("type", "button");
+    restart.textContent = t("pp.play.restart");
+    const edit = doc.createElement("button");
+    edit.id = "edit-design";
+    edit.className = "btn btn-outline btn-sm";
+    edit.setAttribute("type", "button");
+    edit.textContent = t("pp.editDesign");
+    edit.addEventListener("click", () => backToEdit());
+
+    container.append(heading, hint, surface, score, restart, edit);
+    section.append(container);
+    doc.querySelector("main").append(section);
+    playArea = section;
+    return section;
+  }
+
+  function mountBaseline(spec) {
+    if (mountedGame) return;
+    const generated = generate.generatePackage(spec);
+    if (!generated || !generated.ok) return;
+    const mechanic = (generated.package.manifest && generated.package.manifest.mechanic) || "tap";
+    ensurePlayArea(mechanic);
+    mountedGame = generated.package.engine.mount(doc, win, {
+      tap: t("pp.play.tap"),
+      moves: t("pp.play.moves"),
+      solved: t("pp.play.solved"),
+      lines: t("pp.play.lines"),
+      over: t("pp.play.over"),
+    }) || { stop() {} };
+    if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
+  }
+
+  /** Stop the current game (if any) and remove its play area; the next confirm mounts a fresh one. */
+  function unmountGame() {
+    if (mountedGame && typeof mountedGame.stop === "function") mountedGame.stop();
+    mountedGame = null;
+    if (playArea) {
+      if (playArea.parentNode && playArea.parentNode.removeChild) playArea.parentNode.removeChild(playArea);
+      else if (playArea.remove) playArea.remove();
+      playArea = null;
+    }
+  }
+
+  /** The first field still not green (null when the design is complete). */
+  function nextRemaining() {
+    const rm = fields.roadmap(session.spec);
+    const field = schema.FIELD_KEYS.find((entry) => rm.fields[entry.key].status !== fields.GREEN);
+    return field ? field.key : null;
+  }
 
   /**
-   * Generation: the confirmed design → a game package (promptplay/generate.js). The live endpoint
-   * (D25) returns the baseline; on any failure the page degrades to the local deterministic
-   * generator — the same withFallback pattern as the model (D23), so a generation that cannot run
-   * never blocks a confirmed design. Both paths return { ok, package } (or { ok:false, reason }).
+   * Back to editing after a generated game: the stale game is removed, the loop returns to "wait",
+   * and the checklist is clickable again. Fix a field (or talk to Spark), then confirm to regenerate.
+   */
+  function backToEdit({ silent } = {}) {
+    if (busy) return;
+    unmountGame();
+    session = { ...session, phase: "wait", confirmed: false, draft: true, lastNudge: nextRemaining() };
+    renderRoadmap();
+    if (!silent) {
+      sayKey("pp.backToEdit");
+      if (input.focus) input.focus();
+    }
+  }
+
+  /**
+   * Generation: the confirmed design → a game package. The live endpoint (D25) returns the
+   * baseline's data; on any failure the page degrades to the local deterministic generator — the
+   * same withFallback pattern as the model (D23), so a generation that cannot run never blocks a
+   * confirmed design. Both paths return { ok, manifest, ui } or { ok:false, reason }.
    */
   async function generateGame(spec) {
     try {
@@ -197,8 +540,6 @@
       if (!response.ok) throw new Error(`generate ${response.status}`);
       return await response.json();
     } catch {
-      // Degrade to the deterministic baseline (the page always has it, no key needed). Project to the
-      // same data shape the endpoint returns — the engine is code, rebuilt/used locally, not sent.
       const local = generate.generatePackage(spec);
       return local.ok
         ? { ok: true, kind: local.kind, manifest: local.package.manifest, ui: local.package.ui }
@@ -208,38 +549,145 @@
 
   function renderGenerated(result) {
     if (!result || !result.ok) {
-      addMessage(t("pp.couldntGenerate"), "spark");
+      sayKey("pp.couldntGenerate");
       return;
     }
-    const manifest = result.manifest;
-    const name = manifest && manifest.name ? manifest.name : "your game";
-    // Honest (D25): a generated package is a runnable baseline, not the finished, specialised game.
-    addMessage(
-      t("pp.generatedBaseline")
-        .replace("{name}", name)
-        .replace("{runtime}", manifest ? manifest.runtime : "browser-1"),
-      "spark",
-    );
-    // The baseline is the deterministic generator the page always has — mount it so the user can
-    // actually play it now (not just see "generated"). The full mechanic is a later live hook.
+    const manifest = result.manifest || {};
+    const mechanic = manifest.mechanic || "tap";
+    sayKey(mechanic !== "tap" ? "pp.generatedPlayable" : "pp.generatedBaseline", {
+      name: manifest.name || "your game",
+      runtime: manifest.runtime || "browser-1",
+    });
     mountBaseline(session.spec);
+    // The confirm button is disabled while a game is mounted (edit the design to change it).
+    renderRoadmap();
   }
 
-  async function init() {
-    const { session: greeted, response } = loop.step(session, { type: "greet" });
-    session = greeted;
-    // The checklist is added dynamically (after i18n.applyLanguage ran), so a language switch never
-    // re-translates it — watch <html lang> and re-render to keep the dynamic half in-language too.
-    if (doc.documentElement && "MutationObserver" in win) {
-      new MutationObserver(() => renderRoadmap()).observe(doc.documentElement, {
-        attributes: true,
-        attributeFilter: ["lang"],
-      });
-    }
+  // ---- the conversation ----
+
+  /**
+   * One user turn: the message is echoed, the provider turns it into field updates + a reply, and
+   * the loop decides every status. The language is detected from the message (a Chinese message in
+   * an English page is answered in Chinese); the last 12 lines travel with the request as context.
+   */
+  async function sendMessage() {
+    const message = input.value.trim();
+    if (!message || busy) return;
+    // A message after a generated game is the user going back to fix it: remove the stale game first.
+    if (mountedGame) backToEdit({ silent: true });
+    input.value = "";
+    say({ role: "user", text: message });
+    busy = true;
     renderRoadmap();
-    await renderResponse(response);
+    showTyping();
+    try {
+      const detected = phrases ? phrases.detect(message, lang()) : lang();
+      session = { ...session, detected, language: phrases ? phrases.locale(detected) : detected };
+      session = { ...session, history: history.slice(-12), remaining: remainingFields() };
+      const result = await provider.turn(session.spec, message, session);
+      hideTyping();
+      await applyTurn(result);
+    } catch {
+      // withFallback already degrades a dead model; this only covers a page-level bug.
+      hideTyping();
+      sayKey("pp.turnFailed");
+    } finally {
+      busy = false;
+      renderRoadmap();
+      if (input.focus) input.focus();
+    }
+  }
+
+  /**
+   * The confirm gate, in the FSM's own order: `confirm` opens review only when every field is green
+   * (promptplay/fields.js), and `review` then exits. The confirmed hand-off generates the package.
+   */
+  async function confirmDesign() {
+    if (busy || confirming) return;
+    confirming = true;
+    busy = true;
+    renderRoadmap();
+    try {
+      const confirmed = loop.step(session, { type: "confirm" });
+      session = confirmed.session;
+      renderRoadmap();
+      if (session.phase !== "review") {
+        await renderResponse(confirmed.response);
+        return;
+      }
+      const reviewed = loop.step(session, { type: "review" });
+      session = reviewed.session;
+      renderRoadmap();
+      if (!loop.isConcluded(session)) {
+        await renderResponse(reviewed.response);
+        return;
+      }
+      sayKey("pp.confirmGenerating");
+      const generated = await generateGame(session.spec);
+      renderGenerated(generated);
+    } finally {
+      confirming = false;
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /** "Spark decides": apply the first remaining field's default — a deterministic tap, no model call. */
+  async function sparkDecides() {
+    if (busy) return;
+    const target = nextDefaultTarget();
+    if (!target) {
+      sayPhrase("noIdea");
+      return;
+    }
+    say({ role: "user", text: t("pp.sparkDecides") });
+    busy = true;
+    renderRoadmap();
+    showTyping();
+    try {
+      const updates = provider.defaultFor(target);
+      const reply = phrases ? phrases.text(session.language || lang(), "default", { fieldKey: target }) : "";
+      hideTyping();
+      await applyTurn({ updates, reply });
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  sendBtn.addEventListener("click", sendMessage);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") sendMessage();
+  });
+  decidesBtn.addEventListener("click", sparkDecides);
+  confirmBtn.addEventListener("click", confirmDesign);
+  if (modeEl) modeEl.addEventListener("click", () => upgrade());
+
+  async function init() {
+    try {
+      const { session: greeted, response } = loop.step(session, { type: "greet" });
+      session = greeted;
+      renderRoadmap();
+      await renderResponse(response);
+      // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
+      // language switch must re-render both: watch <html lang> and redraw.
+      if (win.MutationObserver) {
+        new win.MutationObserver(() => {
+          const next = phrases ? phrases.locale(lang()) : lang();
+          session = { ...session, language: next };
+          // Local phrasing follows the page language; the model's own words and the user's are kept.
+          for (const entry of history) if (entry.source === "phrases") entry.lang = next;
+          renderRoadmap();
+          renderChat();
+          if (modeKey) setMode(modeEl && modeEl.dataset.mode ? modeEl.dataset.mode : "local", modeKey);
+        }).observe(doc.documentElement, { attributes: true, attributeFilter: ["lang"] });
+      }
+      await upgrade();
+    } catch (error) {
+      // A page regression must not take the design page down: log it, keep the checklist usable.
+      if (win.console && win.console.warn) win.console.warn("promptplay design", error);
+    }
   }
 
   init();
 })();
-

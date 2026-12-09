@@ -19,29 +19,18 @@
  * UMD so this is both `node --test`-able and usable in the browser (like promptplay/fields.js).
  */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(
+    typeof module !== "undefined" ? require("./phrases.js") : root.FyelanPromptPlayPhrases,
+    typeof module !== "undefined" ? require("./knowledge.js") : root.FyelanPromptPlayKnowledge,
+  );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayLlm = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  /** The labels a provider uses to word a nudge; a live provider localises these, the stub does not. */
-  const FIELD_LABELS = {
-    name: "Name", type: "Type", concept: "Concept", mechanic: "Core mechanic",
-    board: "Board & layout", input: "Input", rules: "Rules", winlose: "Win & lose",
-    scoring: "Scoring", difficulty: "Difficulty", pacing: "Pacing & bounds",
-    screens: "Screens", sound: "Sound", randomness: "Randomness", theme: "Theme",
-    feasibility: "Can this be built?",
-  };
-
+})(typeof globalThis !== "undefined" ? globalThis : this, function (phrases, knowledge) {
   /**
-   * The stub's reframe line (the no-key baseline): a gentle, family-facing redirect that declines
-   * the blocked topic without echoing it and points to the next field. The live provider words the
-   * same intent in the current locale; this is the deterministic stand-in it is measured against.
+   * The English field labels the model prompts use (src/design-llm.js reads them from the same
+   * table). The deterministic path uses the localised labels from phrases.js instead.
    */
-  function reframeLine(response) {
-    const target = response && response.target;
-    const label = target ? FIELD_LABELS[target] || target : "the next part";
-    return `I keep this a simple, family-friendly game — let's work on ${label} instead.`;
-  }
+  const FIELD_LABELS = phrases.FIELD_LABELS.en;
 
   /** The default each field takes on a "Spark decides" tap; content fields (name, concept, …) have none. */
   const DEFAULT_UPDATES = {
@@ -60,14 +49,39 @@
 
   /** Free-text fields a user's message fills directly; everything else is filled by a default. */
   const CONTENT_FIELDS = {
-    name: "meta.name", concept: "meta.summary", mechanic: "rules.mechanic",
-    rules: "rules.howToPlay",
+    name: "meta.name", concept: "meta.summary", mechanic: "rules.mechanic", rules: "rules.howToPlay",
   };
+
+  /** The "yes, I know it" line plus the follow-up question — never a preset before the user agrees. */
+  function answerLine(game, lang) {
+    const name = knowledge.name(game, lang);
+    return `${phrases.text(lang, "knowGame", { name, summary: knowledge.summary(game, lang) })} ` +
+      phrases.text(lang, "askDesign", { name });
+  }
+
+  /** The "I filled it in" line for a preset the user asked for (or agreed to). */
+  function foundLine(game, preset, lang) {
+    return phrases.text(lang, "found", {
+      name: knowledge.name(game, lang),
+      summary: knowledge.summary(game, lang),
+      filled: preset.fields.length,
+    });
+  }
+
+  /**
+   * Phrases that mean "you choose" — the only case a defaultable field takes its default. Anything
+   * else at a defaultable step is acknowledged honestly rather than silently overwritten.
+   */
+  const DEFAULT_INTENT = /随便|你定|你选|都可以|随你|默认|surprise me|anything|you (?:decide|choose)|whatever|default/i;
 
   /**
    * The deterministic stand-in. It proposes field updates and words responses without a model, so
    * the whole design page runs with no key and the loop is fully exercised — the honest fallback
    * that is also the tested baseline a live provider is measured against.
+   *
+   * `turn` is the conversational path: it understands a classic game (promptplay/knowledge.js) and
+   * fills a whole preset at once, answers the current step, or says plainly that it did not catch a
+   * detail — instead of stuffing the user's question into the next field one at a time.
    */
   const stubProvider = {
     name: "stub",
@@ -90,28 +104,118 @@
     defaultFor(target) {
       return (target && DEFAULT_UPDATES[target]) ? DEFAULT_UPDATES[target] : {};
     },
-    // A response object → a chat line. Returns null for a type the stub does not speak.
-    word(response) {
+    /**
+     * One conversational turn without a model: a recognized game fills its preset in one go, an
+     * answer to the current step fills that field, "you choose" applies the default, and anything
+     * else is met with an honest "I did not catch a new detail". The reply is in the user's language.
+     */
+    turn(_spec, message, session) {
+      const lang = phrases.detect(message, (session && session.language) || "en");
+      const text = message == null ? "" : String(message);
+      const game = knowledge.match(text);
+      const pending = session && session.pendingGame ? knowledge.byKind(session.pendingGame) : null;
+      const intent = knowledge.designIntent(text);
+
+      // A bug report ("movement doesn't work") is answered with a guiding question, never stored
+      // as the next field's value.
+      if (!intent && knowledge.isBugReport(text)) {
+        return { updates: {}, reply: phrases.text(lang, "bugReport"), replyOnly: true, language: lang };
+      }
+
+      // A named game without an explicit "make it" is a question to answer first — never a preset
+      // applied on the user's behalf. The answer asks whether to design it; a later "yes" fills it.
+      if (game && !intent) {
+        return { updates: {}, reply: answerLine(game, lang), pendingGame: game.kind, language: lang };
+      }
+      if (game && intent) {
+        const preset = knowledge.preset(game, lang);
+        return {
+          updates: preset.updates,
+          reply: foundLine(game, preset, lang),
+          pendingGame: null,
+          language: lang,
+        };
+      }
+      // A yes to the pending question fills the game it was about; another question is answered.
+      if (pending && knowledge.isAffirmative(text)) {
+        const preset = knowledge.preset(pending, lang);
+        return {
+          updates: preset.updates,
+          reply: foundLine(pending, preset, lang),
+          pendingGame: null,
+          language: lang,
+        };
+      }
+      if (pending && knowledge.isQuestion(text)) {
+        const name = knowledge.name(pending, lang);
+        return {
+          updates: {},
+          reply: `${phrases.text(lang, "gameHowTo", { name, howToPlay: knowledge.howToPlay(pending, lang) })} ` +
+            phrases.text(lang, "askDesign", { name }),
+          pendingGame: pending.kind,
+          language: lang,
+        };
+      }
+      const target = session && session.lastNudge;
+      // A general game question ("what games do you know?") is answered, never stored as a field
+      // value — unless it is the "you choose" phrase at a defaultable step.
+      if (!game && !pending && !intent && knowledge.isQuestion(text)) {
+        const wantsDefault = Boolean(target && DEFAULT_UPDATES[target] && DEFAULT_INTENT.test(text));
+        if (!wantsDefault) {
+          return {
+            updates: {},
+            reply: phrases.text(lang, "knownGames", { games: knowledge.gamesText(lang) }),
+            replyOnly: true,
+            language: lang,
+          };
+        }
+      }
+      if (target && CONTENT_FIELDS[target]) {
+        const value = String(message == null ? "" : message).trim();
+        if (value) {
+          return {
+            updates: { [CONTENT_FIELDS[target]]: value },
+            reply: phrases.text(lang, "ack", { fieldKey: target }),
+            language: lang,
+          };
+        }
+      }
+      if (target && DEFAULT_UPDATES[target] && DEFAULT_INTENT.test(String(message || ""))) {
+        return {
+          updates: Object.assign({}, DEFAULT_UPDATES[target]),
+          reply: phrases.text(lang, "default", { fieldKey: target }),
+          language: lang,
+        };
+      }
+      return { updates: {}, reply: phrases.text(lang, "unchanged"), language: lang };
+    },
+    // A response object → a chat line. Returns null for a type the stub does not speak. The phrase
+    // key travels with the line so the page can re-word it (not just retranslate) on a language switch.
+    word(response, session) {
+      const lang = phrases.locale((session && session.language) || "en");
+      const line = (key, params) => ({
+        text: phrases.text(lang, key, params),
+        kind: "spark",
+        phrase: { key, params: params || {} },
+      });
       switch (response.type) {
         case "greet":
-          return { text: response.text, kind: "spark" };
+          return { text: response.text || phrases.text(lang, "greet"), kind: "spark" };
         case "nudge":
-          return { text: `Let's work on ${FIELD_LABELS[response.target] || response.target}.`, kind: "spark" };
+        case "re-nudge":
+          return response.target ? line("nudge", { fieldKey: response.target }) : line("noIdea");
         case "confirm-offer":
-          return { text: response.text, kind: "spark" };
+          return line("confirmOffer");
         case "conclude-offer":
-          return { text: "We've gone a few rounds without progress — want to save a draft and finish? You can come back anytime.", kind: "spark" };
+          return line("conclude");
         case "not-ready":
-          return { text: `Not quite — ${(response.blockers || []).length} thing(s) still need work.`, kind: "spark" };
+          return line("notReady", { count: (response.blockers || []).length });
         case "reframe":
-          // A gentle, in-language-agnostic redirect: the blocked topic is declined without echoing
-          // it (the category is a safe name, not the user's words), and the nudge points to the
-          // next field so the conversation keeps guiding. The live provider words it in the locale.
-          return { text: reframeLine(response), kind: "spark" };
+          return response.target ? line("reframe", { fieldKey: response.target }) : line("reframeNext");
         case "confirmed":
-          return { text: "Done — the design is ready to generate.", kind: "spark" };
+          return line("confirmed");
         case "concluded":
-          return { text: "Draft saved. Come back whenever you like to keep going.", kind: "spark" };
+          return line("concluded");
         default:
           return null;
       }
@@ -147,7 +251,8 @@
       extract: async (spec, message, session) => {
         const result = await call({
           kind: "extract", spec, message,
-          lastNudge: session.lastNudge, language: getLanguage(),
+          lastNudge: session && session.lastNudge,
+          language: (session && session.language) || getLanguage(),
         });
         return result.updates || {};
       },
@@ -159,9 +264,30 @@
       word: async (response, session) => {
         const result = await call({
           kind: "word", response,
-          lastNudge: session.lastNudge, language: getLanguage(),
+          lastNudge: session && session.lastNudge,
+          language: (session && session.language) || getLanguage(),
+          detected: session && session.detected,
         });
         return { text: result.text || "", kind: result.kind || "spark" };
+      },
+      // One conversational turn: the model sees the design, the remaining fields, the recent
+      // history and the user's language, and returns both field updates and a spoken reply. Both
+      // are still proposals: the loop/validators decide the status of every field.
+      turn: async (spec, message, session) => {
+        const result = await call({
+          kind: "turn", spec, message,
+          lastNudge: session && session.lastNudge,
+          language: (session && session.language) || getLanguage(),
+          detected: session && session.detected,
+          pendingGame: session && session.pendingGame,
+          history: (session && session.history) || [],
+          remaining: (session && session.remaining) || [],
+        });
+        return {
+          updates: result.updates || {},
+          reply: typeof result.reply === "string" ? result.reply : "",
+          language: result.language,
+        };
       },
       endpoint,
     };
@@ -187,8 +313,18 @@
    * Wrap a provider so a throw at call time falls back to the stub. The contract the UI relies on:
    * the design page never sees an error — a model that is flaky degrades to the stub, and a red
    * field stays a red field (the stub's extract only proposes updates; fields.js decides status).
+   *
+   * `onError` is an optional observer (the page uses it to stop retrying a dead model for the rest
+   * of the session). Reporting must never itself break the fallback, so its own throw is swallowed.
    */
-  function withFallback(provider) {
+  function withFallback(provider, { onError } = {}) {
+    const degrade = (hook, error) => {
+      try {
+        if (typeof onError === "function") onError(error, hook);
+      } catch {
+        // a broken reporter is not a broken page
+      }
+    };
     return {
       name: provider && provider.name,
       available: provider.available,
@@ -197,22 +333,36 @@
       extract: async (spec, message, session) => {
         try {
           return await provider.extract(spec, message, session);
-        } catch {
+        } catch (error) {
+          degrade("extract", error);
           return await stubProvider.extract(spec, message, session);
         }
       },
       defaultFor: (target) => {
         try {
           return provider.defaultFor(target);
-        } catch {
+        } catch (error) {
+          degrade("defaultFor", error);
           return stubProvider.defaultFor(target);
         }
       },
       word: async (response, session) => {
         try {
           return await provider.word(response, session);
-        } catch {
+        } catch (error) {
+          degrade("word", error);
           return await stubProvider.word(response, session);
+        }
+      },
+      // A provider that only offers extract/word still works: the turn is the extraction (the page
+      // then words the loop's response with `word`). A failed turn degrades exactly like the rest.
+      turn: async (spec, message, session) => {
+        try {
+          if (typeof provider.turn === "function") return await provider.turn(spec, message, session);
+          return { updates: (await provider.extract(spec, message, session)) || {} };
+        } catch (error) {
+          degrade("turn", error);
+          return await stubProvider.turn(spec, message, session);
         }
       },
       // kept so a caller can tell which provider is active

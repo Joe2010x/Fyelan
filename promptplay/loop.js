@@ -39,14 +39,20 @@
     /**
      * A fresh session in the "greet" phase. The caller steps a "greet" event to get the greeting
      * and move to "wait". `spec` is cloned so the session never mutates the caller's spec.
+     *
+     * `language` and `greeting` are presentation hints the page passes in (the loop itself never
+     * translates): the greeting is the already-localised `pp.greeting` line, and the language lets
+     * the deterministic provider answer in the user's locale.
      */
-    function createSession({ spec, level = 1, turnBudget } = {}) {
+    function createSession({ spec, level = 1, turnBudget, language = "en", greeting } = {}) {
       const budget = turnBudget == null ? turnBudgetForLevel(level) : turnBudget;
       return {
         phase: "greet",
         spec: clone(spec),
         level,
         turnBudget: budget,
+        language,
+        greeting,
         turnCount: 0,
         turnsSinceProgress: 0,
         lastNudge: null,
@@ -91,7 +97,7 @@
     function handleGreet(session) {
       return {
         session: { ...session, phase: "wait", turnCount: 1, lastNudge: pickNudge(roadmap(session.spec)) },
-        response: { type: "greet", text: GREET },
+        response: { type: "greet", text: session.greeting || GREET },
       };
     }
 

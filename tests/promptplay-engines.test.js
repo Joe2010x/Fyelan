@@ -1,0 +1,157 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const schema = require("../promptplay/schema.js");
+const generate = require("../promptplay/generate.js");
+
+/**
+ * The real mechanic engines behind `rules.mechanicKind`: a confirmed design now generates a game
+ * that can actually be played (Klotski / falling blocks), not only the tap baseline. The pure verbs
+ * are exercised here without a DOM; the mount is the browser half (covered by the page test).
+ */
+function specFor(mechanic) {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = mechanic;
+  return spec;
+}
+
+function seededRng(seed = 7) {
+  let i = seed;
+  return () => {
+    i = (i * 1103515245 + 12345) & 0x7fffffff;
+    return i / 0x7fffffff;
+  };
+}
+
+function packageFor(mechanic) {
+  const result = generate.generatePackage(specFor(mechanic));
+  assert.equal(result.ok, true, result.errors.join("; "));
+  return result.package;
+}
+
+test("a sliding-blocks design generates the Klotski engine, not the tap baseline", () => {
+  const pkg = packageFor("sliding-blocks");
+  assert.equal(pkg.manifest.mechanic, "sliding-blocks");
+  const state = pkg.engine.createState();
+  assert.equal(state.pieces.length, 10);
+  assert.equal(state.phase, "ready");
+  assert.equal(typeof pkg.engine.move, "function", "the engine exposes the pure move verb");
+});
+
+test("Klotski: a block slides into an empty cell and an illegal move changes nothing", () => {
+  const engine = packageFor("sliding-blocks").engine;
+  let state = engine.start(engine.createState());
+  // The bottom-left soldier can slide right into the empty cell at (1,4).
+  state = engine.move(state, "soldier-3", 1, 0);
+  assert.equal(state.moves, 1);
+  assert.equal(state.pieces.find((piece) => piece.id === "soldier-3").x, 1);
+  // The king cannot move down: Guan Yu blocks row 2.
+  const before = state;
+  state = engine.move(state, "caocao", 0, 1);
+  assert.equal(state.moves, before.moves, "an illegal move is a no-op, never a silent teleport");
+  // A click on a block is the same first-legal-step verb.
+  const clicked = engine.tap(state, 0, 4);
+  assert.ok(clicked.moves === state.moves || clicked.moves === state.moves + 1);
+});
+
+test("Klotski: the 2×2 block reaching the exit wins", () => {
+  const engine = packageFor("sliding-blocks").engine;
+  let state = engine.start(engine.createState());
+  // A minimal near-win state: the king one row above the exit, nothing in the way.
+  state = { ...state, pieces: [{ id: "caocao", label: "曹", w: 2, h: 2, x: 1, y: 2 }] };
+  state = engine.move(state, "caocao", 0, 1);
+  assert.equal(state.won, true);
+  assert.equal(state.phase, "over");
+  assert.equal(engine.isFinished(state), true);
+  assert.ok(engine.score(state) > 0);
+});
+
+test("Klotski: an ambiguous click does nothing, and a drag direction is honoured", () => {
+  const engine = packageFor("sliding-blocks").engine;
+  let state = engine.start(engine.createState());
+  // A lone soldier in the middle has four legal steps: a click must not guess one.
+  state = { ...state, pieces: [{ id: "soldier-1", label: "兵", w: 1, h: 1, x: 1, y: 1 }] };
+  const clicked = engine.tap(state, 1, 1);
+  assert.equal(clicked.moves, 0, "four legal directions → no click move");
+  const right = engine.move(state, "soldier-1", 1, 0);
+  assert.equal(right.pieces[0].x, 2);
+  assert.equal(right.moves, 1);
+});
+
+test("Klotski: clicking an empty cell pulls the only block that can enter it", () => {
+  const engine = packageFor("sliding-blocks").engine;
+  let state = engine.start(engine.createState());
+  state = { ...state, pieces: [{ id: "soldier-1", label: "兵", w: 1, h: 1, x: 0, y: 0 }] };
+  const moved = engine.tap(state, 1, 0);
+  assert.equal(moved.pieces[0].x, 1);
+  assert.equal(moved.moves, 1);
+});
+
+test("Klotski is bounded and deterministic", () => {
+  const engine = packageFor("sliding-blocks").engine;
+  let state = engine.start(engine.createState());
+  let guard = 0;
+  while (!engine.isFinished(state) && guard < 100000) {
+    state = engine.step(state, 0.05);
+    guard += 1;
+  }
+  assert.equal(state.maxSeconds, 900, "the spec's pacing bounds the match");
+  assert.equal(Math.round(state.endedAt * 1000), 900_000);
+
+  const run = () => {
+    let s = engine.start(engine.createState());
+    s = engine.tap(s, 0, 4);
+    s = engine.tap(s, 0, 4);
+    s = engine.tap(s, 1, 3);
+    return s;
+  };
+  assert.deepEqual(run(), run());
+});
+
+test("a falling-blocks design generates a playable falling engine", () => {
+  const pkg = packageFor("falling-blocks");
+  assert.equal(pkg.manifest.mechanic, "falling-blocks");
+  const engine = pkg.engine;
+  let state = engine.start(engine.createState());
+  assert.equal(state.active, null, "the piece spawns on the first stepped frame");
+  state = engine.step(state, 0.05, seededRng());
+  assert.ok(state.active, "a piece is falling");
+  assert.equal(state.board.length, 20);
+  assert.equal(state.board[0].length, 10);
+});
+
+test("falling blocks: move, rotate and soft drop are legal-only", () => {
+  const engine = packageFor("falling-blocks").engine;
+  const base = engine.step(engine.start(engine.createState()), 0.05, seededRng());
+
+  const shifted = engine.move(base, -1);
+  assert.equal(shifted.active.x, base.active.x - 1);
+  const rotated = engine.tap(base);
+  assert.equal(rotated.active.rot, (base.active.rot + 1) % 4);
+  const dropped = engine.softDrop(base, seededRng());
+  assert.ok(dropped.active.y >= base.active.y);
+  // Left of the wall is not legal: the piece stays put instead of leaving the board.
+  const pinned = engine.move({ ...base, active: { ...base.active, x: 0 } }, -1);
+  assert.equal(pinned.active.x, 0);
+});
+
+test("falling blocks are bounded and deterministic from a seeded rng", () => {
+  const engine = packageFor("falling-blocks").engine;
+  const run = () => {
+    let state = engine.start(engine.createState());
+    const rng = seededRng();
+    for (let i = 0; i < 400; i += 1) state = engine.step(state, 0.05, rng);
+    return state;
+  };
+  const first = run();
+  const second = run();
+  assert.deepEqual(first, second);
+
+  let end = engine.start(engine.createState());
+  let guard = 0;
+  while (!engine.isFinished(end) && guard < 200000) {
+    end = engine.step(end, 0.05, seededRng());
+    guard += 1;
+  }
+  assert.equal(engine.isFinished(end), true, "the match ends on its own (D7)");
+  assert.ok(end.endedAt <= end.maxSeconds, "a top-out or the deadline ends it, never later");
+});

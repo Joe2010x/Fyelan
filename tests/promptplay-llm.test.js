@@ -141,3 +141,126 @@ test("a guarded live provider resolves to itself with a key, but a failed call f
   const guarded = withFallback(resolved);
   assert.deepEqual(await guarded.extract(schema.emptyDesign(), "Sudoku", { lastNudge: "name" }), { "meta.name": "Sudoku" });
 });
+
+test("the stub's turn recognises a classic game and fills a whole preset in the user's language", () => {
+  const result = stubProvider.turn(schema.emptyDesign(), "你知道华容道吗？我想做一个这样的游戏", {
+    lastNudge: "name",
+    language: "en",
+  });
+  assert.equal(result.language, "zh-CN");
+  assert.equal(result.updates["meta.name"], "华容道");
+  assert.equal(result.updates["rules.mechanicKind"], "sliding-blocks");
+  assert.match(result.reply, /华容道/);
+  // The preset alone is a complete, generatable design — one turn, not sixteen questions.
+  const spec = loop.applyUpdates(schema.emptyDesign(), result.updates);
+  assert.equal(fields.roadmap(spec).isComplete, true);
+});
+
+test("the stub's turn answers the current step, and says plainly when it learned nothing", () => {
+  const session = { lastNudge: "name", language: "en" };
+  const named = stubProvider.turn(schema.emptyDesign(), "Cloud Hopper", session);
+  assert.deepEqual(named.updates, { "meta.name": "Cloud Hopper" });
+  assert.match(named.reply, /Name/);
+  // A defaultable step is not silently overwritten by an unrelated message.
+  const nothing = stubProvider.turn(schema.emptyDesign(), "hmm", { lastNudge: "board", language: "en" });
+  assert.deepEqual(nothing.updates, {});
+  assert.match(nothing.reply, /didn't catch/i);
+  // "You choose" is the one case a default applies.
+  const decided = stubProvider.turn(schema.emptyDesign(), "你定吧", { lastNudge: "board", language: "zh-CN" });
+  assert.deepEqual(decided.updates, { "game.board": { layout: "grid", size: 9 } });
+  assert.match(decided.reply, /默认/);
+});
+
+test("stub wording follows the session language, and keeps the phrase key for a re-render", () => {
+  const zh = stubProvider.word({ type: "nudge", target: "name" }, { language: "zh-CN" });
+  assert.equal(zh.text, "我们来定一下名称吧。");
+  assert.deepEqual(zh.phrase, { key: "nudge", params: { fieldKey: "name" } });
+  assert.match(stubProvider.word({ type: "conclude-offer" }, { language: "zh-CN" }).text, /草稿/);
+  assert.match(stubProvider.word({ type: "reframe" }, { language: "en" }).text, /family-friendly/);
+});
+
+test("onError observes a failed live call, and the stub still answers the turn", async () => {
+  const seen = [];
+  const broken = {
+    name: "broken",
+    available: () => true,
+    extract: () => { throw new Error("down"); },
+    defaultFor: () => ({}),
+    word: () => { throw new Error("down"); },
+    turn: () => { throw new Error("down"); },
+  };
+  const guarded = withFallback(broken, { onError: (error, hook) => seen.push(hook) });
+  const result = await guarded.turn(schema.emptyDesign(), "我想做数独", { lastNudge: "name", language: "en" });
+  assert.deepEqual(seen, ["turn"]);
+  assert.equal(result.updates["meta.name"], "数独");
+});
+
+test("asking whether it knows a game answers and asks first — nothing is filled yet", () => {
+  const session = { lastNudge: "name", language: "zh-CN" };
+  const asked = stubProvider.turn(schema.emptyDesign(), "你知道华容道吗？", session);
+  assert.deepEqual(asked.updates, {}, "a question never becomes a field value");
+  assert.equal(asked.pendingGame, "sliding-blocks");
+  assert.match(asked.reply, /华容道/);
+  assert.match(asked.reply, /要做一个/);
+
+  // A follow-up question about it is answered from the pending game, still without filling fields.
+  const how = stubProvider.turn(schema.emptyDesign(), "它怎么玩？", { ...session, pendingGame: "sliding-blocks" });
+  assert.deepEqual(how.updates, {});
+  assert.match(how.reply, /玩法/);
+
+  // A yes fills the preset and clears the pending game.
+  const yes = stubProvider.turn(schema.emptyDesign(), "要", { ...session, pendingGame: "sliding-blocks" });
+  assert.equal(yes.updates["meta.name"], "华容道");
+  assert.equal(yes.updates["rules.mechanicKind"], "sliding-blocks");
+  assert.equal(yes.pendingGame, null);
+  const spec = loop.applyUpdates(schema.emptyDesign(), yes.updates);
+  assert.equal(fields.roadmap(spec).isComplete, true);
+});
+
+test("an explicit request fills the preset immediately (the user already decided)", () => {
+  const result = stubProvider.turn(schema.emptyDesign(), "我想做一个俄罗斯方块", { lastNudge: "name", language: "zh-CN" });
+  assert.equal(result.updates["rules.mechanicKind"], "falling-blocks");
+  assert.equal(result.pendingGame, null);
+});
+
+test("a general game question lists the known games instead of filling the checklist", () => {
+  const asked = stubProvider.turn(schema.emptyDesign(), "知道什么游戏", { lastNudge: "name", language: "zh-CN" });
+  assert.deepEqual(asked.updates, {}, "a question is never a field value");
+  assert.equal(asked.replyOnly, true);
+  assert.match(asked.reply, /华容道/);
+  assert.match(asked.reply, /俄罗斯方块/);
+  assert.match(asked.reply, /你想做哪一个/);
+
+  const en = stubProvider.turn(schema.emptyDesign(), "what games do you know?", { lastNudge: "name", language: "en" });
+  assert.deepEqual(en.updates, {});
+  assert.match(en.reply, /Sliding Blocks/);
+
+  // "You choose" at a defaultable step still applies the default (it is not a game question).
+  const decided = stubProvider.turn(schema.emptyDesign(), "随便什么都可以吗", { lastNudge: "board", language: "zh-CN" });
+  assert.deepEqual(decided.updates, { "game.board": { layout: "grid", size: 9 } });
+});
+
+test("a pending game accepts a loose yes (开始吧) and fills the preset", () => {
+  const result = stubProvider.turn(schema.emptyDesign(), "基本正确那开始吧", {
+    lastNudge: "name",
+    language: "zh-CN",
+    pendingGame: "sliding-blocks",
+  });
+  assert.equal(result.updates["meta.name"], "华容道");
+  assert.equal(result.updates["rules.mechanicKind"], "sliding-blocks");
+  assert.equal(result.pendingGame, null);
+});
+
+test("“就做这个华容道” is an explicit request and fills the preset directly", () => {
+  const result = stubProvider.turn(schema.emptyDesign(), "就做这个华容道", { lastNudge: "name", language: "zh-CN" });
+  assert.equal(result.updates["meta.name"], "华容道");
+  assert.equal(result.pendingGame, null);
+});
+
+test("a bug report is answered, never stored as a field value", () => {
+  const result = stubProvider.turn(schema.emptyDesign(), "移动有bug", { lastNudge: "name", language: "zh-CN" });
+  assert.deepEqual(result.updates, {});
+  assert.equal(result.replyOnly, true);
+  assert.match(result.reply, /操作、规则还是目标/);
+});
+

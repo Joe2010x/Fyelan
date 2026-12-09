@@ -33,6 +33,17 @@ test("a session starts in greet, and a greet event moves it to wait", () => {
   assert.equal(session.turnsSinceProgress, 0);
 });
 
+test("the session carries the page language and the localised greeting (presentation only)", () => {
+  const session = createSession({ spec: schema.emptyDesign(), language: "zh-CN", greeting: "欢迎" });
+  assert.equal(session.language, "zh-CN");
+  const { session: next, response } = step(session, { type: "greet" });
+  assert.equal(response.text, "欢迎");
+  assert.equal(next.phase, "wait");
+  // Without a greeting the persona's line stands in, so node callers are unchanged.
+  const plain = step(createSession({ spec: schema.emptyDesign() }), { type: "greet" });
+  assert.equal(plain.response.text, "Welcome — I'm your helper. Let's design a game together. What would you like to make?");
+});
+
 test("a happy path runs greet → complete → confirm → review → confirmed", () => {
   let session = createSession({ spec: schema.emptyDesign() });
   ({ session } = step(session, { type: "greet" }));
