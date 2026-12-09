@@ -723,6 +723,12 @@ export async function handleDesignLlm(request, env) {
         throw new Error("the model answered neither the extraction nor the speech call");
       }
 
+      // PoC tracing (D42): one compact line per turn, so `wrangler tail` shows what the model returned
+      // without dumping the whole spec into the Worker log. The page logs the full JSON.
+      console.log?.(
+        `[design-llm] turn: ${Object.keys(updates).length} update(s), ${Object.keys(sources).length} sourced, ${reply.length} reply chars`,
+      );
+
       return json({
         updates,
         sources,

@@ -142,6 +142,7 @@ function boot({
   const observers = [];
   const warns = [];
   const calls = [];
+  const logs = [];
 
   class FakeMutationObserver {
     constructor(callback) {
@@ -156,7 +157,7 @@ function boot({
   }
 
   const context = {
-    console: { warn: (...args) => warns.push(args.join(" ")), log: () => {}, error: () => {} },
+    console: { warn: (...args) => warns.push(args.join(" ")), log: (...args) => logs.push(args), error: () => {} },
     document: dom,
     Math,
     JSON,
@@ -212,7 +213,7 @@ function boot({
 
   vm.createContext(context);
   vm.runInContext(SOURCE, context, { filename: "promptplay-design.js" });
-  return { context, dom, byId, main, observers, warns, calls };
+  return { context, dom, byId, main, observers, warns, calls, logs };
 }
 
 async function flush() {
@@ -728,5 +729,84 @@ test("the review travels with the turn, so the voice can mention it", async () =
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+
+test("PoC tracing prints the design JSON to the console", async () => {
+  const page = boot();
+  await flush();
+  // The ready state is traced, so a demo can show the (empty) contract from the first second.
+  const ready = page.logs.find(([label]) => label === "[promptplay] ready");
+  assert.ok(ready, "the page traces its ready state");
+  assert.equal(ready[1].spec.meta.category, "solo");
+
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+
+  const turn = page.logs.find(([label]) => label === "[promptplay] turn");
+  assert.ok(turn, "a turn is traced");
+  const payload = turn[1];
+  assert.equal(payload.message, "做一个华容道");
+  assert.equal(payload.spec.rules.mechanicKind, "sliding-blocks", "the whole spec is printed");
+  assert.ok(payload.ledger && payload.ledger.fields, "the ledger travels with it");
+  assert.ok(Array.isArray(payload.review), "and the review");
+});
+
+test("a review finding can be repaired in one click, as the user's own edit", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 10, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  const fix = item.children.find((node) => /review-fix/.test(node.className));
+  assert.ok(fix, "the finding offers a repair");
+  assert.match(fix.textContent, /15/, "it names the number it will use");
+
+  fix.click();
+  await flush();
+
+  assert.equal(page.byId.get("design-review").hidden, true, "the finding is gone");
+  const traced = page.logs.find(([label]) => label === "[promptplay] review-fix");
+  assert.ok(traced, "the repair is traced");
+  assert.equal(traced[1].spec.rules.goal.target, 15);
+  assert.equal(traced[1].spec.rules.goal.perLevel, 3, "the rest of the numbers are untouched");
+});
+
+test("the win condition's numbers are edited beside its sentence", async () => {
+  const page = boot();
+  await flush();
+  const rows = page.byId.get("roadmap").children;
+  const winRow = rows[7]; // name, type, concept, mechanic, board, input, rules, winlose
+  winRow.children[0].click();
+
+  assert.equal(winRow.children[0].tagName, "INPUT");
+  const goalWrap = winRow.children[1];
+  assert.match(goalWrap.className, /roadmap-goal/);
+  assert.equal(goalWrap.children.length, 3, "target, per level, levels");
+
+  winRow.children[0].value = JSON.stringify({ win: "收集 10 个宝石", lose: "时间用完" });
+  const numbers = goalWrap.children.map((label) => label.children[0]);
+  numbers[0].value = "10";
+  numbers[1].value = "3";
+  numbers[2].value = "5";
+  winRow.children[2].click(); // Save
+  await flush();
+
+  const traced = page.logs.find(([label]) => label === "[promptplay] edit");
+  // (The object comes from the page's VM context, so compare its values, not its prototype.)
+  assert.equal(traced[1].spec.rules.goal.kind, "");
+  assert.equal(traced[1].spec.rules.goal.target, 10);
+  assert.equal(traced[1].spec.rules.goal.perLevel, 3);
+  assert.equal(traced[1].spec.rules.goal.levels, 5);
+  assert.equal(traced[1].spec.rules.win, "收集 10 个宝石");
+  // And the review immediately has something to say about it: 15 available, 10 needed.
+  assert.equal(page.byId.get("design-review").hidden, false);
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  assert.equal(item.children.length, 1, "the finding carries its repair button");
+  assert.match(item.children[0].className, /review-fix/);
 });
 

@@ -84,17 +84,28 @@ test("winning by score in a game that does not score", () => {
   assert.deepEqual(review.assess(scored).findings, []);
 });
 
-test("winning by surviving with no clock", () => {
-  assert.deepEqual(ids(review.assess(specWith({ kind: "survive" })).findings), ["surviveWithoutClock"]);
-  const timed = specWith({ kind: "survive" }, { "limits.matchSeconds": 300 });
+test("winning by surviving with no clock, or with nothing that can end the run", () => {
+  const noClock = specWith({ kind: "survive" }, { "rules.lose": "你的氧气用完" });
+  assert.deepEqual(ids(review.assess(noClock).findings), ["surviveWithoutClock"]);
+  const timed = specWith({ kind: "survive" }, { "rules.lose": "氧气用完", "limits.matchSeconds": 300 });
   assert.deepEqual(review.assess(timed).findings, []);
+
+  // Surviving is unwinnable if nothing can end the run — that is a bug, not a difficulty setting.
+  const endless = specWith({ kind: "survive" }, { "limits.matchSeconds": 300 });
+  assert.deepEqual(ids(review.assess(endless).findings), ["surviveWithoutLose"]);
 });
 
-test("winning by collecting on a board with nowhere to collect", () => {
+test("winning by collecting or clearing on a design with no board", () => {
   const nowhere = specWith({ kind: "collect", target: 3 }, { "game.board": { layout: "none", size: 0 } });
   assert.deepEqual(ids(review.assess(nowhere).findings), ["collectWithoutBoard"]);
   const board = specWith({ kind: "collect", target: 3 }, { "game.board": { layout: "grid", size: 9 } });
   assert.deepEqual(review.assess(board).findings, []);
+
+  // "clear the board" in a game that has no board is the same contradiction under another verb.
+  const clear = specWith({ kind: "clear", target: 5 }, { "game.board": { layout: "none", size: 0 } });
+  assert.deepEqual(ids(review.assess(clear).findings), ["clearWithoutBoard"]);
+  const clearOnBoard = specWith({ kind: "clear", target: 5 }, { "game.board": { layout: "grid", size: 9 } });
+  assert.deepEqual(review.assess(clearOnBoard).findings, []);
 });
 
 test("available() is levels × perLevel, or perLevel for one level", () => {

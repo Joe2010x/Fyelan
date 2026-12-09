@@ -139,6 +139,19 @@
    */
   let currentFindings = [];
 
+  /**
+   * The findings the page can repair deterministically (D43): the only thing wrong is a number, so the
+   * fix is arithmetic and is offered as a button. Clicking it is the *user's* decision (`source:
+   * "user"`), never something the agent does silently.
+   */
+  const REVIEW_FIXES = {
+    goalUnreachable: (finding) => ({ key: "pp.review.fix.lowerTo", updates: { "rules.goal.target": finding.available } }),
+    goalSlack: (finding) => ({ key: "pp.review.fix.requireAll", updates: { "rules.goal.target": finding.available } }),
+    goalNoNumber: (finding) => (finding.available > 0
+      ? { key: "pp.review.fix.useAll", updates: { "rules.goal.target": finding.available } }
+      : null),
+  };
+
   function renderReview() {
     const { findings } = review.assess(session.spec);
     if (!reviewEl) return findings;
@@ -147,11 +160,38 @@
       const li = doc.createElement("li");
       li.className = `review-item review-${finding.severity}`;
       li.textContent = fill(t(`pp.review.${finding.id}`), finding);
+      const repair = REVIEW_FIXES[finding.id] ? REVIEW_FIXES[finding.id](finding) : null;
+      if (repair) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-outline btn-sm review-fix";
+        button.textContent = fill(t(repair.key), finding);
+        button.addEventListener("click", () => applyReviewFix(repair.updates));
+        li.append(button);
+      }
       reviewEl.append(li);
     }
     reviewEl.hidden = findings.length === 0;
     if (reviewHeading) reviewHeading.hidden = findings.length === 0;
     return findings;
+  }
+
+  /** Apply a review's repair as the user's own edit — through the loop, so the validators still rule. */
+  async function applyReviewFix(updates) {
+    if (busy) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      const { session: next } = loop.step(session, { type: "utterance", updates, source: "user" });
+      session = next;
+      renderRoadmap();
+      scheduleSave();
+      announceReview();
+      trace("review-fix", { updates, spec: session.spec });
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
   }
 
   /**
@@ -228,6 +268,9 @@
     input.className = "roadmap-edit-input";
     input.value = editorText(field);
     input.setAttribute("aria-label", t(field.i18n));
+    // The win condition's numbers are edited beside its sentence: they are one decision, and the
+    // design review's arithmetic reads exactly these numbers (D41).
+    const goal = key === "winlose" ? goalEditor() : null;
     const save = doc.createElement("button");
     save.type = "button";
     save.className = "btn btn-primary btn-sm";
@@ -249,20 +292,62 @@
         return;
       }
       // A manual edit is the user's own decision, so the ledger records a confirmed value (D37).
+      if (goal) updates["rules.goal"] = goal.read();
       const result = loop.step(session, { type: "utterance", updates, source: "user" });
       session = result.session;
       unmountGame();
       renderRoadmap();
       scheduleSave();
       announceReview();
+      trace("edit", { updates, spec: session.spec, ledger: session.ledger });
       // A blocked value is reframed in the chat; a clean edit stays silent (the row says it all).
       if (result.response.type === "reframe") renderResponse(result.response);
     };
 
     save.addEventListener("click", apply);
     cancel.addEventListener("click", () => renderRoadmap());
-    row.replaceChildren(input, save, cancel, note);
+    const controls = goal ? [input, goal.wrap, save, cancel, note] : [input, save, cancel, note];
+    row.replaceChildren(...controls);
     if (input.focus) input.focus();
+  }
+
+  /**
+   * The three numbers behind the win condition, as a row of small inputs. They are edited with the
+   * sentence because they are the same decision: "collect 10 gems" is prose *and* arithmetic (D41).
+   */
+  function goalEditor() {
+    const current = (session.spec.rules && session.spec.rules.goal) || {};
+    const wrap = doc.createElement("span");
+    wrap.className = "roadmap-goal";
+    const inputs = {};
+    for (const entry of [
+      { key: "target", label: "pp.goal.target" },
+      { key: "perLevel", label: "pp.goal.perLevel" },
+      { key: "levels", label: "pp.goal.levels" },
+    ]) {
+      const label = doc.createElement("label");
+      label.className = "roadmap-goal-label";
+      label.textContent = t(entry.label);
+      const number = doc.createElement("input");
+      number.type = "number";
+      number.className = "roadmap-edit-input roadmap-goal-input";
+      number.value = String(current[entry.key] || 0);
+      label.append(number);
+      wrap.append(label);
+      inputs[entry.key] = number;
+    }
+    return {
+      wrap,
+      /** The goal the edit writes: the kind is preserved, the numbers come from the inputs. */
+      read() {
+        const numbers = {};
+        for (const [name, node] of Object.entries(inputs)) {
+          const value = Number(node.value);
+          numbers[name] = Number.isInteger(value) && value > 0 ? value : 0;
+        }
+        return { kind: current.kind || "", ...numbers };
+      },
+    };
   }
 
   /**
@@ -648,6 +733,21 @@
   // ---- the conversation ----
 
   /**
+   * PoC tracing (D42): the design JSON is printed to the console so a demo can show exactly what the
+   * agent produced and what the validators/ledger/review make of it. It is unconditional on purpose —
+   * this is a proof of concept, and a debug flag nobody remembers to add never helps — but it is one
+   * line per event, never a stream, and a console that cannot print never breaks the page.
+   */
+  function trace(label, payload) {
+    if (!win.console || typeof win.console.log !== "function") return;
+    try {
+      win.console.log(`[promptplay] ${label}`, payload);
+    } catch {
+      // a broken console is not a broken page
+    }
+  }
+
+  /**
    * One user turn: the message is echoed, the provider turns it into field updates + a reply, and
    * the loop decides every status. The language is detected from the message (a Chinese message in
    * an English page is answered in Chinese); the last 12 lines travel with the request as context.
@@ -670,6 +770,14 @@
       hideTyping();
       await applyTurn(result);
       announceReview();
+      trace("turn", {
+        message,
+        updates: result && result.updates,
+        reply: result && result.reply,
+        spec: session.spec,
+        ledger: session.ledger,
+        review: currentFindings,
+      });
     } catch {
       // withFallback already degrades a dead model; this only covers a page-level bug.
       hideTyping();
@@ -708,6 +816,15 @@
       scheduleSave();
       sayKey("pp.confirmGenerating");
       const generated = await generateGame(session.spec);
+      // The generated package's data (the engine is code, so it is not in this JSON — D25).
+      trace("generate", {
+        spec: session.spec,
+        ledger: session.ledger,
+        ok: Boolean(generated && generated.ok),
+        kind: generated && generated.kind,
+        manifest: generated && generated.manifest,
+        ui: generated && generated.ui,
+      });
       renderGenerated(generated);
     } finally {
       confirming = false;
@@ -732,6 +849,7 @@
       session = next;
       renderRoadmap();
       scheduleSave();
+      trace("accept", { fields: pending, spec: session.spec, ledger: session.ledger });
       await renderResponse(response);
     } finally {
       busy = false;
@@ -873,6 +991,7 @@
       if (restored) sayKey("pp.restored");
       // A restored design can already have findings; say so once, next to the list.
       announceReview();
+      trace("ready", { spec: session.spec, ledger: session.ledger, restored: Boolean(restored), review: currentFindings });
       // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
       // language switch must re-render both: watch <html lang> and redraw.
       if (win.MutationObserver) {

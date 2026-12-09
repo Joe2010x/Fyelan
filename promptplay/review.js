@@ -58,7 +58,7 @@
 
     // The win states a kind but no number: "collect" with no target is not a win condition.
     if (NUMERIC.has(kind) && target <= 0) {
-      findings.push({ id: "goalNoNumber", severity: WARN, fields: ["winlose"] });
+      findings.push({ id: "goalNoNumber", severity: WARN, fields: ["winlose"], available: total });
     }
 
     // A target larger than everything the design offers can never be reached.
@@ -99,6 +99,17 @@
     // `board` validator's business, not a contradiction — it is incomplete, not impossible.)
     if (kind === "collect" && board.layout === "none") {
       findings.push({ id: "collectWithoutBoard", severity: WARN, fields: ["winlose", "board"] });
+    }
+
+    // Clearing a board the design says does not exist.
+    if (kind === "clear" && board.layout === "none") {
+      findings.push({ id: "clearWithoutBoard", severity: WARN, fields: ["winlose", "board"] });
+    }
+
+    // Winning by surviving when nothing can end the run: with no lose condition, "survive" is
+    // unwinnable by definition, which is a design bug rather than a difficulty setting.
+    if (kind === "survive" && (typeof rules.lose !== "string" || rules.lose.trim() === "")) {
+      findings.push({ id: "surviveWithoutLose", severity: WARN, fields: ["winlose"] });
     }
 
     return {
