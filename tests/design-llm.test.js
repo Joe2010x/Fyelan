@@ -239,6 +239,9 @@ test("a turn is two calls: a JSON note-taker, then a plain-text voice", async ()
     assert.match(calls[0].messages[0].content, /华容道/);
     assert.match(calls[0].messages[0].content, /Value rules/);
     assert.match(calls[0].messages[0].content, /game\.type: always "single-player"/);
+    // The numbers behind the win condition are a legal write, but only from what the user said (D41).
+    assert.match(calls[0].messages[0].content, /rules\.goal/);
+    assert.match(calls[0].messages[0].content, /Never invent a number the user did not say/);
     // The user content is the structured context, including the message and the history.
     assert.match(calls[0].messages[1].content, /华容道/);
     assert.match(calls[0].messages[1].content, /history/);
@@ -302,6 +305,74 @@ test("a turn answers 503 only when both calls fail, so the client degrades as on
     );
     assert.equal(response.status, 503);
     assert.equal((await bodyJson(response)).error, "llm_unavailable");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("the numbers behind the win condition are normalised, never invented", async () => {
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({
+      updates: {
+        "rules.goal": { kind: "collect", target: "10", perLevel: 3.7, levels: 5 },
+        "rules.lose": "",
+      },
+    }),
+    speech: "ok",
+  });
+  try {
+    const body = await bodyJson(await handleDesignLlm(
+      post({ kind: "turn", message: "5 关每关 3 个，收集 10 个就赢", language: "zh-CN" }),
+      envWith({}),
+    ));
+    // Only whole positive numbers survive: a fractional count is not a number the user could have said.
+    assert.deepEqual(body.updates["rules.goal"], { kind: "collect", target: 10, perLevel: 0, levels: 5 });
+    assert.equal(body.sources["rules.goal"], "assistant");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("a goal with nothing in it is dropped rather than stored as noise", async () => {
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({ updates: { "rules.goal": { kind: "", target: 0, perLevel: 0, levels: 0 } } }),
+    speech: "ok",
+  });
+  try {
+    const body = await bodyJson(await handleDesignLlm(
+      post({ kind: "turn", message: "随便", language: "en" }),
+      envWith({}),
+    ));
+    assert.equal("rules.goal" in body.updates, false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("the design review reaches the voice as context, and stays out when there is nothing to say", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({ extract: '{"updates":{}}', speech: "ok", onCall: (body) => calls.push(body) });
+  const speechPrompt = () => calls
+    .filter((call) => !call.messages[0].content.includes("Output ONLY JSON"))
+    .map((call) => call.messages[0].content)[0];
+  try {
+    await handleDesignLlm(post({
+      kind: "turn",
+      message: "怎么样？",
+      language: "en",
+      review: [{ id: "goalUnreachable", severity: "block", target: 20, available: 15 }],
+    }), envWith({}));
+    const told = speechPrompt();
+    assert.match(told, /Internal design review/);
+    assert.match(told, /goalUnreachable/);
+    assert.match(told, /target=20/);
+    assert.match(told, /available=15/);
+    assert.match(told, /blocking/);
+
+    // Nothing found: no review line at all (the agent must not invent a concern).
+    calls.length = 0;
+    await handleDesignLlm(post({ kind: "turn", message: "怎么样？", language: "en", review: [] }), envWith({}));
+    assert.equal(/Internal design review/.test(speechPrompt()), false);
   } finally {
     global.fetch = originalFetch;
   }

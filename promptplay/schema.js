@@ -61,6 +61,9 @@
   // The mechanic kind is a label the generation layer reads (not a checklist field), so it is
   // writable by a preset/model but never affects a field's status.
   WRITABLE_PATHS["rules.mechanicKind"] = "string";
+  // The numbers behind the win condition (D41). Written as one object (it has no checklist field of
+  // its own), so a producer can never overwrite a neighbouring answer through it.
+  WRITABLE_PATHS["rules.goal"] = "object";
 
   /**
    * A fresh, structurally valid spec with only the *structural* defaults set. Decidable fields
@@ -94,6 +97,11 @@
         win: "",
         lose: "",
         scoring: { model: "", rules: "" },
+        // The *numbers* behind the win condition (D41). Optional and structured on purpose: a
+        // deterministic review cannot check "collect 10 gems across 5 levels" from prose. `kind` is
+        // what winning means mechanically; `target` how much of it is needed; `perLevel`/`levels`
+        // how much is available. All zero/empty = not stated, and the review stays quiet.
+        goal: { kind: "", target: 0, perLevel: 0, levels: 0 },
       },
       presentation: {
         intro: { screen: "", sound: "" },
@@ -208,6 +216,21 @@
       else {
         if (typeof rules.scoring.model !== "string") errors.push("rules.scoring.model: must be a string");
         if (typeof rules.scoring.rules !== "string") errors.push("rules.scoring.rules: must be a string");
+      }
+      // `rules.goal` is optional: a draft saved before it existed is still valid (D41), and a design
+      // that never stated its numbers is a design, not a broken file.
+      if (rules.goal !== undefined) {
+        if (!isObject(rules.goal)) errors.push("rules.goal: not an object");
+        else {
+          if (!["", "collect", "clear", "score", "survive"].includes(rules.goal.kind)) {
+            errors.push("rules.goal.kind: not a known goal");
+          }
+          for (const key of ["target", "perLevel", "levels"]) {
+            if (!Number.isInteger(rules.goal[key]) || rules.goal[key] < 0) {
+              errors.push(`rules.goal.${key}: integer >= 0`);
+            }
+          }
+        }
       }
     }
 

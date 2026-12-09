@@ -168,6 +168,7 @@ function writableLines() {
     lines.push(`- ${field.key}: ${field.writes.join(", ")} (${field.valueType})`);
   }
   lines.push(`- rules.mechanicKind (string, optional): ${MECHANIC_KINDS.join(" | ")}`);
+  lines.push(`- rules.goal (object, optional — the numbers behind the win condition): {kind, target, perLevel, levels}`);
   return lines.join("\n");
 }
 
@@ -249,6 +250,7 @@ export function buildTurnExtractPrompt({ message, language, detected, history, s
     `- presentation.intro / outro: {"screen":"default","sound":"default"}`,
     `- presentation.intro.sound / outro.sound: "default" | "custom" | "none"`,
     `- presentation.theme: "auto" or a short theme name`,
+    `- rules.goal (OPTIONAL — only when the user stated numbers): {"kind": "collect" | "clear" | "score" | "survive", "target": <integer>, "perLevel": <integer>, "levels": <integer>}. When the user states a win condition, also write it as a sentence in rules.win — the prose is what the player reads, the numbers are what the design means. Never invent a number the user did not say.`,
     `Remaining fields:`,
     remainingLines(remaining),
     `Extraction rules:`,
@@ -291,13 +293,32 @@ function changedLine(changed) {
 }
 
 /**
+ * The design review's findings as internal context (D41). They come from deterministic cross-field
+ * checks, so the voice is *told* about them instead of forming its own opinion: mention one once, in
+ * its own words, and ask whether the user intended it.
+ */
+function reviewLine(findings) {
+  const list = Array.isArray(findings) ? findings : [];
+  if (list.length === 0) return null;
+  const parts = list.map((finding) => {
+    const numbers = ["target", "available", "spare"]
+      .filter((key) => finding[key] != null)
+      .map((key) => `${key}=${finding[key]}`)
+      .join(" ");
+    return `${finding.id}${numbers ? ` (${numbers})` : ""}${finding.severity === "block" ? " — blocking" : ""}`;
+  });
+  return `Internal design review (deterministic, cross-field — never read it out as a list): ${parts.join("; ")}. If one of them matters, say it plainly in your own words, once, and ask whether that was intended.`;
+}
+
+/**
  * The speech call: the designer's voice. Plain text, a real prose budget, and a policy that puts
  * design collaboration first (explain, offer concrete directions, confirm what was written) instead
  * of filling a form. It still cannot change a field — the checklist decides, and the extraction call
  * already ran.
  */
-export function buildTurnSpeechPrompt({ message, language, detected, history, spec, remaining, changed, pendingGame }) {
+export function buildTurnSpeechPrompt({ message, language, detected, history, spec, remaining, changed, pendingGame, review }) {
   const replyLanguage = phrases.languageName(detected || language || "en");
+  const reviewContext = reviewLine(review);
   const system = [
     `You are ${persona.PERSONA.name}, an experienced game designer collaborating with the user on a simple, single-player, browser-hosted game.`,
     `Tone: ${persona.PERSONA.tone.join(", ")}. Reply in ${replyLanguage}.`,
@@ -305,6 +326,7 @@ export function buildTurnSpeechPrompt({ message, language, detected, history, sp
     catalogueLines(),
     `Recommend only games from this catalogue. If the user asks about another game, say plainly it is outside this simple single-player set and offer the closest one. Sliding Blocks and Falling Blocks generate a playable engine today; the others produce a design preset with the runnable baseline.`,
     `Internal context (never quote it verbatim): ${changedLine(changed)}.${pendingGame ? ` The user was asked whether to design ${pendingGame}.` : ""}`,
+    ...(reviewContext ? [reviewContext] : []),
     `Conversation policy:`,
     `1. Answer the user's message directly first, in your own words. If it asks about games or a specific game, answer it fully before anything else.`,
     `2. Act as a design partner, not a form: explain the trade-off, give a concrete example, and say why a decision matters when it does.`,
@@ -552,6 +574,23 @@ function normalizeUpdates(updates) {
         if (Number.isInteger(seconds) && seconds > 0 && seconds <= 86400) out[path] = seconds;
         break;
       }
+      case "rules.goal": {
+        // The numbers behind the win condition (D41). Only integers the user could have said survive;
+        // a goal with neither a kind nor a number is dropped rather than stored as noise.
+        const goal = value && typeof value === "object" ? value : {};
+        const count = (raw) => {
+          const parsed = Number(raw);
+          return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+        };
+        const clean = {
+          kind: ["collect", "clear", "score", "survive"].includes(goal.kind) ? goal.kind : "",
+          target: count(goal.target),
+          perLevel: count(goal.perLevel),
+          levels: count(goal.levels),
+        };
+        if (clean.kind || clean.target || clean.perLevel || clean.levels) out[path] = clean;
+        break;
+      }
       default:
         out[path] = value;
     }
@@ -666,6 +705,9 @@ export async function handleDesignLlm(request, env) {
           remaining: body?.remaining,
           changed: Object.keys(updates),
           pendingGame: body?.pendingGame,
+          // The page's deterministic design review (D41): the voice mentions a finding rather than
+          // inventing its own opinion about the balance.
+          review: body?.review,
         });
         const content = await callModel(env, { system, user, temperature: 0.7, maxTokens: 700 });
         reply = parseSpeech(content);

@@ -308,6 +308,8 @@
           pendingGame: session && session.pendingGame,
           history: (session && session.history) || [],
           remaining: (session && session.remaining) || [],
+          // The design review's findings (D41), so the voice can mention one instead of ignoring it.
+          review: (session && session.review) || [],
         });
         return {
           updates: result.updates || {},

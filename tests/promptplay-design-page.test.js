@@ -204,6 +204,7 @@ function boot({
   context.FyelanPromptPlayKnowledge = knowledge;
   context.FyelanPromptPlayLedger = ledgerModule;
   context.FyelanPromptPlayPlanner = require("../promptplay/planner.js");
+  context.FyelanPromptPlayReview = require("../promptplay/review.js");
   context.FyelanPromptPlayLoop = loop;
   context.FyelanPromptPlayLlm = llm;
   context.FyelanPromptPlayGenerate = generate;
@@ -653,5 +654,79 @@ test("a draft endpoint that is down never takes the design page with it", async 
   page.byId.get("send").click();
   await flush();
   assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
+});
+
+
+test("the design review shows an impossible win condition, and never blocks the gate", async () => {
+  // The user's own example, made impossible: 5 levels × 3 gems = 15 available, but 20 needed.
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const list = page.byId.get("design-review");
+  assert.equal(list.hidden, false, "the review is shown");
+  assert.equal(list.children.length, 1);
+  assert.match(list.children[0].textContent, /impossible/i);
+  assert.match(list.children[0].textContent, /15/, "it names the arithmetic");
+  assert.match(list.children[0].className, /review-block/);
+  assert.ok(
+    chatTexts(page).some((text) => /worth a look/.test(text)),
+    `the agent mentions it once: ${chatTexts(page).join(" | ")}`,
+  );
+
+  // Advice, not a gate: the review changes nothing about what may be confirmed (D37 still decides).
+  page.byId.get("accept-proposals").click();
+  await flush();
+  assert.equal(page.byId.get("confirm").disabled, false, "a reviewing design can still be generated");
+});
+
+test("a design whose win condition is slack is flagged, with the numbers", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 10, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  assert.match(item.textContent, /15/);
+  assert.match(item.textContent, /10/);
+  assert.match(item.textContent, /miss 5/, "it says how many can be missed");
+});
+
+test("a design with no numbers gets no review at all", async () => {
+  const page = boot();
+  await flush();
+  assert.equal(page.byId.get("design-review").hidden, true);
+  assert.equal(page.byId.get("design-review").children.length, 0);
+  assert.equal(chatTexts(page).some((text) => /worth a look/.test(text)), false);
+});
+
+test("the review travels with the turn, so the voice can mention it", async () => {
+  const originalFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ updates: {}, reply: "Noted." }) };
+  };
+  try {
+    const spec = schema.sampleDesign();
+    spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+    const page = boot({
+      probeBody: { available: true, reason: "ok" },
+      restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" },
+    });
+    await flush();
+    page.byId.get("user-input").value = "怎么样？";
+    page.byId.get("send").click();
+    await flush();
+
+    const turn = calls.find((call) => call.body && call.body.kind === "turn");
+    assert.ok(turn, "the live provider ran a turn");
+    assert.ok(Array.isArray(turn.body.review) && turn.body.review.length > 0, "the findings travel");
+    assert.equal(turn.body.review[0].id, "goalUnreachable");
+  } finally {
+    global.fetch = originalFetch;
+  }
 });
 

@@ -25,15 +25,18 @@
   const loop = win.FyelanPromptPlayLoop;
   const ledger = win.FyelanPromptPlayLedger;
   const planner = win.FyelanPromptPlayPlanner;
+  const review = win.FyelanPromptPlayReview;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const generate = win.FyelanPromptPlayGenerate;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !ledger || !planner || !llm || !generate) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !llm || !generate) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
   const progressEl = doc.getElementById("roadmap-progress");
+  const reviewEl = doc.getElementById("design-review");
+  const reviewHeading = doc.getElementById("design-review-heading");
   const confirmBtn = doc.getElementById("confirm");
   const acceptBtn = doc.getElementById("accept-proposals");
   const saveBtn = doc.getElementById("save-draft");
@@ -129,6 +132,40 @@
     renderChat();
   }
 
+  /**
+   * The design review (D41): the cross-field findings, rendered under the checklist. It is advice,
+   * never a blocker — the confirm gate is unchanged — and it stays silent until the design states the
+   * numbers it needs (`rules.goal`), so a game with no arithmetic gets no lecture.
+   */
+  let currentFindings = [];
+
+  function renderReview() {
+    const { findings } = review.assess(session.spec);
+    if (!reviewEl) return findings;
+    reviewEl.replaceChildren();
+    for (const finding of findings) {
+      const li = doc.createElement("li");
+      li.className = `review-item review-${finding.severity}`;
+      li.textContent = fill(t(`pp.review.${finding.id}`), finding);
+      reviewEl.append(li);
+    }
+    reviewEl.hidden = findings.length === 0;
+    if (reviewHeading) reviewHeading.hidden = findings.length === 0;
+    return findings;
+  }
+
+  /**
+   * Say one line when the review finds something new — once per distinct set, never on every turn, so
+   * the list can stay visible without becoming a nag.
+   */
+  let lastReviewKey = "";
+  function announceReview() {
+    const key = currentFindings.map((finding) => finding.id).join("|");
+    if (key === lastReviewKey) return;
+    lastReviewKey = key;
+    if (currentFindings.length > 0) sayKey("pp.review.attention", { count: currentFindings.length });
+  }
+
   function renderRoadmap() {
     const rm = fields.roadmap(session.spec);
     roadmapEl.replaceChildren();
@@ -174,6 +211,7 @@
       acceptBtn.textContent = `${t("pp.acceptProposals")} (${pending.length})`;
       acceptBtn.title = pending.map((key) => FIELD_LABELS[key] || key).join(", ");
     }
+    currentFindings = renderReview();
     return rm;
   }
 
@@ -216,6 +254,7 @@
       unmountGame();
       renderRoadmap();
       scheduleSave();
+      announceReview();
       // A blocked value is reframed in the chat; a clean edit stays silent (the row says it all).
       if (result.response.type === "reframe") renderResponse(result.response);
     };
@@ -626,10 +665,11 @@
     try {
       const detected = phrases ? phrases.detect(message, lang()) : lang();
       session = { ...session, detected, language: phrases ? phrases.locale(detected) : detected };
-      session = { ...session, history: history.slice(-12), remaining: remainingFields() };
+      session = { ...session, history: history.slice(-12), remaining: remainingFields(), review: currentFindings };
       const result = await provider.turn(session.spec, message, session);
       hideTyping();
       await applyTurn(result);
+      announceReview();
     } catch {
       // withFallback already degrades a dead model; this only covers a page-level bug.
       hideTyping();
@@ -831,6 +871,8 @@
       renderRoadmap();
       await renderResponse(response);
       if (restored) sayKey("pp.restored");
+      // A restored design can already have findings; say so once, next to the list.
+      announceReview();
       // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
       // language switch must re-render both: watch <html lang> and redraw.
       if (win.MutationObserver) {

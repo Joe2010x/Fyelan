@@ -2110,6 +2110,17 @@ img {
   color: var(--muted, #6b7280);
 }
 
+/* The design review (D41): advice under the checklist, never a blocker. */
+.design-review {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.review-item { margin: 0.3rem 0; }
+.review-warn { color: #92400e; }
+.review-block { color: #b91c1c; font-weight: 600; }
+
 @media (max-width: 720px) {
   .design-layout {
     grid-template-columns: 1fr;
