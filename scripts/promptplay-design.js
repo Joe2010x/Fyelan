@@ -3,7 +3,8 @@
  *
  * The model is a swappable provider (promptplay/llm.js), not a fixed stub. The two points where a
  * model plugs in are:
- *   - a conversational turn — a user message → field updates **and** a spoken reply;
+ *   - a conversational turn — a user message → field updates **and** a spoken reply (the Worker
+ *     answers it with two calls, a JSON note-taker then a plain-text voice, D35);
  *   - wording — a loop response → natural language (when a turn has no reply of its own).
  * The live provider is chosen by asking the Worker (GET /api/design/llm) whether a model is
  * available for this signed-in session; the key never reaches the browser (D23). Without one the
@@ -22,16 +23,23 @@
   const schema = win.FyelanPromptPlaySchema;
   const fields = win.FyelanPromptPlayFields;
   const loop = win.FyelanPromptPlayLoop;
+  const ledger = win.FyelanPromptPlayLedger;
+  const planner = win.FyelanPromptPlayPlanner;
+  const review = win.FyelanPromptPlayReview;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const generate = win.FyelanPromptPlayGenerate;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !llm || !generate) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !llm || !generate) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
   const progressEl = doc.getElementById("roadmap-progress");
+  const reviewEl = doc.getElementById("design-review");
+  const reviewHeading = doc.getElementById("design-review-heading");
   const confirmBtn = doc.getElementById("confirm");
+  const acceptBtn = doc.getElementById("accept-proposals");
+  const saveBtn = doc.getElementById("save-draft");
   const input = doc.getElementById("user-input");
   const sendBtn = doc.getElementById("send");
   const decidesBtn = doc.getElementById("spark-decides");
@@ -64,6 +72,7 @@
 
   let session = loop.createSession({
     spec: schema.emptyDesign(),
+    ledger: ledger.create(),
     language: lang(),
     greeting: t("pp.greeting"),
   });
@@ -123,13 +132,92 @@
     renderChat();
   }
 
+  /**
+   * The design review (D41): the cross-field findings, rendered under the checklist. It is advice,
+   * never a blocker — the confirm gate is unchanged — and it stays silent until the design states the
+   * numbers it needs (`rules.goal`), so a game with no arithmetic gets no lecture.
+   */
+  let currentFindings = [];
+
+  /**
+   * The findings the page can repair deterministically (D43): the only thing wrong is a number, so the
+   * fix is arithmetic and is offered as a button. Clicking it is the *user's* decision (`source:
+   * "user"`), never something the agent does silently.
+   */
+  const REVIEW_FIXES = {
+    goalUnreachable: (finding) => ({ key: "pp.review.fix.lowerTo", updates: { "rules.goal.target": finding.available } }),
+    goalSlack: (finding) => ({ key: "pp.review.fix.requireAll", updates: { "rules.goal.target": finding.available } }),
+    goalNoNumber: (finding) => (finding.available > 0
+      ? { key: "pp.review.fix.useAll", updates: { "rules.goal.target": finding.available } }
+      : null),
+  };
+
+  function renderReview() {
+    const { findings } = review.assess(session.spec);
+    if (!reviewEl) return findings;
+    reviewEl.replaceChildren();
+    for (const finding of findings) {
+      const li = doc.createElement("li");
+      li.className = `review-item review-${finding.severity}`;
+      li.textContent = fill(t(`pp.review.${finding.id}`), finding);
+      const repair = REVIEW_FIXES[finding.id] ? REVIEW_FIXES[finding.id](finding) : null;
+      if (repair) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-outline btn-sm review-fix";
+        button.textContent = fill(t(repair.key), finding);
+        button.addEventListener("click", () => applyReviewFix(repair.updates));
+        li.append(button);
+      }
+      reviewEl.append(li);
+    }
+    reviewEl.hidden = findings.length === 0;
+    if (reviewHeading) reviewHeading.hidden = findings.length === 0;
+    return findings;
+  }
+
+  /** Apply a review's repair as the user's own edit — through the loop, so the validators still rule. */
+  async function applyReviewFix(updates) {
+    if (busy) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      const { session: next } = loop.step(session, { type: "utterance", updates, source: "user" });
+      session = next;
+      renderRoadmap();
+      scheduleSave();
+      announceReview();
+      trace("review-fix", { updates, spec: session.spec });
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /**
+   * Say one line when the review finds something new — once per distinct set, never on every turn, so
+   * the list can stay visible without becoming a nag.
+   */
+  let lastReviewKey = "";
+  function announceReview() {
+    const key = currentFindings.map((finding) => finding.id).join("|");
+    if (key === lastReviewKey) return;
+    lastReviewKey = key;
+    if (currentFindings.length > 0) sayKey("pp.review.attention", { count: currentFindings.length });
+  }
+
   function renderRoadmap() {
     const rm = fields.roadmap(session.spec);
     roadmapEl.replaceChildren();
     for (const { key, i18n: keyI18n } of schema.FIELD_KEYS) {
       const { status, reason } = rm.fields[key];
+      // The validators say whether the content is valid; the ledger says whether the *user* decided
+      // it. A green field the agent proposed is shown as such, so "done" never silently means "the
+      // model decided this for you" (D37).
+      const decision = ledger.stateOf(session.ledger, rm, key);
+      const proposed = decision === ledger.PROPOSED;
       const li = doc.createElement("li");
-      li.className = `roadmap-item roadmap-${status}`;
+      li.className = `roadmap-item roadmap-${status}${proposed ? " roadmap-proposed" : ""}`;
       const label = doc.createElement("button");
       label.type = "button";
       label.className = "roadmap-label";
@@ -142,7 +230,7 @@
       label.addEventListener("click", () => startEdit(key, li));
       const statusLabel = doc.createElement("span");
       statusLabel.className = "roadmap-status";
-      statusLabel.textContent = t(`pp.status.${status}`);
+      statusLabel.textContent = proposed ? t("pp.status.proposed") : t(`pp.status.${status}`);
       li.append(label, statusLabel);
       if (reason) {
         const note = doc.createElement("span");
@@ -152,8 +240,18 @@
       }
       roadmapEl.append(li);
     }
+    const pending = ledger.proposedKeys(session.ledger, rm);
     progressEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length} ${t("pp.status.green")}`;
-    confirmBtn.disabled = !rm.isComplete || busy || Boolean(mountedGame);
+    // The confirm gate has two halves (D37): the checklist must be complete *and* nothing may still
+    // be the agent's proposal. Both are visible: the badge says which, the button says how many.
+    confirmBtn.disabled = !rm.isComplete || pending.length > 0 || busy || Boolean(mountedGame);
+    if (acceptBtn) {
+      acceptBtn.hidden = pending.length === 0;
+      acceptBtn.disabled = busy || pending.length === 0;
+      acceptBtn.textContent = `${t("pp.acceptProposals")} (${pending.length})`;
+      acceptBtn.title = pending.map((key) => FIELD_LABELS[key] || key).join(", ");
+    }
+    currentFindings = renderReview();
     return rm;
   }
 
@@ -170,6 +268,9 @@
     input.className = "roadmap-edit-input";
     input.value = editorText(field);
     input.setAttribute("aria-label", t(field.i18n));
+    // The win condition's numbers are edited beside its sentence: they are one decision, and the
+    // design review's arithmetic reads exactly these numbers (D41).
+    const goal = key === "winlose" ? goalEditor() : null;
     const save = doc.createElement("button");
     save.type = "button";
     save.className = "btn btn-primary btn-sm";
@@ -190,26 +291,82 @@
         row.append(note);
         return;
       }
-      const result = loop.step(session, { type: "utterance", updates });
+      // A manual edit is the user's own decision, so the ledger records a confirmed value (D37).
+      if (goal) updates["rules.goal"] = goal.read();
+      const result = loop.step(session, { type: "utterance", updates, source: "user" });
       session = result.session;
       unmountGame();
       renderRoadmap();
+      scheduleSave();
+      announceReview();
+      trace("edit", { updates, spec: session.spec, ledger: session.ledger });
       // A blocked value is reframed in the chat; a clean edit stays silent (the row says it all).
       if (result.response.type === "reframe") renderResponse(result.response);
     };
 
     save.addEventListener("click", apply);
     cancel.addEventListener("click", () => renderRoadmap());
-    row.replaceChildren(input, save, cancel, note);
+    const controls = goal ? [input, goal.wrap, save, cancel, note] : [input, save, cancel, note];
+    row.replaceChildren(...controls);
     if (input.focus) input.focus();
   }
 
-  /** The fields still not green, as the model sees them (labels localised for the conversation). */
+  /**
+   * The three numbers behind the win condition, as a row of small inputs. They are edited with the
+   * sentence because they are the same decision: "collect 10 gems" is prose *and* arithmetic (D41).
+   */
+  function goalEditor() {
+    const current = (session.spec.rules && session.spec.rules.goal) || {};
+    const wrap = doc.createElement("span");
+    wrap.className = "roadmap-goal";
+    const inputs = {};
+    for (const entry of [
+      { key: "target", label: "pp.goal.target" },
+      { key: "perLevel", label: "pp.goal.perLevel" },
+      { key: "levels", label: "pp.goal.levels" },
+    ]) {
+      const label = doc.createElement("label");
+      label.className = "roadmap-goal-label";
+      label.textContent = t(entry.label);
+      const number = doc.createElement("input");
+      number.type = "number";
+      number.className = "roadmap-edit-input roadmap-goal-input";
+      number.value = String(current[entry.key] || 0);
+      label.append(number);
+      wrap.append(label);
+      inputs[entry.key] = number;
+    }
+    return {
+      wrap,
+      /** The goal the edit writes: the kind is preserved, the numbers come from the inputs. */
+      read() {
+        const numbers = {};
+        for (const [name, node] of Object.entries(inputs)) {
+          const value = Number(node.value);
+          numbers[name] = Number.isInteger(value) && value > 0 ? value : 0;
+        }
+        return { kind: current.kind || "", ...numbers };
+      },
+    };
+  }
+
+  /**
+   * The fields still not green, as the model sees them (labels localised for the conversation).
+   *
+   * They are listed in *design* order (promptplay/planner.js), not checklist order: the model reads
+   * the list top-down, so a checklist order would tell it "ask for the name first" — the very
+   * form-filling habit the deterministic path just stopped having (D39).
+   */
   function remainingFields() {
     const rm = fields.roadmap(session.spec);
     const language = session.language || lang();
+    const rank = (key) => {
+      const index = planner.ORDER.indexOf(key);
+      return index === -1 ? planner.ORDER.length : index;
+    };
     return schema.FIELD_KEYS
       .filter((field) => rm.fields[field.key].status !== fields.GREEN)
+      .sort((a, b) => rank(a.key) - rank(b.key))
       .map((field) => ({
         key: field.key,
         label: phrases ? phrases.fieldLabel(language, field.key) : FIELD_LABELS[field.key],
@@ -266,12 +423,21 @@
    * reply — a blocked topic is never repeated by the UI.
    */
   async function applyTurn(result) {
-    const { session: next, response } = loop.step(session, { type: "utterance", updates: (result && result.updates) || {} });
+    const { session: next, response } = loop.step(session, {
+      type: "utterance",
+      updates: (result && result.updates) || {},
+      // Provenance: the endpoint says which values it filled from a catalogue preset, so the ledger
+      // can keep them as proposals rather than as the user's decisions (D37). `source` is the
+      // fallback for callers that wrote the values themselves (an inline edit, "Spark decides").
+      sources: result && result.sources,
+      source: result && result.source,
+    });
     session = next;
     // A game the user asked about but did not (yet) ask to build stays pending, so a later "yes"
     // fills its preset instead of re-asking. A preset that was applied clears it.
     if (result && result.pendingGame !== undefined) session = { ...session, pendingGame: result.pendingGame };
     renderRoadmap();
+    scheduleSave();
     const reply = result && typeof result.reply === "string" && result.reply.trim()
       ? { text: result.reply.trim() }
       : null;
@@ -287,7 +453,8 @@
       // its ack is short and the nudge is what moves the design on).
       const awaitingAnswer = typeof result.pendingGame === "string" || result.replyOnly === true;
       const live = provider && provider.name === "http";
-      const important = ["confirm-offer", "not-ready", "conclude-offer", "review-fail"].includes(response.type);
+      const important = ["confirm-offer", "not-ready", "conclude-offer", "review-fail", "review-needed", "accepted"]
+        .includes(response.type);
       const nudgeRepeats = (response.type === "nudge" || response.type === "re-nudge") &&
         mentionsField(reply.text, response.target);
       if (!awaitingAnswer && (important || (!live && !nudgeRepeats))) await renderResponse(response);
@@ -566,6 +733,21 @@
   // ---- the conversation ----
 
   /**
+   * PoC tracing (D42): the design JSON is printed to the console so a demo can show exactly what the
+   * agent produced and what the validators/ledger/review make of it. It is unconditional on purpose —
+   * this is a proof of concept, and a debug flag nobody remembers to add never helps — but it is one
+   * line per event, never a stream, and a console that cannot print never breaks the page.
+   */
+  function trace(label, payload) {
+    if (!win.console || typeof win.console.log !== "function") return;
+    try {
+      win.console.log(`[promptplay] ${label}`, payload);
+    } catch {
+      // a broken console is not a broken page
+    }
+  }
+
+  /**
    * One user turn: the message is echoed, the provider turns it into field updates + a reply, and
    * the loop decides every status. The language is detected from the message (a Chinese message in
    * an English page is answered in Chinese); the last 12 lines travel with the request as context.
@@ -583,10 +765,19 @@
     try {
       const detected = phrases ? phrases.detect(message, lang()) : lang();
       session = { ...session, detected, language: phrases ? phrases.locale(detected) : detected };
-      session = { ...session, history: history.slice(-12), remaining: remainingFields() };
+      session = { ...session, history: history.slice(-12), remaining: remainingFields(), review: currentFindings };
       const result = await provider.turn(session.spec, message, session);
       hideTyping();
       await applyTurn(result);
+      announceReview();
+      trace("turn", {
+        message,
+        updates: result && result.updates,
+        reply: result && result.reply,
+        spec: session.spec,
+        ledger: session.ledger,
+        review: currentFindings,
+      });
     } catch {
       // withFallback already degrades a dead model; this only covers a page-level bug.
       hideTyping();
@@ -622,11 +813,67 @@
         await renderResponse(reviewed.response);
         return;
       }
+      scheduleSave();
       sayKey("pp.confirmGenerating");
       const generated = await generateGame(session.spec);
+      // The generated package's data (the engine is code, so it is not in this JSON — D25).
+      trace("generate", {
+        spec: session.spec,
+        ledger: session.ledger,
+        ok: Boolean(generated && generated.ok),
+        kind: generated && generated.kind,
+        manifest: generated && generated.manifest,
+        ui: generated && generated.ui,
+      });
       renderGenerated(generated);
     } finally {
       confirming = false;
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /**
+   * Accept the agent's proposals (D37). The user saying "yes, those are mine" is the only thing that
+   * turns a proposed gate field into a decision — not the model, and not a guess from the chat text.
+   */
+  async function acceptProposals() {
+    if (busy) return;
+    const rm = fields.roadmap(session.spec);
+    const pending = ledger.proposedKeys(session.ledger, rm);
+    if (pending.length === 0) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      const { session: next, response } = loop.step(session, { type: "accept", keys: pending });
+      session = next;
+      renderRoadmap();
+      scheduleSave();
+      trace("accept", { fields: pending, spec: session.spec, ledger: session.ledger });
+      await renderResponse(response);
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /**
+   * Save the draft and end this sitting. The design is already saved on every turn (D38), so this
+   * only makes the hand-off explicit — and the "draft saved" line it produces is true.
+   */
+  async function saveAndFinish() {
+    if (busy) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      // Only claim a saved draft when the server actually has it.
+      const saved = await saveNow();
+      const { session: next, response } = loop.step(session, { type: "conclude" });
+      session = next;
+      renderRoadmap();
+      if (saved) await renderResponse(response);
+      else sayKey("pp.saveFailed");
+    } finally {
       busy = false;
       renderRoadmap();
     }
@@ -648,10 +895,70 @@
       const updates = provider.defaultFor(target);
       const reply = phrases ? phrases.text(session.language || lang(), "default", { fieldKey: target }) : "";
       hideTyping();
-      await applyTurn({ updates, reply });
+      // "Spark decides" is the user delegating a choice, so the value is theirs (D37).
+      await applyTurn({ updates, reply, source: "default" });
     } finally {
       busy = false;
       renderRoadmap();
+    }
+  }
+
+  // ── persistence (D38) ───────────────────────────────────────────────────────────────────────────
+  // The design used to live only in this page's memory: a refresh threw it away, and the "draft
+  // saved" line was a claim with nothing behind it. It is now saved on the server (one draft per
+  // signed-in user) after every turn, debounced — and restored on load, so a design survives a
+  // refresh, a tab close and a different device.
+
+  let saveTimer = null;
+  let saveChain = Promise.resolve();
+
+  /** What is persisted: the design, who decided what, and where the conversation had got to. */
+  function snapshot() {
+    return {
+      spec: session.spec,
+      ledger: session.ledger,
+      phase: session.phase,
+      language: session.language || lang(),
+    };
+  }
+
+  /** Debounced save: a burst of edits becomes one request, and a failure is silent (offline-first). */
+  function scheduleSave() {
+    if (saveTimer) win.clearTimeout(saveTimer);
+    saveTimer = win.setTimeout(() => {
+      saveTimer = null;
+      saveNow();
+    }, 600);
+  }
+
+  /** Saves are serialised so two PUTs can never land out of order. */
+  function saveNow() {
+    saveChain = saveChain
+      .then(() => fetch("/api/design/session", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(snapshot()),
+      }))
+      .then((response) => response && response.ok)
+      .catch(() => false);
+    return saveChain;
+  }
+
+  /** The saved draft for this user, or null (a guest, nothing saved, or the endpoint is down). */
+  async function restore() {
+    try {
+      const response = await fetch("/api/design/session", { credentials: "same-origin" });
+      if (!response || !response.ok) return null;
+      const body = await response.json();
+      const design = body && body.design;
+      // A draft that does not match the contract is ignored rather than trusted: the validators and
+      // the loop would reject it anyway, and a half-restored session is worse than a fresh one.
+      if (!design || typeof design !== "object") return null;
+      if (!schema.validateShape(design.spec).ok) return null;
+      return design;
+    } catch {
+      return null;
     }
   }
 
@@ -661,14 +968,30 @@
   });
   decidesBtn.addEventListener("click", sparkDecides);
   confirmBtn.addEventListener("click", confirmDesign);
+  if (acceptBtn) acceptBtn.addEventListener("click", acceptProposals);
+  if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());
 
   async function init() {
     try {
+      // Restore before the greeting: a returning user should see their design, not an empty list.
+      const restored = await restore();
+      if (restored) {
+        session = loop.createSession({
+          spec: restored.spec,
+          ledger: restored.ledger,
+          language: restored.language || lang(),
+          greeting: t("pp.greeting"),
+        });
+      }
       const { session: greeted, response } = loop.step(session, { type: "greet" });
       session = greeted;
       renderRoadmap();
       await renderResponse(response);
+      if (restored) sayKey("pp.restored");
+      // A restored design can already have findings; say so once, next to the list.
+      announceReview();
+      trace("ready", { spec: session.spec, ledger: session.ledger, restored: Boolean(restored), review: currentFindings });
       // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
       // language switch must re-render both: watch <html lang> and redraw.
       if (win.MutationObserver) {

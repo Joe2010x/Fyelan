@@ -2,6 +2,7 @@ import { createAuth } from "./auth.js";
 import { handleProfile } from "./profile.js";
 import { handleDesignLlm } from "./design-llm.js";
 import { handleDesignGenerate } from "./design-generate.js";
+import { handleDesignSession } from "./design-session.js";
 
 export default {
   async fetch(request, env) {
@@ -35,6 +36,12 @@ export default {
     // to the stub) on any failure — the key never reaches the browser (D23).
     if (url.pathname === "/api/design/llm") {
       return handleDesignLlm(request, env);
+    }
+
+    // The design draft (D38): the page saves after every turn and restores on load, so a design
+    // survives a refresh. One draft per signed-in user; a guest gets 401 and the page stays usable.
+    if (url.pathname === "/api/design/session") {
+      return handleDesignSession(request, env);
     }
 
     // The generation endpoint (D25): a confirmed design → a game package (promptplay/generate.js).

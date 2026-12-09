@@ -93,9 +93,29 @@
     }
 
     /**
-     * The config the generic engine bakes into its state at `createState` (D6: the pure verbs read
-     * only their `state`, never a closure over the clock or a global). `maxSeconds` comes from the
-     * spec's pacing; `scoring` from the spec's scoring model; `seeded` from the spec's randomness.
+     * The win condition an engine can actually honour (D44): the design's numbers, reduced to the one
+     * thing a mechanic can act on. Anything ambiguous is left out — an engine that invented a win rule
+     * would be deciding for the user, which is the failure the whole design avoids.
+     *
+     *   - `score`   → reach N points (any engine that keeps a score)
+     *   - `collect` → reach N collected things (the generic baseline counts its taps/hits as the
+     *                 collected things; a falling-blocks board has nothing to collect, so it is not
+     *                 guessed there)
+     *   - `clear`   → clear N rows (the falling-blocks mechanic)
+     *   - `survive` → the clock running out *is* the win (no target needed)
+     */
+    function goalOf(spec) {
+      const goal = isObject(spec.rules && spec.rules.goal) ? spec.rules.goal : {};
+      const kind = ["collect", "clear", "score", "survive"].includes(goal.kind) ? goal.kind : "";
+      const target = Number.isInteger(goal.target) && goal.target > 0 ? goal.target : 0;
+      return { kind, target };
+    }
+
+    /**
+     * The config an engine bakes into its state at `createState` (D6: the pure verbs read only their
+     * `state`, never a closure over the clock or a global). `maxSeconds` comes from the spec's pacing;
+     * `scoring` from the spec's scoring model; `seeded` from the spec's randomness; `goal` from the
+     * win condition's numbers (D44).
      */
     function engineConfig(spec) {
       const matchSeconds = Number(spec.limits && spec.limits.matchSeconds) || 0;
@@ -107,6 +127,7 @@
         maxSeconds: matchSeconds > 0 ? matchSeconds : 60, // a match is always bounded (D7)
         scoringModel,
         seeded,
+        goal: goalOf(spec),
       };
     }
 
@@ -139,6 +160,10 @@
           maxSeconds: config.maxSeconds,
           scoringModel: config.scoringModel,
           seeded: config.seeded,
+          // The win condition (D44): the run can end *won* before the clock does.
+          goalKind: config.goal.kind,
+          target: config.goal.target,
+          won: false,
           endedAt: null,
         };
       }
@@ -148,10 +173,26 @@
         return { ...state, phase: "running" };
       }
 
+      /**
+       * Has the stated, unambiguous target been reached? `time` scoring is excluded: a lower number is
+       * better there, so "reach N" would invert the meaning instead of honouring it.
+       */
+      function targetReached(state) {
+        if (state.target <= 0 || state.scoringModel === "time") return false;
+        if (!["collect", "score", "clear"].includes(state.goalKind)) return false;
+        return score(state) >= state.target;
+      }
+
+      /** The run ends the moment the user's own target is met — a win, not a timeout. */
+      function finishIfWon(state) {
+        if (!targetReached(state)) return state;
+        return { ...state, phase: "over", won: true, endedAt: state.elapsed };
+      }
+
       /** Any input while running and not finished scores one point. */
       function tap(state) {
         if (state.phase !== "running" || state.endedAt !== null) return state;
-        return { ...state, hits: state.hits + 1, score: state.score + 1 };
+        return finishIfWon({ ...state, hits: state.hits + 1, score: state.score + 1 });
       }
 
       /** Advance one frame. Pure: same inputs (+ same rng) give the same output (D6). */
@@ -171,14 +212,18 @@
         }
         // The match is bounded (D7): the clock reaching `maxSeconds` ends it. No deadline → no run.
         const ended = elapsed >= state.maxSeconds;
-        return {
+        const next = {
           ...state,
           phase: ended ? "over" : "running",
           elapsed: ended ? state.maxSeconds : elapsed,
           score,
           hits,
           endedAt: ended ? state.maxSeconds : null,
+          // Surviving is a win only when the design says so and the clock actually ran out (D44).
+          won: ended ? state.goalKind === "survive" : state.won,
         };
+        // The rng bonus can cross the target too; the target is checked before the clock decides.
+        return ended ? next : finishIfWon(next);
       }
 
       function isFinished(state) {
@@ -204,6 +249,9 @@
           gameId: state.gameId,
           score: score(state),
           hits: state.hits,
+          // Whether the run was won by the design's own target, or just ended (D44).
+          won: state.won === true,
+          target: state.target,
           durationMs: Math.round((state.endedAt ?? state.elapsed) * 1000),
         };
       }
@@ -699,20 +747,31 @@
             y += 1;
           }
         }
-        return {
+        const clearedLines = state.lines + cleared;
+        const next = {
           ...state,
           board,
           active: null,
-          lines: state.lines + cleared,
+          lines: clearedLines,
           score: state.score + cleared * 100,
         };
+        // "Clear N rows" is the one goal this mechanic can honour (D44): reaching it wins the run.
+        // A `collect` or `score` target is not mapped here — a falling board has nothing to collect,
+        // and inventing a rule would be deciding for the user.
+        if (state.goalKind === "clear" && state.target > 0 && clearedLines >= state.target) {
+          return { ...next, phase: "over", won: true, endedAt: state.elapsed };
+        }
+        return next;
       }
 
       function dropOnce(state, rng) {
         if (!state.active) return spawn(state, rng);
         const moved = { ...state.active, y: state.active.y + 1 };
         if (fits(state.board, moved)) return { ...state, active: moved };
-        return spawn(lock(state), rng);
+        const locked = lock(state);
+        // A lock that reaches the design's target ends the run — there is no next piece to spawn.
+        if (locked.phase === "over") return locked;
+        return spawn(locked, rng);
       }
 
       function move(state, dx) {
@@ -749,6 +808,10 @@
           maxSeconds: config.maxSeconds,
           scoringModel: config.scoringModel,
           seeded: config.seeded,
+          // The win condition (D44): "clear N rows" is the one target this mechanic can honour.
+          goalKind: config.goal.kind,
+          target: config.goal.target,
+          won: false,
           endedAt: null,
         };
       }
@@ -773,7 +836,8 @@
         // The first stepped frame spawns the piece, so the board is never empty while running.
         if (!next.active && next.phase === "running") next = spawn(next, random);
         if (next.phase === "running" && next.elapsed >= next.maxSeconds) {
-          next = { ...next, phase: "over", endedAt: next.maxSeconds };
+          // Surviving to the deadline is a win when the design says the goal is survival (D44).
+          next = { ...next, phase: "over", endedAt: next.maxSeconds, won: next.goalKind === "survive" };
         }
         return next;
       }
@@ -794,6 +858,9 @@
           gameId: state.gameId,
           score: score(state),
           lines: state.lines,
+          // Whether the run was won by the design's own target, or just ended (D44).
+          won: state.won === true,
+          target: state.target,
           durationMs: Math.round((state.endedAt ?? state.elapsed) * 1000),
         };
       }

@@ -58,3 +58,25 @@ test("every field declares the leaf writes a producer may use, and feasibility i
   assert.equal(schema.FIELD_KEYS.find((field) => field.key === "winlose").writes.length, 2);
 });
 
+test("the goal block is optional, so a draft saved before it existed is still valid", () => {
+  const old = schema.emptyDesign();
+  delete old.rules.goal;
+  assert.equal(schema.validateShape(old).ok, true, "an old draft must still restore (D38/D41)");
+});
+
+test("the goal block is one writable object, with the values the review can reason about", () => {
+  assert.equal(schema.WRITABLE_PATHS["rules.goal"], "object");
+  // It is a self-contained object, so writing it cannot overwrite a neighbouring answer — which is
+  // why it is allowed where `rules` itself is not.
+  assert.equal("rules" in schema.WRITABLE_PATHS, false);
+
+  const bad = schema.emptyDesign();
+  bad.rules.goal = { kind: "teleport", target: -1, perLevel: "3", levels: 2 };
+  const shape = schema.validateShape(bad);
+  assert.equal(shape.ok, false);
+  assert.ok(shape.errors.some((error) => error.includes("rules.goal.kind")));
+  assert.ok(shape.errors.some((error) => error.includes("rules.goal.target")));
+  assert.ok(shape.errors.some((error) => error.includes("rules.goal.perLevel")));
+});
+
+

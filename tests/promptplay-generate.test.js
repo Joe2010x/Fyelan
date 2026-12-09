@@ -159,3 +159,90 @@ test("generation is idempotent in shape: two generations of one spec agree", () 
   assert.deepEqual(a.package.manifest, b.package.manifest);
   assert.deepEqual(a.package.ui, b.package.ui);
 });
+
+/** Step an engine until it finishes (the match is bounded, D7), with a guard against a runaway. */
+function stepUntilFinished(engine, state, rng) {
+  let current = state;
+  let guard = 0;
+  while (!engine.isFinished(current) && guard < 2000) {
+    current = engine.step(current, 0.05, rng);
+    guard += 1;
+  }
+  return current;
+}
+
+test("the design's own target is a real win: reaching it ends the run won (D44)", () => {
+  const spec = confirmedSpec();
+  spec.rules.goal = { kind: "collect", target: 3, perLevel: 0, levels: 0 };
+  const engine = generate.generatePackage(spec).package.engine;
+
+  let state = engine.start(engine.createState());
+  assert.equal(state.target, 3, "the target reaches the engine");
+  assert.equal(state.won, false);
+
+  state = engine.tap(state);
+  state = engine.tap(state);
+  assert.equal(engine.isFinished(state), false, "two of three is not a win");
+  state = engine.tap(state);
+  assert.equal(engine.isFinished(state), true);
+  assert.equal(state.won, true);
+  assert.equal(engine.summary(state).won, true);
+  assert.equal(engine.summary(state).target, 3);
+});
+
+test("without a goal nothing is invented: taps never win, only the clock ends the run", () => {
+  const engine = generate.generatePackage(confirmedSpec()).package.engine;
+  let state = engine.start(engine.createState());
+  assert.equal(state.target, 0);
+  for (let index = 0; index < 20; index += 1) state = engine.tap(state);
+  assert.equal(state.won, false, "a design with no stated goal has no target to reach");
+  assert.equal(engine.isFinished(state), false);
+});
+
+test("surviving is a win only when the design says survive, and the clock actually runs out", () => {
+  const survive = confirmedSpec();
+  survive.rules.goal = { kind: "survive", target: 0, perLevel: 0, levels: 0 };
+  survive.limits.matchSeconds = 1;
+  const engine = generate.generatePackage(survive).package.engine;
+  const survived = stepUntilFinished(engine, engine.start(engine.createState()), seededRng());
+  assert.equal(survived.phase, "over");
+  assert.equal(survived.won, true, "the design's goal was survival");
+
+  const timed = confirmedSpec();
+  timed.limits.matchSeconds = 1; // no goal at all
+  const other = generate.generatePackage(timed).package.engine;
+  const ended = stepUntilFinished(other, other.start(other.createState()), seededRng());
+  assert.equal(ended.phase, "over");
+  assert.equal(ended.won, false, "a design without a goal does not hand out wins");
+});
+
+test("clear N rows is the falling-blocks target, and a lock can win the run (D44)", () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "falling-blocks";
+  spec.game.board = { layout: "grid", size: 200 };
+  spec.rules.goal = { kind: "clear", target: 1, perLevel: 0, levels: 0 };
+  const engine = generate.generatePackage(spec).package.engine;
+
+  // A board with one column empty across four rows, and a vertical I about to land in it.
+  const start = engine.start(engine.createState());
+  const board = start.board.map((row, y) => row.map((cell, x) => (y >= 16 && x > 0 ? "X" : "")));
+  const aboutToLock = { ...start, board, active: { type: "I", rot: 1, x: 0, y: 16 } };
+
+  const won = engine.softDrop(aboutToLock, seededRng());
+  assert.ok(won.lines >= 1, "the rows were cleared");
+  assert.equal(won.phase, "over");
+  assert.equal(won.won, true);
+  assert.equal(engine.summary(won).won, true);
+
+  // The same lock with an unreachable target keeps playing: the goal never fires by itself.
+  const patient = schema.sampleDesign();
+  patient.rules.mechanicKind = "falling-blocks";
+  patient.game.board = { layout: "grid", size: 200 };
+  patient.rules.goal = { kind: "clear", target: 999, perLevel: 0, levels: 0 };
+  const other = generate.generatePackage(patient).package.engine;
+  const started = other.start(other.createState());
+  const otherBoard = started.board.map((row, y) => row.map((cell, x) => (y >= 16 && x > 0 ? "X" : "")));
+  const stillPlaying = other.softDrop({ ...started, board: otherBoard, active: { type: "I", rot: 1, x: 0, y: 16 } }, seededRng());
+  assert.equal(stillPlaying.won, false);
+  assert.equal(stillPlaying.phase, "running", "999 rows is not a win yet");
+});

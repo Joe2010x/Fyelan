@@ -17,6 +17,7 @@ const safety = require("../promptplay/safety.js");
 const phrases = require("../promptplay/phrases.js");
 const knowledge = require("../promptplay/knowledge.js");
 const loop = require("../promptplay/loop.js");
+const ledgerModule = require("../promptplay/ledger.js");
 const llm = require("../promptplay/llm.js");
 const generate = require("../promptplay/generate.js");
 const i18n = require("../scripts/i18n.js");
@@ -130,11 +131,18 @@ function respond(status, body) {
 }
 
 /** Boot the real page script with the real modules and a fake DOM; the probe is a configurable fetch. */
-function boot({ probeStatus = 200, probeBody = { available: false, reason: "no_key" } } = {}) {
+function boot({
+  probeStatus = 200,
+  probeBody = { available: false, reason: "no_key" },
+  restoreDesign = null,
+  restoreStatus = 200,
+  saveStatus = 200,
+} = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
   const warns = [];
   const calls = [];
+  const logs = [];
 
   class FakeMutationObserver {
     constructor(callback) {
@@ -149,7 +157,7 @@ function boot({ probeStatus = 200, probeBody = { available: false, reason: "no_k
   }
 
   const context = {
-    console: { warn: (...args) => warns.push(args.join(" ")), log: () => {}, error: () => {} },
+    console: { warn: (...args) => warns.push(args.join(" ")), log: (...args) => logs.push(args), error: () => {} },
     document: dom,
     Math,
     JSON,
@@ -168,6 +176,14 @@ function boot({ probeStatus = 200, probeBody = { available: false, reason: "no_k
     fetch: async (url, init) => {
       calls.push({ url: String(url), init: init || {} });
       if (String(url) === "/api/design/llm") return respond(probeStatus, probeBody);
+      if (String(url) === "/api/design/session") {
+        // The draft endpoint (D38): PUT saves, GET restores. The page must treat both failures and
+        // "nothing saved" the same way — stay usable.
+        if ((init && init.method) === "PUT") {
+          return saveStatus === 200 ? respond(200, { ok: true }) : respond(saveStatus, { error: "storage_failed" });
+        }
+        return respond(restoreStatus, restoreStatus === 200 ? { design: restoreDesign } : { error: "storage_failed" });
+      }
       if (String(url) === "/api/design/generate") {
         // Mirror the real endpoint: the same deterministic generator, returning the data only.
         const spec = init && init.body ? JSON.parse(init.body).spec : null;
@@ -187,6 +203,9 @@ function boot({ probeStatus = 200, probeBody = { available: false, reason: "no_k
   context.FyelanPromptPlaySafety = safety;
   context.FyelanPromptPlayPhrases = phrases;
   context.FyelanPromptPlayKnowledge = knowledge;
+  context.FyelanPromptPlayLedger = ledgerModule;
+  context.FyelanPromptPlayPlanner = require("../promptplay/planner.js");
+  context.FyelanPromptPlayReview = require("../promptplay/review.js");
   context.FyelanPromptPlayLoop = loop;
   context.FyelanPromptPlayLlm = llm;
   context.FyelanPromptPlayGenerate = generate;
@@ -194,7 +213,7 @@ function boot({ probeStatus = 200, probeBody = { available: false, reason: "no_k
 
   vm.createContext(context);
   vm.runInContext(SOURCE, context, { filename: "promptplay-design.js" });
-  return { context, dom, byId, main, observers, warns, calls };
+  return { context, dom, byId, main, observers, warns, calls, logs };
 }
 
 async function flush() {
@@ -203,6 +222,20 @@ async function flush() {
 
 function chatTexts(page) {
   return page.byId.get("chat-log").children.map((node) => node.textContent);
+}
+
+/**
+ * The two steps of the confirm gate since D37: accept the agent's proposals, then confirm. A
+ * preset-filled design has five proposals, so `confirm` stays disabled until they are accepted.
+ */
+async function acceptAndConfirm(page) {
+  const accept = page.byId.get("accept-proposals");
+  if (accept && !accept.hidden) {
+    accept.click();
+    await flush();
+  }
+  page.byId.get("confirm").click();
+  await flush();
 }
 
 test("the design page boots without crashing: greeting, checklist and a gated confirm", async () => {
@@ -258,9 +291,13 @@ test("a Chinese message fills a whole classic-game preset in one turn, in Chines
     texts.some((text) => /华容道/.test(text) && /4×5|滑/.test(text)),
     `the answer explains the game, not just the next field: ${texts.join(" | ")}`,
   );
-  assert.ok(texts.some((text) => /确认/.test(text)), `the all-green confirm offer is spoken in Chinese: ${texts.join(" | ")}`);
+  assert.ok(texts.some((text) => /确认/.test(text)), `the all-green review offer is spoken in Chinese: ${texts.join(" | ")}`);
   assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
-  assert.equal(page.byId.get("confirm").disabled, false);
+  // A preset is the catalogue's decision, not the user's (D37): the checklist is complete, but the
+  // gate waits for the user and offers to accept the five proposals.
+  assert.equal(page.byId.get("confirm").disabled, true);
+  assert.equal(page.byId.get("accept-proposals").hidden, false);
+  assert.match(page.byId.get("accept-proposals").textContent, /\(5\)/);
 });
 
 test("switching the page language re-words the greeting and the local lines", async () => {
@@ -275,7 +312,7 @@ test("switching the page language re-words the greeting and the local lines", as
 
   const texts = chatTexts(page);
   assert.match(texts[0], /欢迎/, "the greeting carries an i18n key and is re-rendered");
-  assert.ok(texts.some((text) => /确认吗/.test(text)), "the stub's confirm offer is re-worded in Chinese");
+  assert.ok(texts.some((text) => /确认一下/.test(text)), "the stub's review offer is re-worded in Chinese");
   assert.ok(texts.includes("make a snake game"), "the user's own words are never rewritten");
   const firstRow = page.byId.get("roadmap").children[0];
   assert.equal(firstRow.children[0].textContent, "名称", "the checklist labels follow the language");
@@ -345,9 +382,9 @@ test("a confirmed design generates and mounts the playable baseline", async () =
   await flush();
 
   const confirm = page.byId.get("confirm");
-  assert.equal(confirm.disabled, false);
-  confirm.click();
-  await flush();
+  assert.equal(confirm.disabled, true, "a preset-filled design still needs the user's confirmation");
+  assert.equal(page.byId.get("accept-proposals").hidden, false);
+  await acceptAndConfirm(page);
 
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /Design confirmed/.test(text)), texts.join(" | "));
@@ -365,8 +402,7 @@ test("the generated Klotski board is playable: clicking a block moves it", async
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  page.byId.get("confirm").click();
-  await flush();
+  await acceptAndConfirm(page);
 
   const surface = page.byId.get("game-surface");
   assert.equal(surface.children.length, 30, "20 background cells + 10 blocks");
@@ -382,8 +418,7 @@ test("the generated falling-blocks game renders a board and a falling piece", as
   page.byId.get("user-input").value = "做一个俄罗斯方块";
   page.byId.get("send").click();
   await flush();
-  page.byId.get("confirm").click();
-  await flush();
+  await acceptAndConfirm(page);
 
   const surface = page.byId.get("game-surface");
   assert.equal(surface.children.length, 200, "a 10×20 board");
@@ -399,8 +434,7 @@ test("a field can be edited from the checklist and the game regenerated", async 
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  page.byId.get("confirm").click();
-  await flush();
+  await acceptAndConfirm(page);
   assert.equal(page.byId.get("game-surface").children.length, 30, "a game is mounted");
   assert.equal(page.byId.get("confirm").disabled, true, "confirm is disabled while playing");
 
@@ -433,8 +467,7 @@ test("the play area has an edit button that returns to the design and regenerate
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
-  page.byId.get("confirm").click();
-  await flush();
+  await acceptAndConfirm(page);
 
   const section = page.main.children.find((node) => node.id === "generated-play");
   const editButton = section.children[0].children.find((node) => node.id === "edit-design");
@@ -482,6 +515,9 @@ test("an available probe upgrades the page to the live model; a failed call degr
     assert.ok(turn, "the live provider ran a turn");
     assert.equal(turn.body.language, "en");
     assert.ok(Array.isArray(turn.body.remaining) && turn.body.remaining.length > 0, "the remaining fields travel with the turn");
+    // The list is in design order, so the model's first suggestion is the game's idea — not its name
+    // (D39): the checklist order would have trained it to ask for the title first.
+    assert.equal(turn.body.remaining[0].key, "concept");
     assert.ok(Array.isArray(turn.body.history) && turn.body.history.length >= 2, "the recent chat travels with the turn");
 
     // The model goes down: the same session answers through the deterministic provider, once.
@@ -508,6 +544,9 @@ test("confirming twice quickly generates only once", async () => {
   await flush();
 
   const confirm = page.byId.get("confirm");
+  assert.equal(confirm.disabled, true, "the gate waits for the user's decision");
+  page.byId.get("accept-proposals").click();
+  await flush();
   assert.equal(confirm.disabled, false);
   confirm.click();
   confirm.click();
@@ -518,5 +557,256 @@ test("confirming twice quickly generates only once", async () => {
     1,
     "a double click must not generate twice",
   );
+});
+
+
+test("the checklist marks the values the agent proposed, and the gate waits for the user", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+
+  const rows = page.byId.get("roadmap").children;
+  const proposed = rows.filter((row) => /roadmap-proposed/.test(row.className));
+  assert.equal(proposed.length, 5, "the five gate fields the preset decided");
+  // The badge says whose decision it is, in the page's language (D37).
+  assert.match(proposed[0].children[1].textContent, /confirm/i);
+  const progress = page.byId.get("roadmap-progress").textContent;
+  assert.match(progress, /^16\/16 /, "the content is complete…");
+  assert.equal(page.byId.get("confirm").disabled, true, "…but the decisions are not the user's yet");
+
+  // Accepting them opens the gate, and the rows lose their "proposed" mark.
+  page.byId.get("accept-proposals").click();
+  await flush();
+  assert.equal(page.byId.get("roadmap").children.filter((row) => /roadmap-proposed/.test(row.className)).length, 0);
+  assert.equal(page.byId.get("confirm").disabled, false);
+  // Everything is the user's now, so the offer moves straight to generating.
+  assert.ok(chatTexts(page).some((text) => /确认吗/.test(text)), chatTexts(page).join(" | "));
+});
+
+test("Save draft writes the design to the server before it says it did", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+
+  page.byId.get("save-draft").click();
+  await flush();
+
+  const put = page.calls.find((call) => call.url === "/api/design/session" && call.init.method === "PUT");
+  assert.ok(put, "the draft is written to the server");
+  const body = JSON.parse(put.init.body);
+  assert.equal(body.spec.rules.mechanicKind, "sliding-blocks", "the whole design travels");
+  assert.equal(body.ledger.fields.mechanic.source, "preset", "provenance survives the save");
+  assert.equal(body.phase, "wait");
+  // Only after the PUT resolves is the "draft saved" line true.
+  assert.ok(chatTexts(page).some((text) => /草稿已保存/.test(text)), chatTexts(page).join(" | "));
+});
+
+test("a saved design is restored on the next visit, with its open proposals still open", async () => {
+  const spec = schema.sampleDesign();
+  const page = boot({
+    restoreDesign: { spec, ledger: { fields: { mechanic: { state: "proposed", source: "preset" } } }, phase: "wait", language: "en" },
+  });
+  await flush();
+
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /Welcome back/.test(text)), `the return is announced: ${texts.join(" | ")}`);
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
+  // The proposal survived the reload, so the gate is still closed — a saved draft is not a done deal.
+  assert.equal(page.byId.get("accept-proposals").hidden, false);
+  assert.match(page.byId.get("accept-proposals").textContent, /\(5\)/);
+  assert.equal(page.byId.get("confirm").disabled, true);
+});
+
+test("a draft that no longer matches the contract is ignored, and the page starts fresh", async () => {
+  const page = boot({ restoreDesign: { spec: { nope: true }, ledger: { fields: {} } } });
+  await flush();
+
+  assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /, "a fresh checklist");
+  assert.equal(chatTexts(page).some((text) => /Welcome back/.test(text)), false);
+});
+
+test("a failed save never claims the draft was saved", async () => {
+  const page = boot({ saveStatus: 503 });
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+
+  page.byId.get("save-draft").click();
+  await flush();
+
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /couldn't save/.test(text)), `the failure is admitted: ${texts.join(" | ")}`);
+  assert.equal(texts.some((text) => /Draft saved/.test(text)), false, "no false claim");
+});
+
+test("a draft endpoint that is down never takes the design page with it", async () => {
+  const page = boot({ restoreStatus: 503 });
+  await flush();
+
+  assert.deepEqual(page.warns, [], "init must not throw or warn");
+  assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /);
+  // The page still works: a turn runs against the stub exactly as before.
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
+});
+
+
+test("the design review shows an impossible win condition, and never blocks the gate", async () => {
+  // The user's own example, made impossible: 5 levels × 3 gems = 15 available, but 20 needed.
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const list = page.byId.get("design-review");
+  assert.equal(list.hidden, false, "the review is shown");
+  assert.equal(list.children.length, 1);
+  assert.match(list.children[0].textContent, /impossible/i);
+  assert.match(list.children[0].textContent, /15/, "it names the arithmetic");
+  assert.match(list.children[0].className, /review-block/);
+  assert.ok(
+    chatTexts(page).some((text) => /worth a look/.test(text)),
+    `the agent mentions it once: ${chatTexts(page).join(" | ")}`,
+  );
+
+  // Advice, not a gate: the review changes nothing about what may be confirmed (D37 still decides).
+  page.byId.get("accept-proposals").click();
+  await flush();
+  assert.equal(page.byId.get("confirm").disabled, false, "a reviewing design can still be generated");
+});
+
+test("a design whose win condition is slack is flagged, with the numbers", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 10, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  assert.match(item.textContent, /15/);
+  assert.match(item.textContent, /10/);
+  assert.match(item.textContent, /miss 5/, "it says how many can be missed");
+});
+
+test("a design with no numbers gets no review at all", async () => {
+  const page = boot();
+  await flush();
+  assert.equal(page.byId.get("design-review").hidden, true);
+  assert.equal(page.byId.get("design-review").children.length, 0);
+  assert.equal(chatTexts(page).some((text) => /worth a look/.test(text)), false);
+});
+
+test("the review travels with the turn, so the voice can mention it", async () => {
+  const originalFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ updates: {}, reply: "Noted." }) };
+  };
+  try {
+    const spec = schema.sampleDesign();
+    spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+    const page = boot({
+      probeBody: { available: true, reason: "ok" },
+      restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" },
+    });
+    await flush();
+    page.byId.get("user-input").value = "怎么样？";
+    page.byId.get("send").click();
+    await flush();
+
+    const turn = calls.find((call) => call.body && call.body.kind === "turn");
+    assert.ok(turn, "the live provider ran a turn");
+    assert.ok(Array.isArray(turn.body.review) && turn.body.review.length > 0, "the findings travel");
+    assert.equal(turn.body.review[0].id, "goalUnreachable");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+
+test("PoC tracing prints the design JSON to the console", async () => {
+  const page = boot();
+  await flush();
+  // The ready state is traced, so a demo can show the (empty) contract from the first second.
+  const ready = page.logs.find(([label]) => label === "[promptplay] ready");
+  assert.ok(ready, "the page traces its ready state");
+  assert.equal(ready[1].spec.meta.category, "solo");
+
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+
+  const turn = page.logs.find(([label]) => label === "[promptplay] turn");
+  assert.ok(turn, "a turn is traced");
+  const payload = turn[1];
+  assert.equal(payload.message, "做一个华容道");
+  assert.equal(payload.spec.rules.mechanicKind, "sliding-blocks", "the whole spec is printed");
+  assert.ok(payload.ledger && payload.ledger.fields, "the ledger travels with it");
+  assert.ok(Array.isArray(payload.review), "and the review");
+});
+
+test("a review finding can be repaired in one click, as the user's own edit", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 10, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  const fix = item.children.find((node) => /review-fix/.test(node.className));
+  assert.ok(fix, "the finding offers a repair");
+  assert.match(fix.textContent, /15/, "it names the number it will use");
+
+  fix.click();
+  await flush();
+
+  assert.equal(page.byId.get("design-review").hidden, true, "the finding is gone");
+  const traced = page.logs.find(([label]) => label === "[promptplay] review-fix");
+  assert.ok(traced, "the repair is traced");
+  assert.equal(traced[1].spec.rules.goal.target, 15);
+  assert.equal(traced[1].spec.rules.goal.perLevel, 3, "the rest of the numbers are untouched");
+});
+
+test("the win condition's numbers are edited beside its sentence", async () => {
+  const page = boot();
+  await flush();
+  const rows = page.byId.get("roadmap").children;
+  const winRow = rows[7]; // name, type, concept, mechanic, board, input, rules, winlose
+  winRow.children[0].click();
+
+  assert.equal(winRow.children[0].tagName, "INPUT");
+  const goalWrap = winRow.children[1];
+  assert.match(goalWrap.className, /roadmap-goal/);
+  assert.equal(goalWrap.children.length, 3, "target, per level, levels");
+
+  winRow.children[0].value = JSON.stringify({ win: "收集 10 个宝石", lose: "时间用完" });
+  const numbers = goalWrap.children.map((label) => label.children[0]);
+  numbers[0].value = "10";
+  numbers[1].value = "3";
+  numbers[2].value = "5";
+  winRow.children[2].click(); // Save
+  await flush();
+
+  const traced = page.logs.find(([label]) => label === "[promptplay] edit");
+  // (The object comes from the page's VM context, so compare its values, not its prototype.)
+  assert.equal(traced[1].spec.rules.goal.kind, "");
+  assert.equal(traced[1].spec.rules.goal.target, 10);
+  assert.equal(traced[1].spec.rules.goal.perLevel, 3);
+  assert.equal(traced[1].spec.rules.goal.levels, 5);
+  assert.equal(traced[1].spec.rules.win, "收集 10 个宝石");
+  // And the review immediately has something to say about it: 15 available, 10 needed.
+  assert.equal(page.byId.get("design-review").hidden, false);
+  const item = page.byId.get("design-review").children[0];
+  assert.match(item.className, /review-warn/);
+  assert.equal(item.children.length, 1, "the finding carries its repair button");
+  assert.match(item.children[0].className, /review-fix/);
 });
 

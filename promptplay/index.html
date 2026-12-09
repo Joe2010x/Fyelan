@@ -58,7 +58,13 @@
             </div>
             <div class="design-actions">
               <button id="spark-decides" type="button" class="btn btn-outline btn-sm" data-i18n="pp.sparkDecides" data-i18n-attr="title:pp.sparkDecidesHint">Spark decides</button>
+              <!-- Accepts the agent's proposals for the gate fields (D37): green content the agent wrote
+                   is a draft until the user says it is theirs. Hidden when nothing is proposed. -->
+              <button id="accept-proposals" type="button" class="btn btn-outline btn-sm" hidden>Confirm these</button>
               <button id="confirm" type="button" class="btn btn-accent btn-sm" data-i18n="pp.confirm" disabled>Confirm</button>
+              <!-- Saves the draft and ends this sitting. The design is persisted on every turn
+                   (D38), so the "draft saved" line it produces is true. -->
+              <button id="save-draft" type="button" class="btn btn-outline btn-sm" data-i18n="pp.save">Save draft</button>
             </div>
           </div>
 
@@ -67,6 +73,10 @@
             <h2 class="design-sub" data-i18n="pp.checklist">Design checklist</h2>
             <ol id="roadmap" class="roadmap"></ol>
             <p class="roadmap-progress" id="roadmap-progress"></p>
+            <!-- The design review (D41): cross-field checks no single validator can make (an
+                 impossible win condition, a win with nothing to score). Advice, never a blocker. -->
+            <h2 class="design-sub" id="design-review-heading" data-i18n="pp.review.heading" hidden>Design review</h2>
+            <ul id="design-review" class="design-review" aria-live="polite" hidden></ul>
           </div>
         </div>
       </div>
@@ -95,7 +105,12 @@
   <script src="/promptplay/safety.js"></script>
   <script src="/promptplay/phrases.js"></script>
   <script src="/promptplay/knowledge.js"></script>
+  <!-- The ledger must load before the loop: the loop's factory reads it at definition time. -->
+  <script src="/promptplay/ledger.js"></script>
+  <!-- The loop's factory reads the ledger and the planner at definition time: load both first. -->
+  <script src="/promptplay/planner.js"></script>
   <script src="/promptplay/loop.js"></script>
+  <script src="/promptplay/review.js"></script>
   <script src="/promptplay/llm.js"></script>
   <script src="/promptplay/generate.js"></script>
   <script src="/scripts/promptplay-design.js"></script>
