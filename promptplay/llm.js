@@ -69,6 +69,16 @@
   }
 
   /**
+   * The provenance of a whole preset: every path it writes is the *catalogue's* decision, not the
+   * user's, so the loop's ledger records it as a proposal (promptplay/ledger.js, D37).
+   */
+  function presetSources(preset) {
+    const sources = {};
+    for (const path of Object.keys(preset.updates)) sources[path] = "preset";
+    return sources;
+  }
+
+  /**
    * Phrases that mean "you choose" — the only case a defaultable field takes its default. Anything
    * else at a defaultable step is acknowledged honestly rather than silently overwritten.
    */
@@ -131,6 +141,7 @@
         const preset = knowledge.preset(game, lang);
         return {
           updates: preset.updates,
+          sources: presetSources(preset),
           reply: foundLine(game, preset, lang),
           pendingGame: null,
           language: lang,
@@ -141,6 +152,7 @@
         const preset = knowledge.preset(pending, lang);
         return {
           updates: preset.updates,
+          sources: presetSources(preset),
           reply: foundLine(pending, preset, lang),
           pendingGame: null,
           language: lang,
@@ -173,16 +185,23 @@
       if (target && CONTENT_FIELDS[target]) {
         const value = String(message == null ? "" : message).trim();
         if (value) {
+          const path = CONTENT_FIELDS[target];
           return {
-            updates: { [CONTENT_FIELDS[target]]: value },
+            updates: { [path]: value },
+            // The user typed it, so the ledger records a decision, not a proposal.
+            sources: { [path]: "user" },
             reply: phrases.text(lang, "ack", { fieldKey: target }),
             language: lang,
           };
         }
       }
       if (target && DEFAULT_UPDATES[target] && DEFAULT_INTENT.test(String(message || ""))) {
+        const sources = {};
+        for (const path of Object.keys(DEFAULT_UPDATES[target])) sources[path] = "default";
         return {
           updates: Object.assign({}, DEFAULT_UPDATES[target]),
+          // "You decide" is the user delegating the choice, which is still their decision.
+          sources,
           reply: phrases.text(lang, "default", { fieldKey: target }),
           language: lang,
         };
@@ -206,6 +225,10 @@
           return response.target ? line("nudge", { fieldKey: response.target }) : line("noIdea");
         case "confirm-offer":
           return line("confirmOffer");
+        case "review-needed":
+          return line("reviewNeeded", { count: (response.fields || []).length });
+        case "accepted":
+          return line("accepted");
         case "conclude-offer":
           return line("conclude");
         case "not-ready":
@@ -273,6 +296,9 @@
       // One conversational turn: the model sees the design, the remaining fields, the recent
       // history and the user's language, and returns both field updates and a spoken reply. Both
       // are still proposals: the loop/validators decide the status of every field.
+      // The Worker answers this with two model calls — a JSON note-taker, then a plain-text voice —
+      // so a long reply can never truncate the structured output above it (D35). A provider's
+      // `{updates, reply}` contract is unchanged.
       turn: async (spec, message, session) => {
         const result = await call({
           kind: "turn", spec, message,

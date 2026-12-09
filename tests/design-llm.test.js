@@ -17,6 +17,21 @@ function evrocReply(content) {
   };
 }
 
+/**
+ * A fake evroc that answers the two calls of a turn differently (D35). They are told apart by their
+ * contract rather than their wording: only the extraction call asks for JSON. `onCall` receives each
+ * request body, in order, so a test can assert on both prompts and both budgets.
+ */
+function evrocTurn({ extract = '{"updates":{}}', speech = "Here is a thought.", onCall } = {}) {
+  const answer = (value, body) => (typeof value === "function" ? value(body) : value);
+  return async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (onCall) onCall(body);
+    const system = body.messages[0].content;
+    return evrocReply(system.includes("Output ONLY JSON") ? answer(extract, body) : answer(speech, body));
+  };
+}
+
 /** A Worker env; auth is injected via `getSession` (production uses the real Better Auth). */
 function envWith({ key = "test-key", authed = true } = {}) {
   const env = {
@@ -164,14 +179,13 @@ test("the availability probe answers a boolean for a signed-in session and never
   assert.equal(guest.status, 401);
 });
 
-test("a turn returns updates and a reply, parsing a fenced answer and rejecting illegal paths", async () => {
-  let called = null;
-  global.fetch = async (url, init) => {
-    called = JSON.parse(init.body);
-    return evrocReply(
-      '```json\n{"updates":{"meta.name":"华容道","rules.win":"到达出口","rules":"oops","feasibility":{"runnableInBrowser1":false}},"reply":"知道，这是华容道。"}\n```',
-    );
-  };
+test("a turn is two calls: a JSON note-taker, then a plain-text voice", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({
+    extract: '```json\n{"updates":{"meta.name":"华容道","rules.win":"到达出口","rules":"oops","feasibility":{"runnableInBrowser1":false}}}\n```',
+    speech: "知道，这是华容道。要按经典摆法做一个吗？",
+    onCall: (body) => calls.push(body),
+  });
   try {
     const response = await handleDesignLlm(
       post({
@@ -187,6 +201,7 @@ test("a turn returns updates and a reply, parsing a fenced answer and rejecting 
     );
     assert.equal(response.status, 200);
     const body = await bodyJson(response);
+    assert.equal(calls.length, 2, "one extraction call and one speech call");
     // A parent object (`rules`), a read-only verdict (`feasibility`) and a status are all dropped.
     assert.equal("rules" in body.updates, false);
     assert.equal("feasibility" in body.updates, false);
@@ -199,42 +214,90 @@ test("a turn returns updates and a reply, parsing a fenced answer and rejecting 
     assert.deepEqual(body.updates["game.board"], { layout: "grid", size: 20 });
     assert.equal(body.updates["game.input"], "click");
     assert.equal(body.updates["limits.matchSeconds"], 900);
-    assert.equal(body.reply, "知道，这是华容道。");
-    assert.equal(called.temperature, 0.4);
+    assert.equal(body.reply, "知道，这是华容道。要按经典摆法做一个吗？");
+    // Provenance travels with the values (D37): the model's own write is the agent's, a preset fill
+    // is the catalogue's — the ledger needs both to know what the user has actually decided.
+    assert.equal(body.sources["meta.name"], "assistant");
+    assert.equal(body.sources["rules.win"], "assistant");
+    assert.equal(body.sources["rules.mechanicKind"], "preset");
+    assert.equal(body.sources["limits.matchSeconds"], "preset");
+    // The extraction call is the cheap, low-temperature one; the voice gets the real prose budget.
+    assert.equal(calls[0].temperature, 0.2);
+    assert.equal(calls[0].max_tokens, 400);
+    assert.equal(calls[1].temperature, 0.7);
+    assert.equal(calls[1].max_tokens, 700);
+    // The voice is told what the note-taker just wrote, so it can confirm it in its own words — and
+    // a preset that filled fourteen fields is summarised, never recited.
+    assert.match(calls[1].messages[0].content, /design notes just recorded: name, concept, mechanic, board and 9 more/);
+    assert.equal(JSON.parse(calls[1].messages[1].content).changed.includes("rules.win"), true);
     // Reasoning is disabled by default: the model otherwise spends the token budget thinking and
     // returns content: null (the bug that made the live path degrade to the stub).
-    assert.deepEqual(called.chat_template_kwargs, { enable_thinking: false });
+    assert.deepEqual(calls[0].chat_template_kwargs, { enable_thinking: false });
     // The prompt carries the user's language, the leaf writes and the game question instruction.
-    assert.match(called.messages[0].content, /Simplified Chinese/);
-    assert.match(called.messages[0].content, /rules\.win/);
-    assert.match(called.messages[0].content, /华容道/);
-    assert.match(called.messages[0].content, /Value rules/);
-    assert.match(called.messages[0].content, /game\.type: always "single-player"/);
+    assert.match(calls[0].messages[0].content, /Simplified Chinese/);
+    assert.match(calls[0].messages[0].content, /rules\.win/);
+    assert.match(calls[0].messages[0].content, /华容道/);
+    assert.match(calls[0].messages[0].content, /Value rules/);
+    assert.match(calls[0].messages[0].content, /game\.type: always "single-player"/);
     // The user content is the structured context, including the message and the history.
-    assert.match(called.messages[1].content, /华容道/);
-    assert.match(called.messages[1].content, /history/);
+    assert.match(calls[0].messages[1].content, /华容道/);
+    assert.match(calls[0].messages[1].content, /history/);
   } finally {
     global.fetch = originalFetch;
   }
 });
 
-test("a turn caps the reply so a wall of text cannot win", async () => {
-  global.fetch = async () => evrocReply(JSON.stringify({ updates: {}, reply: "x".repeat(1000) }));
+test("a spoken reply is plain text: paragraphs survive, markdown markers do not", async () => {
+  global.fetch = evrocTurn({
+    extract: '{"updates":{}}',
+    speech: "# 三个方向\n\n1. **生存**：管理氧气。\n2. __冒险__：发现文明。\n",
+  });
   try {
     const body = await bodyJson(
-      await handleDesignLlm(post({ kind: "turn", message: "hi", language: "en" }), envWith({})),
+      await handleDesignLlm(post({ kind: "turn", message: "太空游戏？", language: "zh-CN" }), envWith({})),
     );
-    assert.equal(body.reply.length, 400);
+    assert.equal(body.reply, "三个方向\n\n1. 生存：管理氧气。\n2. 冒险：发现文明。");
   } finally {
     global.fetch = originalFetch;
   }
 });
 
-test("a turn whose answer is not JSON answers 503, so the client degrades to the stub", async () => {
-  global.fetch = async () => evrocReply("I think Klotski is lovely!");
+test("a turn caps the reply so a wall of text cannot win, without touching the fields", async () => {
+  global.fetch = evrocTurn({ extract: '{"updates":{"meta.name":"X"}}', speech: "x".repeat(2000) });
+  try {
+    const body = await bodyJson(
+      await handleDesignLlm(post({ kind: "turn", message: "call it X", language: "en" }), envWith({})),
+    );
+    assert.equal(body.reply.length, 1200);
+    assert.equal(body.updates["meta.name"], "X", "a long reply never costs the structured output");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("an unparseable extraction no longer silences the turn: the voice still answers", async () => {
+  // The old single JSON turn answered 503 here, so one rambling sentence threw away the whole turn
+  // and the page fell back to the stub. The split makes the extraction's failure local (D35).
+  global.fetch = evrocTurn({ extract: "I think Klotski is lovely!", speech: "Klotski is a sliding-block puzzle." });
   try {
     const response = await handleDesignLlm(
-      post({ kind: "turn", message: "klotski?", language: "en" }),
+      post({ kind: "turn", message: "tell me about klotski", language: "en" }),
+      envWith({}),
+    );
+    assert.equal(response.status, 200);
+    const body = await bodyJson(response);
+    assert.deepEqual(body.updates, {}, "nothing was recorded");
+    assert.equal(body.reply, "Klotski is a sliding-block puzzle.", "the answer still reaches the user");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("a turn answers 503 only when both calls fail, so the client degrades as one", async () => {
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [] }) });
+  try {
+    const response = await handleDesignLlm(
+      post({ kind: "turn", message: "做一个华容道", language: "zh-CN" }),
       envWith({}),
     );
     assert.equal(response.status, 503);
@@ -244,12 +307,9 @@ test("a turn whose answer is not JSON answers 503, so the client degrades to the
   }
 });
 
-test("the turn prompt carries the curated catalogue and a one-question guidance policy", async () => {
-  let called = null;
-  global.fetch = async (url, init) => {
-    called = JSON.parse(init.body);
-    return evrocReply(JSON.stringify({ updates: {}, reply: "ok" }));
-  };
+test("the two prompts split the jobs: the note-taker records, the voice guides", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({ extract: '{"updates":{}}', speech: "ok", onCall: (body) => calls.push(body) });
   try {
     await handleDesignLlm(
       post({
@@ -260,21 +320,32 @@ test("the turn prompt carries the curated catalogue and a one-question guidance 
       }),
       envWith({}),
     );
-    const system = called.messages[0].content;
-    // The catalogue comes from the same table the deterministic provider uses (no drift, no invented games).
-    assert.match(system, /ONLY this catalogue of games/);
-    assert.match(system, /Sliding Blocks/);
-    assert.match(system, /华容道/);
-    assert.match(system, /falling-blocks/);
-    // The guidance policy: answer first, one question, 2–3 concrete directions, then fill and move on.
-    assert.match(system, /at most ONE follow-up/);
-    assert.match(system, /2–3 directions/);
-    assert.match(system, /fill every checklist field/);
-    assert.match(system, /Never ask for a field that is already green/);
-    // The remaining fields are readable lines, not raw JSON.
-    assert.match(system, /name \(名称; writes: meta\.name\): empty — no name yet/);
-    assert.match(system, /Never claim the design is complete/);
-    assert.match(system, /Never claim you changed the generated engine's code/);
+    assert.equal(calls.length, 2);
+    const [extraction, speech] = calls.map((call) => call.messages[0].content);
+    // The catalogue is the same table the deterministic provider uses — in both calls, so the
+    // note-taker can map a game to its mechanicKind and the voice can recommend only real ones.
+    for (const system of [extraction, speech]) {
+      assert.match(system, /ONLY this catalogue of games/);
+      assert.match(system, /Sliding Blocks/);
+      assert.match(system, /华容道/);
+      assert.match(system, /falling-blocks/);
+    }
+    // Extraction: record only, JSON only, no voice — plus the one-pass rule that fills several
+    // fields at once when a message answers several.
+    assert.match(extraction, /note-taker/);
+    assert.match(extraction, /fill every checklist field/);
+    assert.match(extraction, /Output ONLY JSON/);
+    assert.doesNotMatch(extraction, /at most ONE follow-up/);
+    assert.match(extraction, /name \(名称; writes: meta\.name\): empty — no name yet/);
+    // Speech: the designer's voice, plain text, one question, 2–3 concrete directions.
+    assert.match(speech, /design partner/);
+    assert.match(speech, /at most ONE follow-up/);
+    assert.match(speech, /2–3 concrete directions/);
+    assert.match(speech, /Never ask for a field that is already green/);
+    assert.match(speech, /Output plain text only/);
+    assert.match(speech, /Never claim the design is complete/);
+    assert.match(speech, /Never claim you changed the generated engine's code/);
+    assert.match(speech, /name \(名称; writes: meta\.name\): empty — no name yet/);
   } finally {
     global.fetch = originalFetch;
   }
@@ -292,7 +363,8 @@ test("a reasoning model that spends its budget is retried once with more room", 
         json: async () => ({ choices: [{ finish_reason: "length", message: { content: null, reasoning: "..." } }] }),
       };
     }
-    return evrocReply(JSON.stringify({ updates: {}, reply: "ok" }));
+    if (body.messages[0].content.includes("Output ONLY JSON")) return evrocReply('{"updates":{}}');
+    return evrocReply("ok");
   };
   try {
     const response = await handleDesignLlm(
@@ -300,9 +372,11 @@ test("a reasoning model that spends its budget is retried once with more room", 
       envWith({}),
     );
     assert.equal(response.status, 200);
-    assert.equal(calls.length, 2, "one retry, never a loop");
-    assert.equal(calls[0].max_tokens, 700);
-    assert.equal(calls[1].max_tokens, 1400);
+    // The extraction retries once with double the room, then the voice runs with its own budget.
+    assert.equal(calls.length, 3, "one retry, never a loop");
+    assert.equal(calls[0].max_tokens, 400);
+    assert.equal(calls[1].max_tokens, 800);
+    assert.equal(calls[2].max_tokens, 700);
     assert.deepEqual(calls[0].chat_template_kwargs, { enable_thinking: false });
   } finally {
     global.fetch = originalFetch;
@@ -310,17 +384,15 @@ test("a reasoning model that spends its budget is retried once with more room", 
 });
 
 test("thinking can be re-enabled for a provider that needs it", async () => {
-  let called = null;
-  global.fetch = async (url, init) => {
-    called = JSON.parse(init.body);
-    return evrocReply(JSON.stringify({ updates: {}, reply: "ok" }));
-  };
+  const calls = [];
+  global.fetch = evrocTurn({ extract: '{"updates":{}}', speech: "ok", onCall: (body) => calls.push(body) });
   try {
     await handleDesignLlm(
       post({ kind: "turn", message: "做一个华容道", language: "zh-CN" }),
       { ...envWith({}), EVROC_LLM_THINKING: "on" },
     );
-    assert.equal("chat_template_kwargs" in called, false);
+    assert.equal(calls.length, 2);
+    for (const call of calls) assert.equal("chat_template_kwargs" in call, false);
   } finally {
     global.fetch = originalFetch;
   }
@@ -328,20 +400,22 @@ test("thinking can be re-enabled for a provider that needs it", async () => {
 
 
 test("the gateway normalises a loose model answer to the spec's exact shapes", async () => {
-  global.fetch = async () => evrocReply(JSON.stringify({
-    updates: {
-      "meta.name": "华容道",
-      "game.type": "sliding-blocks",
-      "game.board": { rows: 5, cols: 4 },
-      "game.input": "swipe or click to slide",
-      "rules.mechanic": "sliding-blocks",
-      "rules.scoring": { model: "points", rules: "faster is better" },
-      "game.config.difficulty": ["easy", "impossible"],
-      "presentation.intro": { screen: "default", sound: "loud" },
-      "limits.matchSeconds": 900,
-    },
-    reply: "ok",
-  }));
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({
+      updates: {
+        "meta.name": "华容道",
+        "game.type": "sliding-blocks",
+        "game.board": { rows: 5, cols: 4 },
+        "game.input": "swipe or click to slide",
+        "rules.mechanic": "sliding-blocks",
+        "rules.scoring": { model: "points", rules: "faster is better" },
+        "game.config.difficulty": ["easy", "impossible"],
+        "presentation.intro": { screen: "default", sound: "loud" },
+        "limits.matchSeconds": 900,
+      },
+    }),
+    speech: "ok",
+  });
   try {
     const body = await bodyJson(await handleDesignLlm(
       post({ kind: "turn", message: "做一个华容道", language: "zh-CN", detected: "zh-CN" }),
@@ -367,10 +441,10 @@ test("the gateway normalises a loose model answer to the spec's exact shapes", a
 
 
 test("a question about a game can never write a field, even if the model returns updates", async () => {
-  global.fetch = async () => evrocReply(JSON.stringify({
-    updates: { "meta.name": "华容道" },
-    reply: "知道，要做一个吗？",
-  }));
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({ updates: { "meta.name": "华容道" } }),
+    speech: "知道，要做一个吗？",
+  });
   try {
     const asked = await bodyJson(await handleDesignLlm(
       post({ kind: "turn", message: "你知道华容道吗？", language: "zh-CN" }),
@@ -378,6 +452,7 @@ test("a question about a game can never write a field, even if the model returns
     ));
     assert.deepEqual(asked.updates, {}, "the model's updates are discarded on a question");
     assert.equal(asked.reply, "知道，要做一个吗？", "the answer is still shown");
+    assert.deepEqual(asked.sources, {}, "a question carries no provenance either");
 
     // Naming a game without asking to build it is a question too (the stub's rule).
     const named = await bodyJson(await handleDesignLlm(
@@ -404,8 +479,35 @@ test("a question about a game can never write a field, even if the model returns
     global.fetch = originalFetch;
   }
 });
+test("a commitment to the suggestion opens the gate; a question still does not", async () => {
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({ updates: { "meta.name": "俄罗斯方块" } }),
+    speech: "好，就按这个方向做。",
+  });
+  try {
+    const agreed = await bodyJson(await handleDesignLlm(
+      post({ kind: "turn", message: "那就按你说的做俄罗斯方块吧", language: "zh-CN", detected: "zh-CN" }),
+      envWith({}),
+    ));
+    // "按你说的" is a decision, not a question: the model's update survives and the known game fills
+    // the rest from the preset (the same rule the deterministic provider applies).
+    assert.equal(agreed.updates["meta.name"], "俄罗斯方块");
+    assert.equal(agreed.updates["rules.mechanicKind"], "falling-blocks");
+    assert.equal(agreed.reply, "好，就按这个方向做。");
+
+    const asked = await bodyJson(await handleDesignLlm(
+      post({ kind: "turn", message: "俄罗斯方块怎么玩？", language: "zh-CN", detected: "zh-CN" }),
+      envWith({}),
+    ));
+    assert.deepEqual(asked.updates, {}, "a question is still never a field value");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test("a loose yes to a pending game fills its preset (pendingGame from the page)", async () => {
-  global.fetch = async () => evrocReply(JSON.stringify({ updates: {}, reply: "好的" }));
+  const calls = [];
+  global.fetch = evrocTurn({ extract: '{"updates":{}}', speech: "好的", onCall: (body) => calls.push(body) });
   try {
     const body = await bodyJson(await handleDesignLlm(
       post({ kind: "turn", message: "就做这个", language: "zh-CN", detected: "zh-CN", pendingGame: "sliding-blocks" }),
@@ -414,6 +516,11 @@ test("a loose yes to a pending game fills its preset (pendingGame from the page)
     assert.equal(body.updates["rules.mechanicKind"], "sliding-blocks");
     assert.deepEqual(body.updates["game.board"], { layout: "grid", size: 20 });
     assert.equal(body.updates["meta.name"], "华容道");
+    // The voice is told the preset just filled the checklist, so it does not re-ask those fields.
+    assert.equal(calls.length, 2);
+    const speechUser = JSON.parse(calls[1].messages[1].content);
+    assert.deepEqual(speechUser.changed.includes("rules.mechanicKind"), true);
+    assert.equal(speechUser.pendingGame, "sliding-blocks");
   } finally {
     global.fetch = originalFetch;
   }

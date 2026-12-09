@@ -120,13 +120,22 @@ test("a bad value the provider proposes cannot flip a field green — the valida
   assert.equal(session.phase, "collect", "confirm is refused while a field is not green");
 });
 
-test("the provider can fill a design green and the gate then opens, exactly as the validators say", () => {
+test("the provider can fill a design green, but the gate needs the user's decision too", () => {
   let session = loop.createSession({ spec: schema.emptyDesign() });
   ({ session } = loop.step(session, { type: "greet" }));
-  ({ session } = loop.step(session, { type: "utterance", updates: COMPLETE }));
+  // The provider's own values are proposals, however valid they are (D37).
+  const filled = loop.step(session, { type: "utterance", updates: COMPLETE });
+  session = filled.session;
   assert.equal(fields.roadmap(session.spec).isComplete, true);
+  assert.equal(filled.response.type, "review-needed", "green content the agent wrote is a draft");
+
+  const refused = loop.step(session, { type: "confirm" });
+  assert.equal(refused.session.phase, "wait", "the gate stays closed until the user accepts");
+
+  ({ session } = loop.step(session, { type: "accept" }));
+  assert.equal(session.phase, "confirm", "accepting the proposals is what opens it");
   ({ session } = loop.step(session, { type: "confirm" }));
-  assert.equal(session.phase, "review", "the gate opens only when every field is green");
+  assert.equal(session.phase, "review");
   ({ session } = loop.step(session, { type: "review" }));
   assert.equal(session.confirmed, true);
 });
@@ -255,6 +264,22 @@ test("“就做这个华容道” is an explicit request and fills the preset di
   const result = stubProvider.turn(schema.emptyDesign(), "就做这个华容道", { lastNudge: "name", language: "zh-CN" });
   assert.equal(result.updates["meta.name"], "华容道");
   assert.equal(result.pendingGame, null);
+});
+
+test("a commitment to spark's suggestion is an explicit request, not a question", () => {
+  // A live turn showed the cost of the old rule: the user agreed ("那就按你说的做俄罗斯方块吧") and
+  // the gate read it as a question, so nothing was written and the design never advanced.
+  const result = stubProvider.turn(schema.emptyDesign(), "那就按你说的做俄罗斯方块吧", {
+    lastNudge: "name",
+    language: "zh-CN",
+  });
+  assert.equal(result.updates["meta.name"], "俄罗斯方块");
+  assert.equal(result.updates["rules.mechanicKind"], "falling-blocks");
+  assert.equal(result.pendingGame, null);
+
+  // A real question still writes nothing.
+  const asked = stubProvider.turn(schema.emptyDesign(), "俄罗斯方块怎么玩？", { lastNudge: "name", language: "zh-CN" });
+  assert.deepEqual(asked.updates, {});
 });
 
 test("a bug report is answered, never stored as a field value", () => {

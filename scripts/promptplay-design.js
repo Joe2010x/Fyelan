@@ -3,7 +3,8 @@
  *
  * The model is a swappable provider (promptplay/llm.js), not a fixed stub. The two points where a
  * model plugs in are:
- *   - a conversational turn — a user message → field updates **and** a spoken reply;
+ *   - a conversational turn — a user message → field updates **and** a spoken reply (the Worker
+ *     answers it with two calls, a JSON note-taker then a plain-text voice, D35);
  *   - wording — a loop response → natural language (when a turn has no reply of its own).
  * The live provider is chosen by asking the Worker (GET /api/design/llm) whether a model is
  * available for this signed-in session; the key never reaches the browser (D23). Without one the
@@ -22,16 +23,20 @@
   const schema = win.FyelanPromptPlaySchema;
   const fields = win.FyelanPromptPlayFields;
   const loop = win.FyelanPromptPlayLoop;
+  const ledger = win.FyelanPromptPlayLedger;
+  const planner = win.FyelanPromptPlayPlanner;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const generate = win.FyelanPromptPlayGenerate;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !llm || !generate) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !llm || !generate) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
   const progressEl = doc.getElementById("roadmap-progress");
   const confirmBtn = doc.getElementById("confirm");
+  const acceptBtn = doc.getElementById("accept-proposals");
+  const saveBtn = doc.getElementById("save-draft");
   const input = doc.getElementById("user-input");
   const sendBtn = doc.getElementById("send");
   const decidesBtn = doc.getElementById("spark-decides");
@@ -64,6 +69,7 @@
 
   let session = loop.createSession({
     spec: schema.emptyDesign(),
+    ledger: ledger.create(),
     language: lang(),
     greeting: t("pp.greeting"),
   });
@@ -128,8 +134,13 @@
     roadmapEl.replaceChildren();
     for (const { key, i18n: keyI18n } of schema.FIELD_KEYS) {
       const { status, reason } = rm.fields[key];
+      // The validators say whether the content is valid; the ledger says whether the *user* decided
+      // it. A green field the agent proposed is shown as such, so "done" never silently means "the
+      // model decided this for you" (D37).
+      const decision = ledger.stateOf(session.ledger, rm, key);
+      const proposed = decision === ledger.PROPOSED;
       const li = doc.createElement("li");
-      li.className = `roadmap-item roadmap-${status}`;
+      li.className = `roadmap-item roadmap-${status}${proposed ? " roadmap-proposed" : ""}`;
       const label = doc.createElement("button");
       label.type = "button";
       label.className = "roadmap-label";
@@ -142,7 +153,7 @@
       label.addEventListener("click", () => startEdit(key, li));
       const statusLabel = doc.createElement("span");
       statusLabel.className = "roadmap-status";
-      statusLabel.textContent = t(`pp.status.${status}`);
+      statusLabel.textContent = proposed ? t("pp.status.proposed") : t(`pp.status.${status}`);
       li.append(label, statusLabel);
       if (reason) {
         const note = doc.createElement("span");
@@ -152,8 +163,17 @@
       }
       roadmapEl.append(li);
     }
+    const pending = ledger.proposedKeys(session.ledger, rm);
     progressEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length} ${t("pp.status.green")}`;
-    confirmBtn.disabled = !rm.isComplete || busy || Boolean(mountedGame);
+    // The confirm gate has two halves (D37): the checklist must be complete *and* nothing may still
+    // be the agent's proposal. Both are visible: the badge says which, the button says how many.
+    confirmBtn.disabled = !rm.isComplete || pending.length > 0 || busy || Boolean(mountedGame);
+    if (acceptBtn) {
+      acceptBtn.hidden = pending.length === 0;
+      acceptBtn.disabled = busy || pending.length === 0;
+      acceptBtn.textContent = `${t("pp.acceptProposals")} (${pending.length})`;
+      acceptBtn.title = pending.map((key) => FIELD_LABELS[key] || key).join(", ");
+    }
     return rm;
   }
 
@@ -190,10 +210,12 @@
         row.append(note);
         return;
       }
-      const result = loop.step(session, { type: "utterance", updates });
+      // A manual edit is the user's own decision, so the ledger records a confirmed value (D37).
+      const result = loop.step(session, { type: "utterance", updates, source: "user" });
       session = result.session;
       unmountGame();
       renderRoadmap();
+      scheduleSave();
       // A blocked value is reframed in the chat; a clean edit stays silent (the row says it all).
       if (result.response.type === "reframe") renderResponse(result.response);
     };
@@ -204,12 +226,23 @@
     if (input.focus) input.focus();
   }
 
-  /** The fields still not green, as the model sees them (labels localised for the conversation). */
+  /**
+   * The fields still not green, as the model sees them (labels localised for the conversation).
+   *
+   * They are listed in *design* order (promptplay/planner.js), not checklist order: the model reads
+   * the list top-down, so a checklist order would tell it "ask for the name first" — the very
+   * form-filling habit the deterministic path just stopped having (D39).
+   */
   function remainingFields() {
     const rm = fields.roadmap(session.spec);
     const language = session.language || lang();
+    const rank = (key) => {
+      const index = planner.ORDER.indexOf(key);
+      return index === -1 ? planner.ORDER.length : index;
+    };
     return schema.FIELD_KEYS
       .filter((field) => rm.fields[field.key].status !== fields.GREEN)
+      .sort((a, b) => rank(a.key) - rank(b.key))
       .map((field) => ({
         key: field.key,
         label: phrases ? phrases.fieldLabel(language, field.key) : FIELD_LABELS[field.key],
@@ -266,12 +299,21 @@
    * reply — a blocked topic is never repeated by the UI.
    */
   async function applyTurn(result) {
-    const { session: next, response } = loop.step(session, { type: "utterance", updates: (result && result.updates) || {} });
+    const { session: next, response } = loop.step(session, {
+      type: "utterance",
+      updates: (result && result.updates) || {},
+      // Provenance: the endpoint says which values it filled from a catalogue preset, so the ledger
+      // can keep them as proposals rather than as the user's decisions (D37). `source` is the
+      // fallback for callers that wrote the values themselves (an inline edit, "Spark decides").
+      sources: result && result.sources,
+      source: result && result.source,
+    });
     session = next;
     // A game the user asked about but did not (yet) ask to build stays pending, so a later "yes"
     // fills its preset instead of re-asking. A preset that was applied clears it.
     if (result && result.pendingGame !== undefined) session = { ...session, pendingGame: result.pendingGame };
     renderRoadmap();
+    scheduleSave();
     const reply = result && typeof result.reply === "string" && result.reply.trim()
       ? { text: result.reply.trim() }
       : null;
@@ -287,7 +329,8 @@
       // its ack is short and the nudge is what moves the design on).
       const awaitingAnswer = typeof result.pendingGame === "string" || result.replyOnly === true;
       const live = provider && provider.name === "http";
-      const important = ["confirm-offer", "not-ready", "conclude-offer", "review-fail"].includes(response.type);
+      const important = ["confirm-offer", "not-ready", "conclude-offer", "review-fail", "review-needed", "accepted"]
+        .includes(response.type);
       const nudgeRepeats = (response.type === "nudge" || response.type === "re-nudge") &&
         mentionsField(reply.text, response.target);
       if (!awaitingAnswer && (important || (!live && !nudgeRepeats))) await renderResponse(response);
@@ -622,11 +665,57 @@
         await renderResponse(reviewed.response);
         return;
       }
+      scheduleSave();
       sayKey("pp.confirmGenerating");
       const generated = await generateGame(session.spec);
       renderGenerated(generated);
     } finally {
       confirming = false;
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /**
+   * Accept the agent's proposals (D37). The user saying "yes, those are mine" is the only thing that
+   * turns a proposed gate field into a decision — not the model, and not a guess from the chat text.
+   */
+  async function acceptProposals() {
+    if (busy) return;
+    const rm = fields.roadmap(session.spec);
+    const pending = ledger.proposedKeys(session.ledger, rm);
+    if (pending.length === 0) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      const { session: next, response } = loop.step(session, { type: "accept", keys: pending });
+      session = next;
+      renderRoadmap();
+      scheduleSave();
+      await renderResponse(response);
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /**
+   * Save the draft and end this sitting. The design is already saved on every turn (D38), so this
+   * only makes the hand-off explicit — and the "draft saved" line it produces is true.
+   */
+  async function saveAndFinish() {
+    if (busy) return;
+    busy = true;
+    renderRoadmap();
+    try {
+      // Only claim a saved draft when the server actually has it.
+      const saved = await saveNow();
+      const { session: next, response } = loop.step(session, { type: "conclude" });
+      session = next;
+      renderRoadmap();
+      if (saved) await renderResponse(response);
+      else sayKey("pp.saveFailed");
+    } finally {
       busy = false;
       renderRoadmap();
     }
@@ -648,10 +737,70 @@
       const updates = provider.defaultFor(target);
       const reply = phrases ? phrases.text(session.language || lang(), "default", { fieldKey: target }) : "";
       hideTyping();
-      await applyTurn({ updates, reply });
+      // "Spark decides" is the user delegating a choice, so the value is theirs (D37).
+      await applyTurn({ updates, reply, source: "default" });
     } finally {
       busy = false;
       renderRoadmap();
+    }
+  }
+
+  // ── persistence (D38) ───────────────────────────────────────────────────────────────────────────
+  // The design used to live only in this page's memory: a refresh threw it away, and the "draft
+  // saved" line was a claim with nothing behind it. It is now saved on the server (one draft per
+  // signed-in user) after every turn, debounced — and restored on load, so a design survives a
+  // refresh, a tab close and a different device.
+
+  let saveTimer = null;
+  let saveChain = Promise.resolve();
+
+  /** What is persisted: the design, who decided what, and where the conversation had got to. */
+  function snapshot() {
+    return {
+      spec: session.spec,
+      ledger: session.ledger,
+      phase: session.phase,
+      language: session.language || lang(),
+    };
+  }
+
+  /** Debounced save: a burst of edits becomes one request, and a failure is silent (offline-first). */
+  function scheduleSave() {
+    if (saveTimer) win.clearTimeout(saveTimer);
+    saveTimer = win.setTimeout(() => {
+      saveTimer = null;
+      saveNow();
+    }, 600);
+  }
+
+  /** Saves are serialised so two PUTs can never land out of order. */
+  function saveNow() {
+    saveChain = saveChain
+      .then(() => fetch("/api/design/session", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(snapshot()),
+      }))
+      .then((response) => response && response.ok)
+      .catch(() => false);
+    return saveChain;
+  }
+
+  /** The saved draft for this user, or null (a guest, nothing saved, or the endpoint is down). */
+  async function restore() {
+    try {
+      const response = await fetch("/api/design/session", { credentials: "same-origin" });
+      if (!response || !response.ok) return null;
+      const body = await response.json();
+      const design = body && body.design;
+      // A draft that does not match the contract is ignored rather than trusted: the validators and
+      // the loop would reject it anyway, and a half-restored session is worse than a fresh one.
+      if (!design || typeof design !== "object") return null;
+      if (!schema.validateShape(design.spec).ok) return null;
+      return design;
+    } catch {
+      return null;
     }
   }
 
@@ -661,14 +810,27 @@
   });
   decidesBtn.addEventListener("click", sparkDecides);
   confirmBtn.addEventListener("click", confirmDesign);
+  if (acceptBtn) acceptBtn.addEventListener("click", acceptProposals);
+  if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());
 
   async function init() {
     try {
+      // Restore before the greeting: a returning user should see their design, not an empty list.
+      const restored = await restore();
+      if (restored) {
+        session = loop.createSession({
+          spec: restored.spec,
+          ledger: restored.ledger,
+          language: restored.language || lang(),
+          greeting: t("pp.greeting"),
+        });
+      }
       const { session: greeted, response } = loop.step(session, { type: "greet" });
       session = greeted;
       renderRoadmap();
       await renderResponse(response);
+      if (restored) sayKey("pp.restored");
       // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
       // language switch must re-render both: watch <html lang> and redraw.
       if (win.MutationObserver) {

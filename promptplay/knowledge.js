@@ -285,8 +285,13 @@
   /**
    * Does the message ask for a game to be *made*, not merely ask about one? This is the difference
    * between "do you know Klotski?" (answer, then ask) and "make me a Klotski game" (fill the preset).
+   *
+   * The commitment phrases matter as much as the imperatives: after spark proposes a direction, a
+   * natural way to say yes is "那就按你说的做俄罗斯方块吧" — which contains no "I want to make" but
+   * is unmistakably a decision. Without them the D29 gate treated a clearly-committed user as a
+   * question and wrote nothing, so the design never advanced (found in a live turn).
    */
-  const INTENT = /(想做|做一个|做一|我要做|我要一|要做一个|想要|设计|来一个|来一|帮我做|做成|就做|做这个|就这个|开始做|开做|开工|开始吧|make|build|create|design|i want|i'd like|let'?s make|let'?s build)/i;
+  const INTENT = /(想做|做一个|做一|我要做|我要一|要做一个|想要|设计|来一个|来一|帮我做|做成|就做|做这个|就这个|开始做|开做|开工|开始吧|按你说的|照你说的|听你的|照这个做|按这个来|make|build|create|design|i want|i'd like|let'?s make|let'?s build|go with that|sounds good,? let'?s)/i;
   /** A knowledge question: answered directly, never turned into field values. */
   const QUESTION = /[?？]|吗|你知道|知道|认识|听说过|是什么|怎么玩|什么游戏|哪些游戏|哪些|哪个游戏|你会什么|你能做什么|有什么游戏|what games|which games|what can you do|what do you know|what is|what'?s|do you know|have you heard/i;
   /** A yes to a pending "shall I design it?" — CJK has no word boundary, so the two are separate. */

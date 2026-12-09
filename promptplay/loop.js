@@ -1,7 +1,7 @@
 /**
  * The spark loop: the conversation state machine that governs a design session. This is the
- * "loop" — GREET → COLLECT ↔ WAIT → (no progress / timeout) STALL → (all green) CONFIRM → REVIEW
- * → EXIT. The model is the *voice*; this FSM is the *skeleton*.
+ * "loop" — GREET → COLLECT ↔ WAIT → (no progress / timeout) STALL → (all green + nothing proposed)
+ * CONFIRM → REVIEW → EXIT. The model is the *voice*; this FSM is the *skeleton*.
  *
  * The contract that keeps the experience human but controllable:
  *   - a turn is only *progress* if a field moves toward green (or a red is fixed); the model can
@@ -11,8 +11,11 @@
  *     agent offers to conclude, never looping forever;
  *   - a turn never ends silently: it always nudges to the most important remaining field, so the
  *     agent is guiding ("一步一步"), not waiting passively;
- *   - the confirm gate is `every field green` (promptplay/fields.js), so the model cannot
- *     self-report completion; a red stays red until it is genuinely fixed.
+ *   - the confirm gate is two facts, not one: `every field green` (promptplay/fields.js) **and**
+ *     `no gate field merely proposed` (promptplay/ledger.js). Green content the agent wrote is a
+ *     draft, not the user's decision — the ledger records who decided what, and only the user can
+ *     confirm a proposal (they type the value, tap "you decide", or accept it with an `accept`
+ *     event). The model can never confirm anything, whatever it says.
  *
  * The model plugs in at exactly two points, both pure hooks the client or a later LLM fills:
  *   - extraction — a user utterance → field updates (the { updates } an event carries);
@@ -26,29 +29,35 @@
     typeof module !== "undefined" ? require("./fields.js") : root.FyelanPromptPlayFields,
     typeof module !== "undefined" ? require("./persona.js") : root.FyelanPromptPlayPersona,
     typeof module !== "undefined" ? require("./safety.js") : root.FyelanPromptPlaySafety,
+    typeof module !== "undefined" ? require("./ledger.js") : root.FyelanPromptPlayLedger,
+    typeof module !== "undefined" ? require("./planner.js") : root.FyelanPromptPlayPlanner,
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayLoop = api;
 })(
   typeof globalThis !== "undefined" ? globalThis : this,
-  function (schema, fields, persona, safety) {
-    const { FIELD_KEYS, clone } = schema;
+  function (schema, fields, persona, safety, ledgerOf, planner) {
+    const { clone } = schema;
     const { roadmap } = fields;
     const { GREET, turnBudgetForLevel } = persona;
 
     /**
      * A fresh session in the "greet" phase. The caller steps a "greet" event to get the greeting
-     * and move to "wait". `spec` is cloned so the session never mutates the caller's spec.
+     * and move to "wait". `spec` and `ledger` are cloned so the session never mutates the caller's.
      *
      * `language` and `greeting` are presentation hints the page passes in (the loop itself never
      * translates): the greeting is the already-localised `pp.greeting` line, and the language lets
      * the deterministic provider answer in the user's locale.
+     *
+     * The `ledger` is who decided what (promptplay/ledger.js). A session created without one starts
+     * empty, so a gate field with content but no record is *proposed* — the conservative default.
      */
-    function createSession({ spec, level = 1, turnBudget, language = "en", greeting } = {}) {
+    function createSession({ spec, level = 1, turnBudget, language = "en", greeting, ledger } = {}) {
       const budget = turnBudget == null ? turnBudgetForLevel(level) : turnBudget;
       return {
         phase: "greet",
         spec: clone(spec),
+        ledger: ledgerOf.clone(ledger),
         level,
         turnBudget: budget,
         language,
@@ -84,19 +93,22 @@
       );
     }
 
-    /** The field to nudge: reds first, then yellows, then empties — each in checklist priority. */
-    function pickNudge(rm) {
-      for (const status of ["red", "yellow"]) {
-        const match = rm.blockers.find((blocker) => blocker.status === status);
-        if (match) return match.key;
-      }
-      const empty = FIELD_KEYS.find(({ key }) => rm.fields[key].status === "empty");
-      return empty ? empty.key : null;
+    /**
+     * The field to nudge: delegated to the planner (promptplay/planner.js). It follows the thread the
+     * last turn opened, re-asks an unanswered question instead of changing the subject, and otherwise
+     * works the main line in *design* order (a board needs a mechanic; a title comes last). The loop
+     * no longer hard-codes "name first" — that was the form-filling feel (D39).
+     */
+    function pickNudge(rm, session, touched) {
+      return planner.nextTarget(rm, {
+        lastNudge: session ? session.lastNudge : null,
+        touched,
+      });
     }
 
     function handleGreet(session) {
       return {
-        session: { ...session, phase: "wait", turnCount: 1, lastNudge: pickNudge(roadmap(session.spec)) },
+        session: { ...session, phase: "wait", turnCount: 1, lastNudge: pickNudge(roadmap(session.spec), session) },
         response: { type: "greet", text: session.greeting || GREET },
       };
     }
@@ -112,9 +124,21 @@
       const spec = applyUpdates(clone(session.spec), safe);
       const after = roadmap(spec);
       const didProgress = progressed(before, after);
+      const paths = Object.keys(safe);
+      // Who decided what: a value the user typed is theirs, a value the model or a preset wrote is a
+      // proposal until they accept it (promptplay/ledger.js). Only the paths that were actually
+      // applied are recorded — a blocked value never enters the ledger either.
+      const ledger = ledgerOf.record(session.ledger, {
+        paths,
+        source: event.source || "assistant",
+        sources: event.sources,
+      });
+      // What this turn decided is the thread the next question should come from (promptplay/planner.js).
+      const touched = ledgerOf.touchedKeys(paths);
       const next = {
         ...session,
         spec,
+        ledger,
         turnCount: session.turnCount + 1,
         turnsSinceProgress: didProgress ? 0 : session.turnsSinceProgress + 1,
       };
@@ -125,8 +149,17 @@
       const reframe = (response) =>
         blocked.length > 0 ? { ...response, type: "reframe", category: blocked[0].category } : response;
 
-      // The confirm gate: every field green. The model cannot get here by self-reporting.
+      // The confirm gate has two halves, and both must hold: every field green (the validators) and
+      // no gate field merely proposed (the ledger). An all-green design the agent wrote is a draft,
+      // not a decision — offering to generate it here is the "I decided for you" failure (D37).
       if (after.isComplete) {
+        const waiting = ledgerOf.proposedKeys(ledger, after);
+        if (waiting.length > 0) {
+          return {
+            session: { ...next, phase: "wait" },
+            response: reframe({ type: "review-needed", fields: waiting }),
+          };
+        }
         return {
           session: { ...next, phase: "confirm" },
           response: reframe({ type: "confirm-offer", text: "everything checks out — shall I confirm?" }),
@@ -140,7 +173,7 @@
         };
       }
       // Otherwise guide to the most important remaining field.
-      const target = pickNudge(after);
+      const target = pickNudge(after, session, touched);
       return {
         session: { ...next, phase: "wait", lastNudge: target },
         response: reframe({ type: "nudge", target, status: target ? after.fields[target].status : null }),
@@ -155,7 +188,7 @@
           response: { type: "conclude-offer", reason: "timeout", draft: true },
         };
       }
-      const target = pickNudge(roadmap(session.spec));
+      const target = pickNudge(roadmap(session.spec), session);
       return {
         session: { ...next, phase: "stall" },
         response: { type: "re-nudge", target, reason: "timeout" },
@@ -170,7 +203,37 @@
           response: { type: "not-ready", blockers: rm.blockers },
         };
       }
+      // Green is not enough: a gate field the agent wrote is still the agent's proposal (D37).
+      const waiting = ledgerOf.proposedKeys(session.ledger, rm);
+      if (waiting.length > 0) {
+        return { session, response: { type: "review-needed", fields: waiting } };
+      }
       return { session: { ...session, phase: "review" }, response: { type: "confirm", blockers: [] } };
+    }
+
+    /**
+     * Accept proposals: the user says "yes, those are mine". `keys` restricts it to specific fields
+     * (a row-level accept); omitting it accepts every outstanding proposal.
+     *
+     * This is the only way a proposed gate field becomes confirmed, together with the user typing the
+     * value themselves — the model can never do it, which is the whole point of the ledger.
+     */
+    function handleAccept(session, event) {
+      const rm = roadmap(session.spec);
+      const keys = Array.isArray(event.keys) && event.keys.length > 0
+        ? event.keys
+        : ledgerOf.proposedKeys(session.ledger, rm);
+      const ledger = ledgerOf.confirm(session.ledger, keys);
+      const waiting = ledgerOf.proposedKeys(ledger, rm);
+      const ready = waiting.length === 0 && rm.isComplete;
+      return {
+        // Confirming the last proposal with a complete checklist lands in "confirm", exactly as an
+        // all-confirmed utterance would — the user has nothing left to decide before generating.
+        session: ready ? { ...session, ledger, phase: "confirm" } : { ...session, ledger },
+        response: ready
+          ? { type: "confirm-offer", text: "everything is yours to confirm now — shall I generate it?" }
+          : { type: "accepted", fields: keys, waiting },
+      };
     }
 
     function handleReview(session) {
@@ -181,8 +244,14 @@
           response: { type: "review-fail", blockers: rm.blockers },
         };
       }
+      const waiting = ledgerOf.proposedKeys(session.ledger, rm);
+      if (waiting.length > 0) {
+        return { session, response: { type: "review-needed", fields: waiting } };
+      }
+      // Generating is the strongest confirmation there is: the user approved the design they are
+      // about to get, so the whole ledger is sealed with it.
       return {
-        session: { ...session, phase: "exit", confirmed: true, draft: true },
+        session: { ...session, ledger: ledgerOf.seal(session.ledger), phase: "exit", confirmed: true, draft: true },
         response: { type: "confirmed", spec: session.spec },
       };
     }
@@ -216,6 +285,8 @@
           return handleTimeout(session);
         case "confirm":
           return handleConfirm(session);
+        case "accept":
+          return handleAccept(session, event);
         case "review":
           return handleReview(session);
         case "conclude":

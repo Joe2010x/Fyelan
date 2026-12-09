@@ -44,14 +44,29 @@ test("the session carries the page language and the localised greeting (presenta
   assert.equal(plain.response.text, "Welcome — I'm your helper. Let's design a game together. What would you like to make?");
 });
 
-test("a happy path runs greet → complete → confirm → review → confirmed", () => {
+test("a happy path: greet → complete → confirm the proposals → confirm → review → confirmed", () => {
   let session = createSession({ spec: schema.emptyDesign() });
   ({ session } = step(session, { type: "greet" }));
 
-  // The whole design is filled in one utterance: it becomes complete, so the agent offers to confirm.
-  ({ session } = step(session, { type: "utterance", updates: COMPLETE }));
-  assert.equal(session.phase, "confirm");
+  // The whole design is filled in one utterance. The content is valid, but the agent wrote it, so the
+  // gate offers a review instead of a confirm (D37): green is not the same as the user's decision.
+  const filled = step(session, { type: "utterance", updates: COMPLETE });
+  session = filled.session;
   assert.equal(fields.roadmap(session.spec).isComplete, true);
+  assert.equal(filled.response.type, "review-needed");
+  assert.deepEqual(filled.response.fields, ["concept", "mechanic", "winlose", "board", "difficulty"]);
+  assert.equal(session.phase, "wait", "the confirm gate stays closed");
+
+  // Confirming is refused for the same reason: the agent cannot confirm its own proposal.
+  const refused = step(session, { type: "confirm" });
+  assert.equal(refused.response.type, "review-needed");
+  assert.equal(refused.session.phase, "wait");
+
+  // The user accepts the proposals: they are the user's decisions now, and the gate opens.
+  const accepted = step(session, { type: "accept" });
+  session = accepted.session;
+  assert.equal(accepted.response.type, "confirm-offer");
+  assert.equal(session.phase, "confirm");
 
   ({ session } = step(session, { type: "confirm" }));
   assert.equal(session.phase, "review");
@@ -60,6 +75,33 @@ test("a happy path runs greet → complete → confirm → review → confirmed"
   assert.equal(session.phase, "exit");
   assert.equal(session.confirmed, true);
   assert.ok(isConcluded(session));
+});
+
+test("a design the user wrote themselves reaches the confirm gate in one step", () => {
+  let session = createSession({ spec: schema.emptyDesign() });
+  ({ session } = step(session, { type: "greet" }));
+  const filled = step(session, { type: "utterance", updates: COMPLETE, source: "user" });
+  session = filled.session;
+  // No proposal, so no extra review step — the gate opens immediately.
+  assert.equal(filled.response.type, "confirm-offer");
+  assert.equal(session.phase, "confirm");
+});
+
+test("accepting one proposal leaves the rest open, and says so", () => {
+  let session = createSession({ spec: schema.emptyDesign() });
+  ({ session } = step(session, { type: "greet" }));
+  ({ session } = step(session, { type: "utterance", updates: COMPLETE }));
+
+  const { session: next, response } = step(session, { type: "accept", keys: ["mechanic"] });
+  assert.equal(response.type, "accepted", "a partial accept is not the end of the review");
+  assert.deepEqual(response.fields, ["mechanic"]);
+  assert.deepEqual(response.waiting, ["concept", "winlose", "board", "difficulty"]);
+  assert.equal(next.phase, "wait", "the gate is still closed");
+
+  // Generating is still refused.
+  const refused = step(next, { type: "review" });
+  assert.equal(refused.response.type, "review-needed");
+  assert.equal(refused.session.phase, "wait", "a refused review leaves the session where it was");
 });
 
 test("no progress for the turn budget offers to conclude, never loops forever", () => {
