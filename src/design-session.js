@@ -6,13 +6,14 @@
  * the profile, and this endpoint is its only reader and writer (D38).
  *
  * What is stored: the `spec` (the design contract, promptplay/schema.js), the `ledger` (who decided
- * what, promptplay/ledger.js), the FSM `phase`, and the conversation `language`. The spec is
- * validated here with the same `validateShape` the generator uses, so a draft that cannot be
- * generated is refused rather than saved — a half-restored session is worse than a fresh one.
+ * what, promptplay/ledger.js), the FSM `phase`, the conversation `language`, and the `notes` the user
+ * left on lines of the generated code (D46). The spec is validated here with the same `validateShape`
+ * the generator uses, so a draft that cannot be generated is refused rather than saved — a
+ * half-restored session is worse than a fresh one.
  *
- * `GET` is the restore (a design or `null`); `PUT` is the upsert. A guest gets 401, a deployment
- * without the D1 binding gets 503, and the page treats both as "no draft" and stays usable. `src/`
- * stays ESM.
+ * `GET` is the restore (a design or `null`); `PUT` is the upsert; `DELETE` is the reset. A guest gets
+ * 401, a deployment without the D1 binding gets 503, and the page treats both as "no draft" and stays
+ * usable. `src/` stays ESM.
  */
 import { createAuth } from "./auth.js";
 import schema from "../promptplay/schema.js";
@@ -21,9 +22,39 @@ import schema from "../promptplay/schema.js";
 const MAX_BODY_BYTES = 64 * 1024;
 const PHASES = new Set(["greet", "wait", "collect", "stall", "confirm", "review", "exit"]);
 const MAX_LANGUAGE = 16;
+// Code review notes (D46): a small, bounded list anchored to a file + line of the generated listing.
+const NOTE_FILES = new Set(["design.json", "manifest.json", "ui.json", "engine.js"]);
+const MAX_NOTES = 50;
+const MAX_NOTE_CHARS = 500;
+const MAX_SNIPPET_CHARS = 200;
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
+}
+
+/**
+ * Notes are the user's own words about generated code. They are not part of the design contract, so
+ * this endpoint is the only thing that validates them: an allow-listed file, a positive line, bounded
+ * text, and a snippet kept for when a later engine update moves the line (drift is accepted, D46).
+ */
+function cleanNotes(value) {
+  if (!Array.isArray(value)) return [];
+  const notes = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const file = NOTE_FILES.has(entry.file) ? entry.file : null;
+    const line = Number(entry.line);
+    const text = typeof entry.text === "string" ? entry.text.trim().slice(0, MAX_NOTE_CHARS) : "";
+    if (!file || !Number.isInteger(line) || line < 1 || text === "") continue;
+    notes.push({
+      file,
+      line,
+      text,
+      snippet: typeof entry.snippet === "string" ? entry.snippet.trim().slice(0, MAX_SNIPPET_CHARS) : "",
+    });
+    if (notes.length >= MAX_NOTES) break;
+  }
+  return notes;
 }
 
 /** Verify the session (the design page is login-gated, D14); a draft attaches to an account. */
@@ -42,6 +73,7 @@ async function currentUserId(env, request) {
 function parseRow(row) {
   let spec = null;
   let ledger = null;
+  let notes = [];
   try {
     spec = JSON.parse(row.spec);
   } catch {
@@ -52,17 +84,23 @@ function parseRow(row) {
   } catch {
     ledger = null;
   }
+  try {
+    notes = row.notes ? cleanNotes(JSON.parse(row.notes)) : [];
+  } catch {
+    notes = [];
+  }
   if (!spec || typeof spec !== "object" || !schema.validateShape(spec).ok) return null;
   return {
     spec,
     ledger: ledger && typeof ledger === "object" && ledger.fields ? ledger : { fields: {} },
     phase: PHASES.has(row.phase) ? row.phase : "wait",
     language: typeof row.language === "string" ? row.language : null,
+    notes,
     updatedAt: Number(row.updatedAt) || null,
   };
 }
 
-/** The cleaned write: a valid spec, a ledger object, a known phase and a short language. */
+/** The cleaned write: a valid spec, a ledger object, a known phase, a short language and safe notes. */
 function cleanWrite(body) {
   if (!body || typeof body !== "object") return null;
   const spec = body.spec;
@@ -75,6 +113,7 @@ function cleanWrite(body) {
     ledger,
     phase: PHASES.has(body.phase) ? body.phase : "wait",
     language: typeof body.language === "string" ? body.language.slice(0, MAX_LANGUAGE) : null,
+    notes: cleanNotes(body.notes),
   };
 }
 
@@ -88,7 +127,7 @@ export async function handleDesignSession(request, env) {
   if (request.method === "GET") {
     try {
       const row = await env.DB.prepare(
-        `SELECT spec, ledger, phase, language, updated_at AS updatedAt
+        `SELECT spec, ledger, phase, language, notes, updated_at AS updatedAt
          FROM designs WHERE user_id = ?`,
       )
         .bind(userId)
@@ -119,25 +158,37 @@ export async function handleDesignSession(request, env) {
     const now = Date.now();
     try {
       await env.DB.prepare(
-        `INSERT INTO designs (id, user_id, spec, ledger, phase, language, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO designs (id, user_id, spec, ledger, phase, language, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            spec = excluded.spec,
            ledger = excluded.ledger,
            phase = excluded.phase,
            language = excluded.language,
+           notes = excluded.notes,
            updated_at = excluded.updated_at`,
       )
         .bind(
           crypto.randomUUID(), userId,
           JSON.stringify(clean.spec), JSON.stringify(clean.ledger),
-          clean.phase, clean.language, now, now,
+          clean.phase, clean.language, JSON.stringify(clean.notes), now, now,
         )
         .run();
     } catch {
       return json({ error: "storage_failed" }, 503);
     }
     return json({ ok: true, updatedAt: now });
+  }
+
+  // Reset (D46): clear the whole design, including the saved draft. The page resets locally either
+  // way, so this only has to report whether the server copy is really gone.
+  if (request.method === "DELETE") {
+    try {
+      await env.DB.prepare("DELETE FROM designs WHERE user_id = ?").bind(userId).run();
+    } catch {
+      return json({ error: "storage_failed" }, 503);
+    }
+    return json({ ok: true });
   }
 
   return json({ error: "method_not_allowed" }, 405);

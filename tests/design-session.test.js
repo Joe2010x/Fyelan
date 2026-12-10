@@ -12,7 +12,8 @@ function fakeDb() {
   const rows = new Map();
   return {
     rows,
-    prepare() {
+    prepare(sql) {
+      const statement = String(sql);
       return {
         args: [],
         bind(...args) {
@@ -23,9 +24,22 @@ function fakeDb() {
           return rows.get(this.args[0]) || null;
         },
         async run() {
-          const [id, userId, spec, ledger, phase, language, , updatedAt] = this.args;
+          // The reset's DELETE (D46) shares the prepare/bind/run surface with the upsert.
+          if (/^\s*DELETE\s+FROM/i.test(statement)) {
+            rows.delete(this.args[0]);
+            return { success: true };
+          }
+          const [id, userId, spec, ledger, phase, language, notes, , updatedAt] = this.args;
           const existing = rows.get(userId);
-          rows.set(userId, { id: existing ? existing.id : id, spec, ledger, phase, language, updatedAt });
+          rows.set(userId, {
+            id: existing ? existing.id : id,
+            spec,
+            ledger,
+            phase,
+            language,
+            notes,
+            updatedAt,
+          });
           return { success: true };
         },
       };
@@ -131,4 +145,55 @@ test("a row written by an older version is ignored rather than half-restored", a
   db.rows.set("u-1", { id: "d-1", spec: "{not json", ledger: "{}", phase: "wait", language: null, updatedAt: 1 });
   const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), envWith({ db })));
   assert.deepEqual(got, { design: null });
+});
+
+test("code review notes round-trip, and the server keeps only the valid ones", async () => {
+  const env = envWith();
+  const put = await handleDesignSession(request({
+    ...DESIGN(),
+    notes: [
+      { file: "engine.js", line: 12, text: "  the click stops after one move  ", snippet: "function tap()" },
+      { file: "evil.txt", line: 1, text: "not a generated file" },
+      { file: "engine.js", line: 0, text: "no line zero" },
+      { file: "engine.js", line: 3, text: "   " },
+      { file: "manifest.json", line: 2, text: "x".repeat(900) },
+    ],
+  }), env);
+  assert.equal(put.status, 200);
+
+  const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.equal(got.design.notes.length, 2, "the unknown file, the bad line and the blank text are dropped");
+  assert.deepEqual(got.design.notes[0], {
+    file: "engine.js",
+    line: 12,
+    text: "the click stops after one move",
+    snippet: "function tap()",
+  });
+  assert.equal(got.design.notes[1].file, "manifest.json");
+  assert.equal(got.design.notes[1].text.length, 500, "the text is capped, never trusted");
+});
+
+test("a draft with no notes round-trips as an empty list", async () => {
+  const env = envWith();
+  await handleDesignSession(request(DESIGN()), env);
+  const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.deepEqual(got.design.notes, []);
+});
+
+test("DELETE clears the saved draft — the reset button's server half", async () => {
+  const env = envWith();
+  await handleDesignSession(request(DESIGN()), env);
+  const removed = await handleDesignSession(request(undefined, "DELETE"), env);
+  assert.equal(removed.status, 200);
+  assert.equal((await bodyJson(removed)).ok, true);
+  const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.deepEqual(got, { design: null });
+});
+
+test("DELETE without a session is refused, and without D1 answers 503", async () => {
+  const guest = await handleDesignSession(request(undefined, "DELETE"), envWith({ authed: false }));
+  assert.equal(guest.status, 401);
+  const dry = await handleDesignSession(request(undefined, "DELETE"), { ...envWith(), DB: null });
+  assert.equal(dry.status, 503);
+  assert.equal((await bodyJson(dry)).error, "no_database");
 });

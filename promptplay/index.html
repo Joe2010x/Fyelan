@@ -53,7 +53,7 @@
             <button type="button" id="design-mode" class="design-mode" aria-live="polite" hidden></button>
             <div id="chat-log" class="chat-log"></div>
             <div class="chat-bar">
-              <input id="user-input" type="text" data-i18n-attr="placeholder:pp.yourTurnPlaceholder" aria-label="Your message" />
+              <textarea id="user-input" rows="1" data-i18n-attr="placeholder:pp.yourTurnPlaceholder" aria-label="Your message"></textarea>
               <button id="send" type="button" class="btn btn-primary btn-sm" data-i18n="pp.send">Send</button>
             </div>
             <div class="design-actions">
@@ -64,6 +64,9 @@
               <!-- Saves the draft and ends this sitting. The design is persisted on every turn
                    (D38), so the "draft saved" line it produces is true. -->
               <button id="save-draft" type="button" class="btn btn-outline btn-sm" data-i18n="pp.save">Save draft</button>
+              <!-- Two-step reset (D46): the first click arms, the second clears the design and the
+                   saved draft. Never a native confirm() — it cannot be styled or driven by a test. -->
+              <button id="reset-design" type="button" class="btn btn-outline btn-sm btn-danger" data-i18n="pp.reset" data-i18n-attr="title:pp.resetHint">Reset</button>
             </div>
           </div>
 
@@ -110,6 +113,8 @@
   <script src="/promptplay/planner.js"></script>
   <script src="/promptplay/loop.js"></script>
   <script src="/promptplay/review.js"></script>
+  <!-- The code listing is what the generated-code panel shows; it needs no engine, only the package. -->
+  <script src="/promptplay/codeview.js"></script>
   <script src="/promptplay/llm.js"></script>
   <script src="/promptplay/generate.js"></script>
   <script src="/scripts/promptplay-design.js"></script>

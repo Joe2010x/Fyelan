@@ -258,6 +258,16 @@ img {
   border-color: var(--text-muted);
 }
 
+/* The two-step reset (D46): a destructive action, visually quieter than the accent button. */
+.btn-danger {
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.btn-danger:hover {
+  border-color: #b91c1c;
+}
+
 .btn-sm {
   padding: 7px 13px;
   font-size: 0.84rem;
@@ -2028,11 +2038,29 @@ img {
 .chat-bar {
   display: flex;
   gap: 0.5rem;
+  align-items: flex-end;
 }
 
-.chat-bar input {
+/* A wrapping, auto-growing textarea (D46): Enter sends, Shift+Enter keeps the newline. */
+.chat-bar textarea {
   flex: 1;
   min-width: 0;
+  min-height: 2.6rem;
+  max-height: 10rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.6rem;
+  background: var(--bg-elevated, #fff);
+  color: var(--text, #111827);
+  font: inherit;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+}
+
+.chat-bar textarea:focus-visible {
+  outline: 2px solid var(--indigo, #6d5efc);
+  outline-offset: 2px;
 }
 
 .design-actions {
@@ -2088,7 +2116,22 @@ img {
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--border, #e5e7eb);
   border-radius: 0.5rem;
+  background: var(--bg-elevated, #fff);
+  color: var(--text, #111827);
   font: inherit;
+  line-height: 1.45;
+}
+
+/* A prose/JSON field is a wrapping textarea (D46); it takes the row and grows downwards. */
+.roadmap-item textarea.roadmap-edit-input {
+  flex: 1 1 100%;
+  width: 100%;
+  min-height: 2.6rem;
+  max-height: 15rem;
+  resize: vertical;
+  overflow-y: auto;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
 }
 
 .roadmap-item .roadmap-status {
@@ -2132,9 +2175,185 @@ img {
 .roadmap-goal-label { font-size: 0.8rem; }
 .roadmap-goal-input { width: 4.5rem; }
 
+/* The generated-code review (D46): read-only source, line-anchored notes, and the export report. */
+.code-files {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 0.25rem 0 0.6rem;
+}
+
+.code-file {
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 999px;
+  background: var(--surface-2, #f9fafb);
+  color: var(--muted, #6b7280);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.code-file.active {
+  border-color: var(--accent, #e85d3f);
+  background: var(--accent-soft, #fff0eb);
+  color: var(--text, #111827);
+  font-weight: 600;
+}
+
+.code-view {
+  max-height: 420px;
+  overflow: auto;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.75rem;
+  background: var(--surface-2, #f9fafb);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.code-line {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0 0.75rem 0 0;
+}
+
+.code-line:hover {
+  background: rgba(128, 128, 128, 0.06);
+}
+
+.code-line-no {
+  flex: none;
+  width: 3.2rem;
+  padding: 0 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--muted, #9ca3af);
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+  user-select: none;
+}
+
+.code-line-no:hover,
+.code-line-no:focus-visible {
+  color: var(--accent, #e85d3f);
+}
+
+.code-line code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text, #111827);
+}
+
+.code-note {
+  margin: 0.15rem 0 0.4rem 3.8rem;
+  padding: 0.35rem 0.6rem;
+  border-left: 3px solid var(--accent, #e85d3f);
+  border-radius: 0.35rem;
+  background: var(--accent-soft, #fff0eb);
+  color: var(--text, #111827);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}
+
+.code-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.2rem 0 0.6rem 3.8rem;
+}
+
+.code-note-input,
+.code-report-out {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.5rem;
+  background: var(--bg-elevated, #fff);
+  color: var(--text, #111827);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  resize: none;
+  overflow-y: auto;
+}
+
+.code-note-controls {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.code-notes-heading {
+  margin-top: 1rem;
+}
+
+.code-notes {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.code-notes li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.code-note-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent, #e85d3f);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.code-notes-empty {
+  color: var(--muted, #6b7280);
+}
+
+.code-report {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.code-report-out {
+  min-height: 8rem;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+
+.code-readonly {
+  font-size: 0.8rem;
+  color: var(--muted, #6b7280);
+}
+
 @media (max-width: 720px) {
   .design-layout {
     grid-template-columns: 1fr;
+  }
+
+  .code-line-no {
+    width: 2.4rem;
+  }
+
+  .code-note,
+  .code-note-editor {
+    margin-left: 1rem;
   }
 
   .chat-log {

@@ -19,6 +19,7 @@ const knowledge = require("../promptplay/knowledge.js");
 const loop = require("../promptplay/loop.js");
 const ledgerModule = require("../promptplay/ledger.js");
 const llm = require("../promptplay/llm.js");
+const codeview = require("../promptplay/codeview.js");
 const generate = require("../promptplay/generate.js");
 const i18n = require("../scripts/i18n.js");
 
@@ -93,6 +94,11 @@ function makeDocument() {
   const byId = new Map();
   const main = element("main");
   const documentElement = { lang: "en" };
+  // The chat input is a textarea in the real page. The fake document does not parse HTML, so seed
+  // the one element whose tag the behaviour depends on (Enter sends, Shift+Enter wraps).
+  const userInput = element("textarea");
+  userInput.id = "user-input";
+  byId.set("user-input", userInput);
   return {
     main,
     byId,
@@ -137,6 +143,7 @@ function boot({
   restoreDesign = null,
   restoreStatus = 200,
   saveStatus = 200,
+  deleteStatus = 200,
 } = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
@@ -182,6 +189,9 @@ function boot({
         if ((init && init.method) === "PUT") {
           return saveStatus === 200 ? respond(200, { ok: true }) : respond(saveStatus, { error: "storage_failed" });
         }
+        if ((init && init.method) === "DELETE") {
+          return deleteStatus === 200 ? respond(200, { ok: true }) : respond(deleteStatus, { error: "storage_failed" });
+        }
         return respond(restoreStatus, restoreStatus === 200 ? { design: restoreDesign } : { error: "storage_failed" });
       }
       if (String(url) === "/api/design/generate") {
@@ -209,6 +219,7 @@ function boot({
   context.FyelanPromptPlayLoop = loop;
   context.FyelanPromptPlayLlm = llm;
   context.FyelanPromptPlayGenerate = generate;
+  context.FyelanPromptPlayCodeview = codeview;
   context.FyelanI18n = i18n;
 
   vm.createContext(context);
@@ -222,6 +233,21 @@ async function flush() {
 
 function chatTexts(page) {
   return page.byId.get("chat-log").children.map((node) => node.textContent);
+}
+
+/** All text under a fake-DOM node (its textContent does not aggregate children like the real DOM). */
+function nodeText(node) {
+  if (!node) return "";
+  const own = typeof node.textContent === "string" ? node.textContent : "";
+  return [own, ...(node.children || []).map(nodeText)].filter((part) => part !== "").join(" ");
+}
+
+/** Every descendant matching a predicate (the fake DOM has no real querySelectorAll). */
+function findAll(node, predicate, out = []) {
+  if (!node) return out;
+  if (predicate(node)) out.push(node);
+  for (const child of node.children || []) findAll(child, predicate, out);
+  return out;
 }
 
 /**
@@ -374,9 +400,10 @@ test("a yellow blocker opens its row editor instead of overwriting the user's wo
   await flush();
 
   const row = page.byId.get("roadmap").children[7]; // win & lose
+  assert.equal(row.children[0].tagName, "TEXTAREA", "the sentence is a wrapping editor");
   assert.ok(
-    row.children.some((node) => node.tagName === "INPUT"),
-    "the row is now the inline editor",
+    row.children.some((node) => /roadmap-goal/.test(node.className || "")),
+    "the goal numbers are edited beside the sentence",
   );
 });
 
@@ -494,7 +521,191 @@ test("the generated Klotski board is playable: clicking a block moves it", async
   assert.match(page.byId.get("game-score").textContent, /Moves: 1/, "a click slides a legal block");
 });
 
+test("a generated game shows the exact code it runs, line by line", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const panel = page.dom.getElementById("generated-code");
+  assert.ok(panel, `the code panel sits under the game: ${JSON.stringify(page.logs.map((entry) => entry[0]))}`);
+  const text = nodeText(panel);
+  assert.match(text, /Generated code/, text);
+  assert.match(text, /function tap\(/, "the engine's own verbs are listed");
+  assert.match(text, /read-only/i, "the panel says the listing is read-only");
+  const lineNumbers = findAll(panel, (node) => /code-line-no/.test(node.className || ""));
+  assert.ok(lineNumbers.length > 50, `the listing has lines: ${lineNumbers.length}`);
+});
+
+test("a note on a line is saved with the draft and exported in the review report", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  let panel = page.dom.getElementById("generated-code");
+  const firstLine = findAll(panel, (node) => /code-line-no/.test(node.className || "") && node.textContent === "1")[0];
+  assert.ok(firstLine, "line 1 has a note button");
+  firstLine.click();
+  await flush();
+
+  panel = page.dom.getElementById("generated-code");
+  const editor = findAll(panel, (node) => node.tagName === "TEXTAREA" && /code-note-input/.test(node.className))[0];
+  assert.ok(editor, "clicking a line opens its note editor");
+  editor.value = "A piece must keep moving after it slides.";
+  const save = findAll(panel, (node) => node.textContent === "Save")[0];
+  assert.ok(save, "the note can be saved");
+  save.click();
+  await flush();
+
+  panel = page.dom.getElementById("generated-code");
+  assert.match(nodeText(panel), /Review notes \(1\)/);
+  assert.match(nodeText(panel), /A piece must keep moving after it slides\./);
+  const traced = page.logs.find(([label]) => label === "[promptplay] code-note");
+  assert.ok(traced, "the PoC trace records the note");
+  assert.equal(traced[1].notes.length, 1);
+
+  // The report is the artifact a maintainer receives: every note with its anchor and snippet.
+  const reportBtn = findAll(panel, (node) => /Build the review report/.test(node.textContent))[0];
+  assert.ok(reportBtn, "the report button is there");
+  reportBtn.click();
+  await flush();
+  const report = findAll(panel, (node) => /code-report-out/.test(node.className))[0];
+  assert.match(report.value, /generated code review/);
+  assert.match(report.value, /A piece must keep moving after it slides\./);
+  assert.match(report.value, /engine\.js:1/);
+
+  // The note is part of the draft the page saves next (debounced, so let it land).
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the draft was saved");
+  assert.equal(JSON.parse(put.init.body).notes[0].text, "A piece must keep moving after it slides.");
+});
+
+test("a bug report after a game offers the generated code review", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  // Sending a message goes back to editing (D30), which unmounts the game — the listing must survive.
+  page.byId.get("user-input").value = "移动有bug";
+  page.byId.get("send").click();
+  await flush();
+
+  const line = page.byId.get("chat-log").children.find((node) => /can't change the engine code/.test(node.textContent));
+  assert.ok(line, `the bug report gets the honest path: ${chatTexts(page).join(" | ")}`);
+  const open = line.children.find((node) => /Open the generated code/.test(node.textContent));
+  assert.ok(open, "and a button that opens the listing");
+  open.click();
+  await flush();
+  const panel = page.dom.getElementById("generated-code");
+  assert.ok(panel, "the listing re-opens even though the game was unmounted");
+  assert.match(nodeText(panel), /function tap\(/);
+});
+
+
+test("reset asks twice, then clears the design, the game and the saved draft", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /);
+
+  const reset = page.byId.get("reset-design");
+  reset.click();
+  await flush();
+  assert.match(reset.textContent, /again/i, "the first click only arms the reset");
+  assert.match(page.byId.get("roadmap-progress").textContent, /^16\/16 /, "nothing is cleared yet");
+
+  reset.click();
+  await flush();
+  assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /, "the second click clears the design");
+  assert.equal(page.main.children.some((node) => node.id === "generated-play"), false, "the game is gone");
+  assert.equal(page.main.children.some((node) => node.id === "generated-code"), false, "the code panel is gone");
+  assert.ok(
+    page.calls.some((call) => call.url === "/api/design/session" && call.init.method === "DELETE"),
+    "the saved draft is deleted",
+  );
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /Design cleared/.test(text)), texts.join(" | "));
+  assert.equal(texts.some((text) => /华容道/.test(text)), false, "the old conversation is gone");
+});
+
+test("a reset whose DELETE fails admits the server draft may come back", async () => {
+  const page = boot({ deleteStatus: 503 });
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  page.byId.get("reset-design").click();
+  await flush();
+  page.byId.get("reset-design").click();
+  await flush();
+
+  assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /, "the local reset still happens");
+  assert.ok(
+    chatTexts(page).some((text) => /could not be deleted/.test(text)),
+    `the failure is admitted: ${chatTexts(page).join(" | ")}`,
+  );
+});
+
+test("the chat input is a textarea: Enter sends, Shift+Enter keeps the newline", async () => {
+  const page = boot();
+  await flush();
+  const input = page.byId.get("user-input");
+  assert.equal(input.tagName, "TEXTAREA");
+
+  input.value = "make a snake game";
+  input.listeners.keydown[0]({ key: "Enter", shiftKey: true });
+  await flush();
+  assert.equal(chatTexts(page).some((text) => text === "make a snake game"), false, "Shift+Enter is a newline");
+  assert.equal(input.value, "make a snake game", "the draft text is untouched");
+
+  // IME confirmation (Chinese input) must never be read as a send.
+  input.listeners.keydown[0]({ key: "Enter", shiftKey: false, isComposing: true });
+  await flush();
+  assert.equal(chatTexts(page).some((text) => text === "make a snake game"), false, "an IME confirmation is not a send");
+
+  input.listeners.keydown[0]({ key: "Enter", shiftKey: false, preventDefault() {} });
+  await flush();
+  assert.ok(chatTexts(page).some((text) => text === "make a snake game"), "Enter sends");
+  assert.equal(input.value, "", "the textarea is cleared after sending");
+});
+
+test("code notes restored from a draft are announced and traced", async () => {
+  const page = boot({
+    restoreDesign: {
+      spec: schema.sampleDesign(),
+      ledger: { fields: {} },
+      notes: [{ file: "engine.js", line: 4, text: "keep moving", snippet: "function tap()" }],
+      phase: "wait",
+      language: "en",
+    },
+  });
+  await flush();
+
+  assert.ok(
+    chatTexts(page).some((text) => /1 code note\(s\) restored/.test(text)),
+    `the notes are not silent: ${chatTexts(page).join(" | ")}`,
+  );
+  const ready = page.logs.find(([label]) => label === "[promptplay] ready");
+  assert.equal(ready[1].notes.length, 1);
+});
+
 test("the generated falling-blocks game renders a board and a falling piece", async () => {
+
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个俄罗斯方块";
@@ -524,7 +735,7 @@ test("a field can be edited from the checklist and the game regenerated", async 
   const rows = page.byId.get("roadmap").children;
   const nameRow = rows[0];
   nameRow.children[0].click();
-  assert.equal(nameRow.children[0].tagName, "INPUT");
+  assert.equal(nameRow.children[0].tagName, "TEXTAREA", "prose edits in a wrapping textarea");
   assert.equal(nameRow.children[0].value, "华容道");
   nameRow.children[0].value = "华容道·改";
   nameRow.children[1].click(); // Save
@@ -893,7 +1104,7 @@ test("the win condition's numbers are edited beside its sentence", async () => {
   const winRow = rows[7]; // name, type, concept, mechanic, board, input, rules, winlose
   winRow.children[0].click();
 
-  assert.equal(winRow.children[0].tagName, "INPUT");
+  assert.equal(winRow.children[0].tagName, "TEXTAREA", "the sentence is a wrapping editor");
   const goalWrap = winRow.children[1];
   assert.match(goalWrap.className, /roadmap-goal/);
   assert.equal(goalWrap.children.length, 3, "target, per level, levels");

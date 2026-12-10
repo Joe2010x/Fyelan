@@ -30,8 +30,9 @@
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const generate = win.FyelanPromptPlayGenerate;
+  const codeview = win.FyelanPromptPlayCodeview;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !generate) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !generate || !codeview) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -40,6 +41,7 @@
   const reviewHeading = doc.getElementById("design-review-heading");
   const confirmBtn = doc.getElementById("confirm");
   const saveBtn = doc.getElementById("save-draft");
+  const resetBtn = doc.getElementById("reset-design");
   const input = doc.getElementById("user-input");
   const sendBtn = doc.getElementById("send");
   const decidesBtn = doc.getElementById("spark-decides");
@@ -77,12 +79,47 @@
     return keys.map(fieldLabel).join(", ");
   }
 
+  /**
+   * Grow a textarea to its content, up to `max` pixels (D46). A page test's fake DOM has no layout,
+   * so a missing/NaN scrollHeight is a no-op rather than a crash.
+   */
+  function autoGrow(node, max = 160) {
+    if (!node || !node.style) return;
+    const scroll = node.scrollHeight;
+    if (!Number.isFinite(scroll)) return;
+    node.style.height = "auto";
+    node.style.height = `${Math.min(Math.max(scroll, 36), max)}px`;
+  }
+
+  /** A note restored from a draft, kept to the same shape the server stores (D46). */
+  function cleanNotes(value) {
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((note) => note
+        && codeview.NOTE_FILES.includes(note.file)
+        && Number.isInteger(note.line)
+        && note.line > 0
+        && typeof note.text === "string"
+        && note.text.trim() !== "")
+      .slice(0, 50)
+      .map((note) => ({
+        file: note.file,
+        line: note.line,
+        text: String(note.text).slice(0, 500),
+        snippet: typeof note.snippet === "string" ? note.snippet.slice(0, 200) : "",
+      }));
+  }
+
   // The chat history is the single source the DOM is rendered from: a language switch re-renders it,
   // so lines the page itself produced follow the new language (model text is kept as written).
   const history = [];
   let busy = false;
   let confirming = false;
   let typing = false;
+  // The reset is a two-step button (D46): the first click arms it for a few seconds, the second
+  // clears the whole design. No native confirm() — it cannot be styled and the tests cannot drive it.
+  let resetArmed = false;
+  let resetTimer = null;
 
   // The provider: the deterministic stub renders immediately; the availability probe upgrades to
   // the live model, and a failed live call degrades back to the stub for the rest of the session.
@@ -96,6 +133,15 @@
     language: lang(),
     greeting: t("pp.greeting"),
   });
+
+  // The generated-code review (D46): notes the user left on a line of the last generated engine, the
+  // selected file, and the line being edited. `codeSource` survives unmounting the game, so a bug
+  // report sent after generation can still open the listing it is about.
+  let codeNotes = [];
+  let codeFile = "engine.js";
+  let codeEditing = null;
+  let codeSource = null;
+  let codePanel = null;
 
   function entryText(entry) {
     if (entry.source === "phrases" && phrases) return phrases.text(entry.lang || lang(), entry.key, entry.params || {});
@@ -334,6 +380,11 @@
     confirmBtn.title = undecided > 0
       ? fill(t("pp.confirmWaiting"), { count: undecided })
       : t("pp.confirmHint");
+    if (resetBtn) {
+      resetBtn.textContent = t(resetArmed ? "pp.resetConfirm" : "pp.reset");
+      resetBtn.title = t("pp.resetHint");
+      resetBtn.disabled = busy;
+    }
     currentFindings = renderReview();
     return rm;
   }
@@ -347,10 +398,18 @@
     if (busy) return;
     const field = schema.FIELD_KEYS.find((entry) => entry.key === key);
     if (!field || !field.writes || field.writes.length === 0) return; // feasibility is computed
-    const input = doc.createElement("input");
+    // A field that holds prose or JSON is a textarea (D46): wrapping and auto-growing. A number
+    // stays a number input, and the goal's three numbers stay beside the sentence.
+    const input = doc.createElement(field.valueType === "number" ? "input" : "textarea");
     input.className = "roadmap-edit-input";
+    if (input.tagName === "INPUT") input.type = "number";
+    if (input.tagName === "TEXTAREA") {
+      input.rows = 1;
+      input.addEventListener("input", () => autoGrow(input, 240));
+    }
     input.value = editorText(field);
     input.setAttribute("aria-label", t(field.i18n));
+    if (input.tagName === "TEXTAREA") autoGrow(input, 240);
     // The win condition's numbers are edited beside its sentence: they are one decision, and the
     // design review's arithmetic reads exactly these numbers (D41).
     const goal = key === "winlose" ? goalEditor() : null;
@@ -530,6 +589,9 @@
     }
     if (reply) {
       await renderResponse(response, reply);
+      // A bug report about the mounted game gets the honest path: open the generated code and let
+      // the user point at the line (D46). The model cannot change engine code (D34).
+      offerCodeReview(result);
       // A knowledge answer asks a question of its own; adding the next-step nudge there would be
       // exactly the "one question after another" the design page must avoid. A live model's reply
       // is the guidance, so the deterministic nudge is suppressed for it too (the stub keeps it:
@@ -544,6 +606,7 @@
       return;
     }
     await renderResponse(response);
+    offerCodeReview(result);
   }
 
   /** The next field a "Spark decides" tap can fill: the first not-green field with a known default. */
@@ -728,6 +791,8 @@
     if (mountedGame) return;
     const generated = generate.generatePackage(spec);
     if (!generated || !generated.ok) return;
+    // The listing is the design at generation time; the page may move on, the review keeps its source.
+    codeSource = { package: generated.package, spec: schema.clone(spec) };
     const mechanic = (generated.package.manifest && generated.package.manifest.mechanic) || "tap";
     ensurePlayArea(mechanic);
     mountedGame = generated.package.engine.mount(doc, win, {
@@ -737,18 +802,299 @@
       lines: t("pp.play.lines"),
       over: t("pp.play.over"),
     }) || { stop() {} };
+    // The generated code sits under the game, so "it does not behave like this" has a place to point.
+    renderCodePanel();
     if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
   }
 
-  /** Stop the current game (if any) and remove its play area; the next confirm mounts a fresh one. */
+  /** Stop the current game (if any) and remove its play/code areas; the next confirm mounts fresh ones. */
   function unmountGame() {
     if (mountedGame && typeof mountedGame.stop === "function") mountedGame.stop();
     mountedGame = null;
+    removeCodePanel();
     if (playArea) {
       if (playArea.parentNode && playArea.parentNode.removeChild) playArea.parentNode.removeChild(playArea);
       else if (playArea.remove) playArea.remove();
       playArea = null;
     }
+  }
+
+  // ── the generated code view (D46) ───────────────────────────────────────────────────────────────
+  // A generated game is code, not only JSON: "fix the movement" cannot be expressed by editing a
+  // field. The panel shows the exact engine functions that were mounted, read-only, and lets the user
+  // leave a note on a line. The note travels with the draft; it is for the engine maintainer, and the
+  // model never claims to have changed the code (D34).
+
+  /** The note for one anchor (one note per file + line). */
+  function noteFor(file, line) {
+    return codeNotes.find((entry) => entry.file === file && entry.line === line) || null;
+  }
+
+  /** Save (or remove, with empty text) a note; it is the user's own review comment. */
+  function saveCodeNote(file, line, snippet, text) {
+    const had = Boolean(noteFor(file, line));
+    const value = String(text || "").trim().slice(0, 500);
+    codeNotes = codeNotes.filter((entry) => !(entry.file === file && entry.line === line));
+    if (value) {
+      codeNotes.push({
+        file,
+        line,
+        text: value,
+        snippet: String(snippet || "").trim().slice(0, 200),
+      });
+      if (codeNotes.length > 50) codeNotes = codeNotes.slice(codeNotes.length - 50);
+    }
+    codeEditing = null;
+    scheduleSave();
+    renderCodePanel();
+    if (value) sayKey("pp.code.noteSaved", { file, line });
+    else if (had) sayKey("pp.code.noteDeleted");
+    trace("code-note", { file, line, text: value, notes: codeNotes });
+  }
+
+  function ensureCodePanel() {
+    if (codePanel) return codePanel;
+    const section = doc.createElement("section");
+    section.className = "section generated-code-section";
+    section.id = "generated-code";
+    const container = doc.createElement("div");
+    container.className = "container";
+    section.append(container);
+    doc.querySelector("main").append(section);
+    codePanel = section;
+    return section;
+  }
+
+  function removeCodePanel() {
+    if (!codePanel) return;
+    if (codePanel.parentNode && codePanel.parentNode.removeChild) codePanel.parentNode.removeChild(codePanel);
+    else if (codePanel.remove) codePanel.remove();
+    codePanel = null;
+  }
+
+  /** The bug-report / note path: show the code panel (only when a generated package is available). */
+  function openCodePanel() {
+    if (!codeSource) return;
+    renderCodePanel();
+    if (codePanel && codePanel.scrollIntoView) codePanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /** The bug report's honest next step: open the code and point at a line (D46). */
+  function offerCodeReview(result) {
+    if (!result || !result.bugReport || !codeSource) return;
+    say({
+      role: "spark", kind: "spark", source: "i18n", key: "pp.code.openHint",
+      action: { key: "pp.code.open", run: openCodePanel },
+    });
+  }
+
+  /** The inline editor for one line's note. */
+  function codeNoteEditor(file, line, snippet, note) {
+    const wrap = doc.createElement("div");
+    wrap.className = "code-note-editor";
+    const area = doc.createElement("textarea");
+    area.className = "code-note-input";
+    area.rows = 2;
+    area.value = note ? note.text : "";
+    area.setAttribute("placeholder", t("pp.code.notePlaceholder"));
+    area.addEventListener("input", () => autoGrow(area, 160));
+    autoGrow(area, 160);
+    const save = doc.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-primary btn-sm";
+    save.textContent = t("pp.editSave");
+    save.addEventListener("click", () => saveCodeNote(file, line, snippet, area.value));
+    const cancel = doc.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn btn-outline btn-sm";
+    cancel.textContent = t("pp.editCancel");
+    cancel.addEventListener("click", () => {
+      codeEditing = null;
+      renderCodePanel();
+    });
+    const controls = doc.createElement("div");
+    controls.className = "code-note-controls";
+    controls.append(save);
+    if (note) {
+      const remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn-outline btn-sm";
+      remove.textContent = t("pp.code.delete");
+      remove.addEventListener("click", () => saveCodeNote(file, line, snippet, ""));
+      controls.append(remove);
+    }
+    controls.append(cancel);
+    wrap.append(area, controls);
+    if (area.focus) area.focus();
+    return wrap;
+  }
+
+  /** The panel's title block: what this is, and the honest "read-only" line. */
+  function codePanelHeading() {
+    const wrap = doc.createElement("div");
+    const heading = doc.createElement("h2");
+    heading.className = "design-sub";
+    heading.textContent = t("pp.code.heading");
+    const hint = doc.createElement("p");
+    hint.className = "generated-hint";
+    hint.textContent = t("pp.code.lead");
+    const readOnly = doc.createElement("p");
+    readOnly.className = "generated-hint code-readonly";
+    readOnly.textContent = t("pp.code.notEditable");
+    wrap.append(heading, hint, readOnly);
+    return wrap;
+  }
+
+  /** One tab per file; the selected one is the listing shown below. */
+  function codeFileTabs(files, active) {
+    const tabs = doc.createElement("div");
+    tabs.className = "code-files";
+    for (const file of files) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = `code-file${file.name === active.name ? " active" : ""}`;
+      button.textContent = file.name;
+      button.addEventListener("click", () => {
+        codeFile = file.name;
+        codeEditing = null;
+        renderCodePanel();
+      });
+      tabs.append(button);
+    }
+    return tabs;
+  }
+
+  /** The line-numbered listing; a line number opens its note editor, existing notes sit under it. */
+  function codeViewFor(active) {
+    const view = doc.createElement("div");
+    view.className = "code-view";
+    view.setAttribute("role", "region");
+    view.setAttribute("aria-label", t("pp.code.heading"));
+    const lines = String(active.content || "").split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = index + 1;
+      const row = doc.createElement("div");
+      row.className = "code-line";
+      const no = doc.createElement("button");
+      no.type = "button";
+      no.className = "code-line-no";
+      no.textContent = String(line);
+      no.title = t("pp.code.addNote");
+      no.addEventListener("click", () => {
+        codeEditing = { file: active.name, line };
+        renderCodePanel();
+      });
+      const code = doc.createElement("code");
+      code.textContent = lines[index] === "" ? " " : lines[index];
+      row.append(no, code);
+      view.append(row);
+      const note = noteFor(active.name, line);
+      if (note) {
+        const badge = doc.createElement("div");
+        badge.className = "code-note";
+        badge.textContent = note.text;
+        view.append(badge);
+      }
+      if (codeEditing && codeEditing.file === active.name && codeEditing.line === line) {
+        view.append(codeNoteEditor(active.name, line, lines[index], note));
+      }
+    }
+    return view;
+  }
+
+  /** The notes list, with a jump back to the line each note was written on. */
+  function codeNotesSection() {
+    const wrap = doc.createElement("div");
+    const heading = doc.createElement("h3");
+    heading.className = "design-sub code-notes-heading";
+    heading.textContent = fill(t("pp.code.notes"), { count: codeNotes.length });
+    const list = doc.createElement("ul");
+    list.className = "code-notes";
+    if (codeNotes.length === 0) {
+      const empty = doc.createElement("li");
+      empty.className = "code-notes-empty";
+      empty.textContent = t("pp.code.noNotes");
+      list.append(empty);
+    }
+    for (const note of codeNotes) {
+      const li = doc.createElement("li");
+      const jump = doc.createElement("button");
+      jump.type = "button";
+      jump.className = "code-note-jump";
+      jump.textContent = `${note.file}:${note.line}`;
+      jump.addEventListener("click", () => {
+        codeFile = note.file;
+        codeEditing = { file: note.file, line: note.line };
+        renderCodePanel();
+      });
+      const text = doc.createElement("span");
+      text.textContent = note.text;
+      li.append(jump, text);
+      list.append(li);
+    }
+    wrap.append(heading, list);
+    return wrap;
+  }
+
+  /** The markdown report: the note list a user can hand to the engine maintainer. */
+  function codeReportRow() {
+    const row = doc.createElement("div");
+    row.className = "code-report";
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-outline btn-sm";
+    button.textContent = t("pp.code.report");
+    const out = doc.createElement("textarea");
+    out.className = "code-report-out";
+    out.readOnly = true;
+    out.hidden = true;
+    button.addEventListener("click", () => {
+      out.value = codeview.buildReport({
+        spec: codeSource.spec,
+        manifest: codeSource.package.manifest,
+        notes: codeNotes,
+      });
+      out.hidden = false;
+      autoGrow(out, 260);
+      sayKey("pp.code.reportReady");
+      if (win.navigator && win.navigator.clipboard && typeof win.navigator.clipboard.writeText === "function") {
+        win.navigator.clipboard.writeText(out.value).catch(() => {});
+      }
+    });
+    row.append(button, out);
+    return row;
+  }
+
+  function renderCodePanel() {
+    if (!codeSource) return;
+    try {
+      renderCodePanelNow();
+    } catch (error) {
+      // A listing that cannot render must never take the generated game down with it.
+      trace("code-panel-error", { message: String((error && error.message) || error) });
+    }
+  }
+
+  function renderCodePanelNow() {
+    const listing = codeview.files({
+      spec: codeSource.spec,
+      manifest: codeSource.package.manifest,
+      ui: codeSource.package.ui,
+      engine: codeSource.package.engine,
+    });
+    if (!listing.ok) return;
+    const section = ensureCodePanel();
+    const container = section.children[0];
+    container.replaceChildren();
+    const active = listing.files.find((file) => file.name === codeFile) || listing.files[listing.files.length - 1];
+    codeFile = active.name;
+    container.append(
+      codePanelHeading(),
+      codeFileTabs(listing.files, active),
+      codeViewFor(active),
+      codeNotesSection(),
+      codeReportRow(),
+    );
   }
 
   /** The first field still not green (null when the design is complete). */
@@ -841,6 +1187,7 @@
     // A message after a generated game is the user going back to fix it: remove the stale game first.
     if (mountedGame) backToEdit({ silent: true });
     input.value = "";
+    autoGrow(input);
     say({ role: "user", text: message });
     busy = true;
     renderRoadmap();
@@ -1085,6 +1432,78 @@
     await applyDefault(target);
   }
 
+  // ── reset (D46) ─────────────────────────────────────────────────────────────────────────────────
+
+  /** Disarm the two-step reset (the timer, or a completed/reset action). */
+  function disarmReset() {
+    if (resetTimer) {
+      win.clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+    if (!resetArmed) return;
+    resetArmed = false;
+    renderRoadmap();
+  }
+
+  /**
+   * Clear the whole design and start over. The first click only arms the button; the second one
+   * stops the game, forgets the conversation and the notes, and deletes the saved draft. The local
+   * reset always happens — a failed DELETE is admitted, because a reload would bring the draft back.
+   */
+  async function resetDesign() {
+    if (busy) return;
+    if (!resetArmed) {
+      resetArmed = true;
+      renderRoadmap();
+      resetTimer = win.setTimeout(disarmReset, 4000);
+      return;
+    }
+    if (resetTimer) {
+      win.clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+    resetArmed = false;
+    busy = true;
+    renderRoadmap();
+    try {
+      // A queued autosave must not resurrect the design after the delete.
+      if (saveTimer) {
+        win.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      unmountGame();
+      codeSource = null;
+      codeNotes = [];
+      codeEditing = null;
+      codeFile = "engine.js";
+      confirmReport = null;
+      lastReviewKey = "";
+      history.length = 0;
+      renderChat();
+      session = loop.createSession({
+        spec: schema.emptyDesign(),
+        ledger: ledger.create(),
+        language: lang(),
+        greeting: t("pp.greeting"),
+      });
+      const { session: greeted, response } = loop.step(session, { type: "greet" });
+      session = greeted;
+      if (input) {
+        input.value = "";
+        autoGrow(input);
+      }
+      renderRoadmap();
+      await renderResponse(response);
+      const removed = await deleteDraft();
+      sayKey(removed ? "pp.resetDone" : "pp.resetLocalOnly");
+      trace("reset", { removed });
+    } finally {
+      busy = false;
+      renderRoadmap();
+      if (input && input.focus) input.focus();
+    }
+  }
+
   // ── persistence (D38) ───────────────────────────────────────────────────────────────────────────
   // The design used to live only in this page's memory: a refresh threw it away, and the "draft
   // saved" line was a claim with nothing behind it. It is now saved on the server (one draft per
@@ -1094,13 +1513,14 @@
   let saveTimer = null;
   let saveChain = Promise.resolve();
 
-  /** What is persisted: the design, who decided what, and where the conversation had got to. */
+  /** What is persisted: the design, who decided what, where the conversation got to, and the notes. */
   function snapshot() {
     return {
       spec: session.spec,
       ledger: session.ledger,
       phase: session.phase,
       language: session.language || lang(),
+      notes: codeNotes,
     };
   }
 
@@ -1127,6 +1547,16 @@
     return saveChain;
   }
 
+  /** Delete the saved draft; serialised with saves so it can never race a queued PUT (D46). */
+  function deleteDraft() {
+    saveChain = saveChain
+      .then(() => fetch("/api/design/session", { method: "DELETE", credentials: "same-origin" }))
+      // A guest has no draft to delete: 401 is "nothing there", not a failure worth warning about.
+      .then((response) => Boolean(response && (response.ok || response.status === 401)))
+      .catch(() => false);
+    return saveChain;
+  }
+
   /** The saved draft for this user, or null (a guest, nothing saved, or the endpoint is down). */
   async function restore() {
     try {
@@ -1145,11 +1575,18 @@
   }
 
   sendBtn.addEventListener("click", sendMessage);
+  // Enter sends, Shift+Enter keeps the newline: the input is a wrapping, auto-growing textarea (D46).
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") sendMessage();
+    // `isComposing`/keyCode 229 is an IME confirming a Chinese candidate, not a send.
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      if (event.preventDefault) event.preventDefault();
+      sendMessage();
+    }
   });
+  input.addEventListener("input", () => autoGrow(input));
   decidesBtn.addEventListener("click", sparkDecides);
   confirmBtn.addEventListener("click", confirmDesign);
+  if (resetBtn) resetBtn.addEventListener("click", resetDesign);
   if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());
 
@@ -1158,6 +1595,7 @@
       // Restore before the greeting: a returning user should see their design, not an empty list.
       const restored = await restore();
       if (restored) {
+        codeNotes = cleanNotes(restored.notes);
         session = loop.createSession({
           spec: restored.spec,
           ledger: restored.ledger,
@@ -1170,9 +1608,17 @@
       renderRoadmap();
       await renderResponse(response);
       if (restored) sayKey("pp.restored");
+      // Notes are part of the draft; they show up when the game is generated again.
+      if (codeNotes.length > 0) sayKey("pp.code.restored", { count: codeNotes.length });
       // A restored design can already have findings; say so once, next to the list.
       announceReview();
-      trace("ready", { spec: session.spec, ledger: session.ledger, restored: Boolean(restored), review: currentFindings });
+      trace("ready", {
+        spec: session.spec,
+        ledger: session.ledger,
+        notes: codeNotes,
+        restored: Boolean(restored),
+        review: currentFindings,
+      });
       // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
       // language switch must re-render both: watch <html lang> and redraw.
       if (win.MutationObserver) {
@@ -1183,6 +1629,7 @@
           for (const entry of history) if (entry.source === "phrases") entry.lang = next;
           renderRoadmap();
           renderChat();
+          if (codePanel) renderCodePanel();
           if (modeKey) setMode(modeEl && modeEl.dataset.mode ? modeEl.dataset.mode : "local", modeKey);
         }).observe(doc.documentElement, { attributes: true, attributeFilter: ["lang"] });
       }

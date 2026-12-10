@@ -129,7 +129,15 @@
       // A bug report ("movement doesn't work") is answered with a guiding question, never stored
       // as the next field's value.
       if (!intent && knowledge.isBugReport(text)) {
-        return { updates: {}, reply: phrases.text(lang, "bugReport"), replyOnly: true, language: lang };
+        return {
+          updates: {},
+          reply: phrases.text(lang, "bugReport"),
+          replyOnly: true,
+          language: lang,
+          // The page offers the generated-code review on this flag: the model cannot fix engine
+          // code, so the honest next step is to let the user point at a line (D46).
+          bugReport: true,
+        };
       }
 
       // A named game without an explicit "make it" is a question to answer first — never a preset

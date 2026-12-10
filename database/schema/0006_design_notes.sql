@@ -1,0 +1,11 @@
+-- The generated-code review notes (D46).
+--
+-- A generated game is code, not only JSON: "the movement stops after one slide" cannot be expressed
+-- by editing a design field, and the model must not pretend it changed engine code (D34). The design
+-- page therefore lets the user leave a note on a line of the generated listing. Notes are account
+-- data like the draft itself, so they live beside it rather than in the tab.
+--
+-- JSON array of { file, line, text, snippet }; the endpoint validates the file allow-list, the line
+-- and the lengths. A snippet keeps a note meaningful when an engine update moves the line (drift is
+-- accepted for the MVP).
+ALTER TABLE designs ADD COLUMN notes TEXT NOT NULL DEFAULT '[]';

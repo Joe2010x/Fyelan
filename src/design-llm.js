@@ -634,6 +634,9 @@ export async function handleDesignLlm(request, env) {
           reply: phrases.text(detected || language || "en", "bugReport"),
           replyOnly: true,
           language: detected || language,
+          // The page opens the generated-code review on this flag (D46): the engine is code, so
+          // the honest next step is a note on a line, not a claimed code fix.
+          bugReport: true,
         });
       }
       // The hard gate behind the prompt (D29): a message that only asks about a game — or names one
