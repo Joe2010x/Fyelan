@@ -72,13 +72,16 @@ function readBody(req, limit) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
+  // Caddy strips /sandbox via `handle_path`; accepting the prefixed path too keeps the service
+  // correct behind a proxy that does not strip (and makes a direct curl unambiguous).
+  const pathname = url.pathname.replace(/^\/sandbox(?=\/|$)/, "") || "/";
 
-  if (req.method === "GET" && url.pathname === "/healthz") {
+  if (req.method === "GET" && pathname === "/healthz") {
     json(res, 200, { ok: true, sandbox: true });
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/run") {
+  if (req.method === "POST" && pathname === "/run") {
     if (!TOKEN) {
       json(res, 503, { error: "sandbox_disabled" });
       return;

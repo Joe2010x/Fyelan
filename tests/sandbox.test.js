@@ -89,6 +89,8 @@ test("the sandbox service requires its token and returns the build's replay", as
   try {
     const health = await fetch(`${url}/healthz`);
     assert.equal(health.status, 200);
+    // The service also accepts the prefixed path, so a proxy that does not strip still works.
+    assert.equal((await fetch(`${url}/sandbox/healthz`)).status, 200);
 
     const noToken = await fetch(`${url}/run`, {
       method: "POST",

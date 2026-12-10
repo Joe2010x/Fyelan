@@ -7,7 +7,8 @@
 play.fyelan.com {
 	encode zstd gzip
 	# Generated code runs only in the sandbox service (D49); the Worker calls this route with a token.
-	handle /sandbox/* {
+	# `handle_path` strips the /sandbox prefix, so the service sees /healthz and /run.
+	handle_path /sandbox/* {
 		reverse_proxy sandbox:8082
 	}
 	handle {
