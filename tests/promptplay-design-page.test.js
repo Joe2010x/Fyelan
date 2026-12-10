@@ -527,6 +527,54 @@ test("the generated Klotski board is playable: clicking a block moves it", async
   assert.match(page.byId.get("game-score").textContent, /Moves: 1/, "a click slides a legal block");
 });
 
+test("a Sudoku design mounts a real Sudoku engine, not the tap baseline", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+  await confirmTwice(page);
+
+  const surface = page.byId.get("game-surface");
+  assert.ok(surface, "the play area exists");
+  const grid = surface.children.find((node) => /repeat\(9/.test(node.attributes.style || ""));
+  assert.ok(grid, "a 9×9 grid is rendered");
+  assert.equal(grid.children.length, 81);
+  const pad = surface.children.find((node) => node.children.length === 10);
+  assert.ok(pad, "a 1–9 pad plus erase");
+
+  // Easy row 3, column 1 is blank; its solution is 1.
+  const cell = grid.children.find((node) => node.getAttribute("aria-label") === "r3c1");
+  cell.click();
+  const one = pad.children.find((node) => node.textContent === "1");
+  one.click();
+  assert.equal(grid.children.find((node) => node.getAttribute("aria-label") === "r3c1").textContent, "1");
+  assert.match(page.byId.get("game-score").textContent, /Mistakes: 0/);
+  assert.ok(
+    chatTexts(page).some((text) => /Generated Sudoku/.test(text) && /play right now/.test(text)),
+    chatTexts(page).join(" | "),
+  );
+  assert.match(
+    nodeText(page.dom.getElementById("generated-code")),
+    /generated sudoku engine/,
+    "the code panel shows the Sudoku engine",
+  );
+});
+
+test("a mechanic without a dedicated engine says it is the generic baseline", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "roguelike";
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+  await confirmTwice(page);
+
+  const texts = chatTexts(page);
+  assert.ok(
+    texts.some((text) => /no dedicated roguelike engine/i.test(text)),
+    `the page does not claim the designed game runs: ${texts.join(" | ")}`,
+  );
+  assert.match(nodeText(page.dom.getElementById("generated-code")), /generated tap engine/);
+});
+
 test("a generated game shows the exact code it runs, line by line", async () => {
   const page = boot();
   await flush();

@@ -16,6 +16,16 @@ function confirmedSpec() {
   return schema.sampleDesign();
 }
 
+/**
+ * The sample is a Sudoku now (D50), so the generic-tap tests ask for the tap baseline explicitly.
+ * The sample's fields are still all green; only its mechanic changes.
+ */
+function tapSpec() {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "tap";
+  return spec;
+}
+
 /** A spec that is all-green except one blanked field — the confirm gate must refuse it. */
 function incompleteSpec() {
   const spec = schema.sampleDesign();
@@ -107,7 +117,7 @@ test("the generated engine is deterministic from a seeded rng (D6): two runs mat
 });
 
 test("a tap scores and the clock advances while running", () => {
-  const { engine } = generate.generatePackage(confirmedSpec()).package;
+  const { engine } = generate.generatePackage(tapSpec()).package;
   let state = engine.createState();
   assert.equal(state.phase, "ready");
   state = engine.start(state);
@@ -121,7 +131,7 @@ test("a tap scores and the clock advances while running", () => {
 });
 
 test("the scoring model the spec carries is honoured by the engine", () => {
-  const attemptsSpec = schema.sampleDesign();
+  const attemptsSpec = tapSpec();
   attemptsSpec.rules.scoring.model = "attempts";
   const { engine } = generate.generatePackage(attemptsSpec).package;
   let state = engine.createState();
@@ -172,7 +182,7 @@ function stepUntilFinished(engine, state, rng) {
 }
 
 test("the design's own target is a real win: reaching it ends the run won (D44)", () => {
-  const spec = confirmedSpec();
+  const spec = tapSpec();
   spec.rules.goal = { kind: "collect", target: 3, perLevel: 0, levels: 0 };
   const engine = generate.generatePackage(spec).package.engine;
 
@@ -191,7 +201,7 @@ test("the design's own target is a real win: reaching it ends the run won (D44)"
 });
 
 test("without a goal nothing is invented: taps never win, only the clock ends the run", () => {
-  const engine = generate.generatePackage(confirmedSpec()).package.engine;
+  const engine = generate.generatePackage(tapSpec()).package.engine;
   let state = engine.start(engine.createState());
   assert.equal(state.target, 0);
   for (let index = 0; index < 20; index += 1) state = engine.tap(state);
@@ -200,7 +210,7 @@ test("without a goal nothing is invented: taps never win, only the clock ends th
 });
 
 test("surviving is a win only when the design says survive, and the clock actually runs out", () => {
-  const survive = confirmedSpec();
+  const survive = tapSpec();
   survive.rules.goal = { kind: "survive", target: 0, perLevel: 0, levels: 0 };
   survive.limits.matchSeconds = 1;
   const engine = generate.generatePackage(survive).package.engine;
@@ -208,7 +218,7 @@ test("surviving is a win only when the design says survive, and the clock actual
   assert.equal(survived.phase, "over");
   assert.equal(survived.won, true, "the design's goal was survival");
 
-  const timed = confirmedSpec();
+  const timed = tapSpec();
   timed.limits.matchSeconds = 1; // no goal at all
   const other = generate.generatePackage(timed).package.engine;
   const ended = stepUntilFinished(other, other.start(other.createState()), seededRng());

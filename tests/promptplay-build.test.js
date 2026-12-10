@@ -42,7 +42,7 @@ test("a build is content-addressed, tested and reproducible", async () => {
 });
 
 test("the emitted engine imports, validates and replays identically", async () => {
-  for (const mechanic of ["sliding-blocks", "falling-blocks", "tap"]) {
+  for (const mechanic of ["sliding-blocks", "falling-blocks", "grid-deduction", "tap"]) {
     const result = await buildModule.build(specFor(mechanic));
     assert.equal(result.ok, true, result.reason);
     const mod = await importSource(result, mechanic);
@@ -52,6 +52,14 @@ test("the emitted engine imports, validates and replays identically", async () =
     const played = await buildModule.replayHash(mod);
     assert.equal(played.hash, result.report.replay.hash, "the artifact is the engine that ran");
   }
+});
+
+test("a Sudoku design builds the sudoku engine, not the generic baseline", async () => {
+  const result = await buildModule.build(specFor("grid-deduction"));
+  assert.equal(result.report.engineKind, "sudoku");
+  assert.equal(result.report.replay.mechanic, "sudoku");
+  assert.match(result.engineSource, /generated sudoku engine/);
+  assert.match(result.engineSource, /function place\(/);
 });
 
 test("the emitted engine carries the runtime contract", async () => {

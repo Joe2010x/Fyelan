@@ -734,7 +734,7 @@
     return typeof value === "string" ? value : JSON.stringify(value);
   }
 
-  function ensurePlayArea(mechanic) {
+  function ensurePlayArea(engineKind) {
     if (playArea) return playArea;
     const section = doc.createElement("section");
     section.className = "section generated-play-section";
@@ -747,11 +747,12 @@
     heading.textContent = t("pp.play.heading");
     const hint = doc.createElement("p");
     hint.className = "generated-hint";
-    // The hint is mechanic-specific: the controls for a keyboard game, the goal for Klotski, and
-    // the honest "baseline" wording while a mechanic has no dedicated engine.
-    const hintKey = mechanic === "falling-blocks" ? "pp.play.keys"
-      : mechanic === "sliding-blocks" ? "pp.play.slideHint"
-      : mechanic === "tap" ? "pp.play.hint" : "pp.play.hintPlayable";
+    // The hint describes the engine that actually runs (D50): Sudoku has its own controls, a
+    // falling board its keys, Klotski its slide rule, and a generic fallback is labeled a baseline.
+    const hintKey = engineKind === "sudoku" ? "pp.play.sudokuHint"
+      : engineKind === "falling-blocks" ? "pp.play.keys"
+      : engineKind === "sliding-blocks" ? "pp.play.slideHint"
+      : "pp.play.hint";
     hint.textContent = t(hintKey);
     const surface = doc.createElement("div");
     surface.id = "game-surface";
@@ -801,23 +802,27 @@
   }
 
   function mountBaseline(spec) {
-    if (mountedGame) return;
+    if (mountedGame) return null;
     const generated = generate.generatePackage(spec);
-    if (!generated || !generated.ok) return;
+    if (!generated || !generated.ok) return null;
     // The listing is the design at generation time; the page may move on, the review keeps its source.
     codeSource = { package: generated.package, spec: schema.clone(spec) };
-    const mechanic = (generated.package.manifest && generated.package.manifest.mechanic) || "tap";
-    ensurePlayArea(mechanic);
+    const engineKind = generated.package.engineKind || "generic";
+    ensurePlayArea(engineKind);
     mountedGame = generated.package.engine.mount(doc, win, {
       tap: t("pp.play.tap"),
       moves: t("pp.play.moves"),
       solved: t("pp.play.solved"),
       lines: t("pp.play.lines"),
       over: t("pp.play.over"),
+      mistakes: t("pp.play.mistakes"),
+      sudokuSolved: t("pp.play.sudokuSolved"),
+      erase: t("pp.play.erase"),
     }) || { stop() {} };
     // The generated code sits under the game, so "it does not behave like this" has a place to point.
     renderCodePanel();
     if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
+    return engineKind;
   }
 
   /** Stop the current game (if any) and remove its play/code areas; the next confirm mounts fresh ones. */
@@ -1231,11 +1236,18 @@
     }
     const manifest = result.manifest || {};
     const mechanic = manifest.mechanic || "tap";
-    sayKey(mechanic !== "tap" ? "pp.generatedPlayable" : "pp.generatedBaseline", {
-      name: manifest.name || "your game",
-      runtime: manifest.runtime || "browser-1",
-    });
-    mountBaseline(session.spec);
+    const name = manifest.name || "your game";
+    const runtime = manifest.runtime || "browser-1";
+    const engineKind = mountBaseline(session.spec) || result.engineKind || "generic";
+    // Say what actually runs (D50): a named mechanic without a dedicated engine is a generic
+    // baseline, not the designed game — the old "playable" line claimed otherwise.
+    if (engineKind === "generic" && mechanic !== "tap") {
+      sayKey("pp.generatedBaseline", { name, runtime });
+      sayKey("pp.noEngine", { mechanic, name });
+    } else {
+      sayKey(mechanic !== "tap" ? "pp.generatedPlayable" : "pp.generatedBaseline", { name, runtime });
+    }
+    trace("engine", { engineKind, mechanic, name });
     // The confirm button is disabled while a game is mounted (edit the design to change it).
     renderRoadmap();
   }

@@ -35,13 +35,25 @@ function seeded(value = 7) {
 
 const mod = await import(pathToFileURL(engineFile).href);
 
-const mechanic = typeof mod.softDrop === "function"
-  ? "falling-blocks"
-  : typeof mod.move === "function" ? "sliding-blocks" : "tap";
+const mechanic = typeof mod.place === "function"
+  ? "sudoku"
+  : typeof mod.softDrop === "function"
+    ? "falling-blocks"
+    : typeof mod.move === "function" ? "sliding-blocks" : "tap";
 
 let state = mod.start(mod.createState());
 let frames = 0;
-if (mechanic === "falling-blocks") {
+if (mechanic === "sudoku") {
+  state = mod.withDifficulty(state, "medium");
+  state = mod.tap(state, 2, 0);
+  state = mod.place(state, 4);
+  state = mod.tap(state, 3, 0);
+  state = mod.place(state, 6);
+  for (let index = 0; index < 10; index += 1) {
+    state = mod.step(state, 0.05);
+    frames += 1;
+  }
+} else if (mechanic === "falling-blocks") {
   const rng = seeded(seed);
   for (let index = 0; index < 200; index += 1) {
     state = mod.step(state, 0.05, rng);

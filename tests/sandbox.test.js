@@ -84,6 +84,17 @@ function startSandbox(token) {
   });
 }
 
+test("the sandbox runs a Sudoku build and its hash matches the build", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  const built = await buildModule.build(spec);
+  assert.equal(built.ok, true, JSON.stringify(built.report));
+  const result = await runEngine({ source: built.engineSource });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.mechanic, "sudoku");
+  assert.equal(result.result.hash, built.report.replay.hash);
+});
+
 test("the sandbox service requires its token and returns the build's replay", async () => {
   const { child, url } = await startSandbox("test-token");
   try {

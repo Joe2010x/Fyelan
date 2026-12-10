@@ -45,13 +45,26 @@
    * Returns `{ ok, mechanic, frames, state }` (or `{ ok:false, mechanic, error }`).
    */
   function replay(engine) {
-    const mechanic = typeof engine.softDrop === "function"
-      ? "falling-blocks"
-      : typeof engine.move === "function" ? "sliding-blocks" : "tap";
+    const mechanic = typeof engine.place === "function"
+      ? "sudoku"
+      : typeof engine.softDrop === "function"
+        ? "falling-blocks"
+        : typeof engine.move === "function" ? "sliding-blocks" : "tap";
     try {
       let state = engine.start(engine.createState());
       let frames = 0;
-      if (mechanic === "falling-blocks") {
+      if (mechanic === "sudoku") {
+        // Medium has the classic board's blanks at (2,0) and (3,0); place the solution digits.
+        state = engine.withDifficulty(state, "medium");
+        state = engine.tap(state, 2, 0);
+        state = engine.place(state, 4);
+        state = engine.tap(state, 3, 0);
+        state = engine.place(state, 6);
+        for (let index = 0; index < 10; index += 1) {
+          state = engine.step(state, 0.05);
+          frames += 1;
+        }
+      } else if (mechanic === "falling-blocks") {
         const rng = seeded(7);
         for (let index = 0; index < 200; index += 1) {
           state = engine.step(state, 0.05, rng);
@@ -110,6 +123,7 @@
     const played = await replayHash(pkg.engine);
     const report = {
       ok: contract.ok && played.ok === true,
+      engineKind: pkg.engineKind || "generic",
       contract: contract.errors,
       replay: {
         ok: played.ok === true,

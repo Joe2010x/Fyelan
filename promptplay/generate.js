@@ -390,6 +390,7 @@
       return {
         RUNTIME_API,
         manifest,
+        engineKind: "generic",
         createState,
         start,
         tap,
@@ -745,10 +746,456 @@
       return {
         RUNTIME_API,
         manifest,
+        engineKind: "sliding-blocks",
         createState,
         start,
         tap,
         move,
+        step,
+        isFinished,
+        score,
+        summary,
+        mount,
+        source,
+      };
+    }
+
+    /**
+     * The Sudoku engine (数独 / `grid-deduction`): a real, playable 9×9 puzzle (D50).
+     *
+     * Before this builder the generator fell back to the generic tap baseline, so the JSON and code
+     * were real but the game was not Sudoku. The puzzle is a fixed classic grid with deterministic
+     * givens per difficulty (the solution is the canonical answer); a click selects a cell, the pad
+     * places a digit, and three wrong digits end the run. The pure verbs read only `state`.
+     */
+    function buildSudokuEngine(spec) {
+      const manifest = buildManifest(spec);
+      const config = engineConfig(spec);
+      const SIZE = 9;
+      const BOX = 3;
+      const MAX_MISTAKES = 3;
+
+      const SOLUTION = [
+        [5, 3, 4, 6, 7, 8, 9, 1, 2],
+        [6, 7, 2, 1, 9, 5, 3, 4, 8],
+        [1, 9, 8, 3, 4, 2, 5, 6, 7],
+        [8, 5, 9, 7, 6, 1, 4, 2, 3],
+        [4, 2, 6, 8, 5, 3, 7, 9, 1],
+        [7, 1, 3, 9, 2, 4, 8, 5, 6],
+        [9, 6, 1, 5, 3, 7, 2, 8, 4],
+        [2, 8, 7, 4, 1, 9, 6, 3, 5],
+        [3, 4, 5, 2, 8, 6, 1, 7, 9],
+      ];
+      const PUZZLE = [
+        [5, 3, 0, 0, 7, 0, 0, 0, 0],
+        [6, 0, 0, 1, 9, 5, 0, 0, 0],
+        [0, 9, 8, 0, 0, 0, 0, 6, 0],
+        [8, 0, 0, 0, 6, 0, 0, 0, 3],
+        [4, 0, 0, 8, 0, 3, 0, 0, 1],
+        [7, 0, 0, 0, 2, 0, 0, 0, 6],
+        [0, 6, 0, 0, 0, 0, 2, 8, 0],
+        [0, 0, 0, 4, 1, 9, 0, 0, 5],
+        [0, 0, 0, 0, 8, 0, 0, 7, 9],
+      ];
+      // `[x, y]` is `[column, row]`: easy reveals blanks, hard hides givens.
+      const EASY_EXTRA = [
+        [2, 0], [3, 0], [5, 0], [6, 0], [7, 0], [8, 0],
+        [1, 1], [2, 1], [6, 1], [7, 1], [8, 1], [5, 2],
+      ];
+      const HARD_REMOVE = [
+        [0, 0], [4, 0], [3, 1], [5, 1], [2, 2], [1, 2],
+        [0, 3], [4, 3], [0, 4], [0, 5], [3, 7], [4, 8],
+      ];
+      const allowed = isObject(spec.game) && isObject(spec.game.config) && Array.isArray(spec.game.config.difficulty)
+        ? spec.game.config.difficulty.filter((level) => ["easy", "medium", "hard"].includes(level))
+        : [];
+      const DIFFICULTIES = allowed.length > 0 ? Array.from(new Set(allowed)) : ["easy"];
+
+      /** The board for one difficulty: the classic puzzle, adjusted deterministically. */
+      function puzzleFor(level) {
+        const board = PUZZLE.map((row) => row.slice());
+        if (level === "easy") {
+          for (const [x, y] of EASY_EXTRA) board[y][x] = SOLUTION[y][x];
+        } else if (level === "hard") {
+          for (const [x, y] of HARD_REMOVE) board[y][x] = 0;
+        }
+        const given = board.map((row) => row.map((value) => value !== 0));
+        return { board, given };
+      }
+
+      /** A full, valid Sudoku board? (rows, columns and boxes each hold 1–9 once, no blanks). */
+      function isSolved(board) {
+        const full = board.every((row) => row.every((value) => value >= 1 && value <= SIZE));
+        if (!full) return false;
+        for (let i = 0; i < SIZE; i += 1) {
+          const row = new Set();
+          const column = new Set();
+          for (let j = 0; j < SIZE; j += 1) {
+            row.add(board[i][j]);
+            column.add(board[j][i]);
+          }
+          if (row.size !== SIZE || column.size !== SIZE) return false;
+        }
+        for (let b = 0; b < SIZE; b += 1) {
+          const box = new Set();
+          for (let j = 0; j < SIZE; j += 1) {
+            const x = BOX * (b % BOX) + (j % BOX);
+            const y = BOX * Math.floor(b / BOX) + Math.floor(j / BOX);
+            box.add(board[y][x]);
+          }
+          if (box.size !== SIZE) return false;
+        }
+        return true;
+      }
+
+      /** Would `value` duplicate another cell in its row, column or 3×3 box? */
+      function conflicts(board, x, y, value) {
+        for (let i = 0; i < SIZE; i += 1) {
+          if (i !== x && board[y][i] === value) return true;
+          if (i !== y && board[i][x] === value) return true;
+        }
+        const bx = BOX * Math.floor(x / BOX);
+        const by = BOX * Math.floor(y / BOX);
+        for (let dy = 0; dy < BOX; dy += 1) {
+          for (let dx = 0; dx < BOX; dx += 1) {
+            const cx = bx + dx;
+            const cy = by + dy;
+            if ((cx !== x || cy !== y) && board[cy][cx] === value) return true;
+          }
+        }
+        return false;
+      }
+
+      function createStateWith(level) {
+        const difficulty = DIFFICULTIES.includes(level) ? level : DIFFICULTIES[0];
+        const puzzle = puzzleFor(difficulty);
+        return {
+          gameId: manifest.id,
+          phase: "ready",
+          difficulty,
+          board: puzzle.board,
+          given: puzzle.given,
+          selected: null,
+          wrongAt: null,
+          mistakes: 0,
+          moves: 0,
+          elapsed: 0,
+          maxSeconds: config.maxSeconds,
+          scoringModel: config.scoringModel,
+          seeded: config.seeded,
+          goalKind: config.goal.kind,
+          target: config.goal.target,
+          won: false,
+          endedAt: null,
+        };
+      }
+
+      function createState() {
+        return createStateWith(DIFFICULTIES[0]);
+      }
+
+      function start(state) {
+        if (state.phase !== "ready") return state;
+        return { ...state, phase: "running" };
+      }
+
+      /** A click selects a cell; only a non-given cell can be selected. */
+      function tap(state, x, y) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= SIZE || y >= SIZE) return state;
+        if (state.given[y][x]) return state;
+        return { ...state, selected: { x, y }, wrongAt: null };
+      }
+
+      /** Place a digit in the selected cell: correct fills it, wrong costs one of three mistakes. */
+      function place(state, digit) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        const selected = state.selected;
+        if (!selected || state.given[selected.y][selected.x]) return state;
+        const value = Number(digit);
+        if (!Number.isInteger(value) || value < 1 || value > SIZE) return state;
+
+        // The design's lose condition is a duplicate in a row/column/box (not "not my solution"):
+        // a wrong digit costs a mistake and is not placed; a legal alternative is allowed.
+        if (conflicts(state.board, selected.x, selected.y, value)) {
+          const mistakes = state.mistakes + 1;
+          const over = mistakes >= MAX_MISTAKES;
+          return {
+            ...state,
+            mistakes,
+            moves: state.moves + 1,
+            wrongAt: { x: selected.x, y: selected.y },
+            phase: over ? "over" : state.phase,
+            endedAt: over ? state.elapsed : state.endedAt,
+            won: false,
+          };
+        }
+
+        const board = state.board.map((row) => row.slice());
+        board[selected.y][selected.x] = value;
+        const won = isSolved(board);
+        return {
+          ...state,
+          board,
+          moves: state.moves + 1,
+          wrongAt: null,
+          won,
+          phase: won ? "over" : state.phase,
+          endedAt: won ? state.elapsed : state.endedAt,
+        };
+      }
+
+      /** Clear a digit the player placed (givens cannot be erased). */
+      function erase(state) {
+        if (state.phase !== "running" || state.endedAt !== null) return state;
+        const selected = state.selected;
+        if (!selected || state.given[selected.y][selected.x] || state.board[selected.y][selected.x] === 0) return state;
+        const board = state.board.map((row) => row.slice());
+        board[selected.y][selected.x] = 0;
+        return { ...state, board, moves: state.moves + 1, wrongAt: null };
+      }
+
+      /** Restart with another difficulty (the mount offers the spec's own list). */
+      function withDifficulty(state, level) {
+        if (!DIFFICULTIES.includes(level)) return state;
+        return start(createStateWith(level));
+      }
+
+      function step(state, dt) {
+        if (state.phase !== "running" || !(dt > 0)) return state;
+        const elapsed = Math.min(state.maxSeconds, state.elapsed + Math.min(dt, MAX_DT));
+        // Time up ends a Sudoku run; a `survive` goal is the only reading that would make it a win.
+        if (elapsed >= state.maxSeconds) {
+          return {
+            ...state,
+            phase: "over",
+            elapsed: state.maxSeconds,
+            endedAt: state.maxSeconds,
+            won: state.goalKind === "survive",
+          };
+        }
+        return { ...state, elapsed };
+      }
+
+      function isFinished(state) {
+        return state.phase === "over";
+      }
+
+      function score(state) {
+        if (state.scoringModel === "attempts") return state.moves;
+        if (state.scoringModel === "time") return Math.max(0, 100 - Math.floor(state.elapsed));
+        if (state.scoringModel === "none") return 0;
+        if (state.won) return Math.max(0, 1000 - state.mistakes * 100 - Math.floor(state.elapsed));
+        return Math.max(0, 100 - state.mistakes * 10);
+      }
+
+      function summary(state) {
+        return {
+          gameId: state.gameId,
+          score: score(state),
+          mistakes: state.mistakes,
+          moves: state.moves,
+          won: state.won === true,
+          durationMs: Math.round((state.endedAt ?? state.elapsed) * 1000),
+        };
+      }
+
+      /** The only DOM part: a 9×9 grid, a 1–9 pad, a difficulty row and a bounded rAF clock. */
+      function mount(doc, win, labels) {
+        const text = labels || {};
+        const surface = doc && doc.getElementById ? doc.getElementById("game-surface") : null;
+        const scoreEl = doc && doc.getElementById ? doc.getElementById("game-score") : null;
+        const restartBtn = doc && doc.getElementById && doc.getElementById("game-restart");
+        let state = start(createState());
+        let stopped = false;
+        let scheduled = false;
+        const cells = [];
+        const buttonStyle = "padding:.4rem;border:1px solid var(--border,#e5e7eb);border-radius:.45rem;" +
+          "font:inherit;font-weight:600;cursor:pointer;background:var(--surface-2,#f9fafb);color:inherit;";
+
+        function hud() {
+          if (!scoreEl) return;
+          scoreEl.setAttribute("style", "font-size:1rem;font-weight:600;margin:.25rem 0");
+          const points = `Score: ${score(state)}`;
+          if (state.won) scoreEl.textContent = `${text.sudokuSolved || "Solved!"} · ${points}`;
+          else if (isFinished(state)) scoreEl.textContent = `${text.over || "Game over"} · ${points}`;
+          else scoreEl.textContent = `${text.mistakes || "Mistakes"}: ${state.mistakes} · ${points}`;
+        }
+
+        function styleOf(x, y) {
+          const selected = state.selected && state.selected.x === x && state.selected.y === y;
+          const wrong = state.wrongAt && state.wrongAt.x === x && state.wrongAt.y === y;
+          let style = "padding:0;border:1px solid rgba(0,0,0,.16);border-radius:4px;font:inherit;font-weight:600;";
+          style += state.given[y][x]
+            ? "background:rgba(0,0,0,.10);color:inherit;"
+            : "background:rgba(128,128,128,.06);color:var(--accent,#e85d3f);cursor:pointer;";
+          if (wrong) style += "background:#fee2e2;";
+          else if (selected) style += "outline:2px solid var(--accent,#e85d3f);outline-offset:-2px;";
+          return style;
+        }
+
+        function render() {
+          for (const { x, y, node } of cells) {
+            const value = state.board[y][x];
+            node.textContent = value ? String(value) : "";
+            node.setAttribute("style", styleOf(x, y));
+          }
+          hud();
+        }
+
+        function schedule() {
+          if (stopped || scheduled) return;
+          scheduled = true;
+          if (win && win.requestAnimationFrame) win.requestAnimationFrame(loop);
+        }
+
+        function loop() {
+          scheduled = false;
+          if (stopped) return;
+          if (state.phase === "running" && !isFinished(state)) state = step(state, MAX_DT);
+          render();
+          if (!isFinished(state)) schedule();
+        }
+
+        if (surface) {
+          surface.textContent = "";
+          surface.setAttribute("style", "display:flex;flex-direction:column;gap:8px;align-items:center;padding:6px;");
+          const grid = doc.createElement("div");
+          grid.setAttribute("style", "display:grid;grid-template-columns:repeat(9,1fr);gap:2px;width:100%;max-width:360px;aspect-ratio:1;");
+          for (let y = 0; y < SIZE; y += 1) {
+            for (let x = 0; x < SIZE; x += 1) {
+              const node = doc.createElement("button");
+              node.setAttribute("type", "button");
+              node.setAttribute("aria-label", `r${y + 1}c${x + 1}`);
+              node.addEventListener("click", () => {
+                state = tap(state, x, y);
+                render();
+              });
+              grid.append(node);
+              cells.push({ x, y, node });
+            }
+          }
+          const pad = doc.createElement("div");
+          pad.setAttribute("style", "display:grid;grid-template-columns:repeat(5,1fr);gap:4px;width:100%;max-width:360px;");
+          for (let n = 1; n <= SIZE; n += 1) {
+            const node = doc.createElement("button");
+            node.setAttribute("type", "button");
+            node.setAttribute("style", buttonStyle);
+            node.textContent = String(n);
+            node.addEventListener("click", () => {
+              state = place(state, n);
+              render();
+            });
+            pad.append(node);
+          }
+          const eraseNode = doc.createElement("button");
+          eraseNode.setAttribute("type", "button");
+          eraseNode.setAttribute("style", buttonStyle);
+          eraseNode.textContent = text.erase || "⌫";
+          eraseNode.addEventListener("click", () => {
+            state = erase(state);
+            render();
+          });
+          pad.append(eraseNode);
+
+          const levels = doc.createElement("div");
+          levels.setAttribute("style", "display:flex;gap:4px;flex-wrap:wrap;justify-content:center;");
+          for (const level of DIFFICULTIES) {
+            const node = doc.createElement("button");
+            node.setAttribute("type", "button");
+            node.setAttribute("style", buttonStyle);
+            node.textContent = level;
+            node.addEventListener("click", () => {
+              state = withDifficulty(state, level);
+              render();
+              schedule();
+            });
+            levels.append(node);
+          }
+          surface.append(grid, pad, levels);
+        }
+
+        if (restartBtn) {
+          restartBtn.addEventListener("click", () => {
+            state = start(createStateWith(state.difficulty));
+            render();
+            schedule();
+          });
+        }
+        render();
+        schedule();
+        return {
+          getState: () => state,
+          select: (x, y) => {
+            state = tap(state, x, y);
+            render();
+            return state;
+          },
+          place: (digit) => {
+            state = place(state, digit);
+            render();
+            return state;
+          },
+          restart: () => {
+            state = start(createStateWith(state.difficulty));
+            render();
+            schedule();
+            return state;
+          },
+          stop: () => {
+            stopped = true;
+          },
+        };
+      }
+
+      const source = emitEngineSource({
+        header: `${manifest.name || "game"} — generated sudoku engine (${GENERATOR_VERSION})`,
+        manifest,
+        config,
+        constants: [
+          ["SIZE", SIZE],
+          ["BOX", BOX],
+          ["MAX_MISTAKES", MAX_MISTAKES],
+          ["SOLUTION", SOLUTION],
+          ["PUZZLE", PUZZLE],
+          ["EASY_EXTRA", EASY_EXTRA],
+          ["HARD_REMOVE", HARD_REMOVE],
+          ["DIFFICULTIES", DIFFICULTIES],
+          ["MAX_DT", MAX_DT],
+        ],
+        functions: [
+          ["puzzleFor", puzzleFor],
+          ["isSolved", isSolved],
+          ["conflicts", conflicts],
+          ["createStateWith", createStateWith],
+          ["createState", createState],
+          ["start", start],
+          ["tap", tap],
+          ["place", place],
+          ["erase", erase],
+          ["withDifficulty", withDifficulty],
+          ["step", step],
+          ["isFinished", isFinished],
+          ["score", score],
+          ["summary", summary],
+          ["mount", mount],
+        ],
+        exports: [
+          "createState", "start", "tap", "place", "erase", "withDifficulty",
+          "step", "isFinished", "score", "summary", "mount",
+        ],
+      });
+
+      return {
+        RUNTIME_API,
+        manifest,
+        engineKind: "sudoku",
+        createState,
+        start,
+        tap,
+        place,
+        erase,
+        withDifficulty,
         step,
         isFinished,
         score,
@@ -1124,6 +1571,7 @@
       return {
         RUNTIME_API,
         manifest,
+        engineKind: "falling-blocks",
         createState,
         start,
         tap,
@@ -1147,6 +1595,8 @@
       const mechanic = mechanicOf(spec);
       if (mechanic === "sliding-blocks") return buildSlidingBlocksEngine(spec);
       if (mechanic === "falling-blocks") return buildFallingBlocksEngine(spec);
+      // A Sudoku design is a real engine now (D50), not the generic tap baseline.
+      if (mechanic === "grid-deduction" || mechanic === "sudoku") return buildSudokuEngine(spec);
       return buildGenericEngine(spec);
     }
 
@@ -1300,7 +1750,14 @@
       const ui = buildUi(spec);
       // A generated (user) game is a real, runnable baseline — honestly labeled, not claimed finished.
       // `engineSource` is the portable build artifact (D47): the same engine as a standalone ESM file.
-      const generated = { manifest, engine, ui, engineSource: engine.source, kind: BASELINE_KIND };
+      const generated = {
+        manifest,
+        engine,
+        ui,
+        engineSource: engine.source,
+        engineKind: engine.engineKind || "generic",
+        kind: BASELINE_KIND,
+      };
       const check = validatePackage(generated);
       return { ok: check.ok, kind: BASELINE_KIND, errors: check.errors, package: generated };
     }

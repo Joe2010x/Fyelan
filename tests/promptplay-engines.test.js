@@ -107,6 +107,74 @@ test("Klotski is bounded and deterministic", () => {
   assert.deepEqual(run(), run());
 });
 
+test("a Sudoku design generates the Sudoku engine, not the tap baseline", () => {
+  const pkg = packageFor("grid-deduction");
+  assert.equal(pkg.engineKind, "sudoku");
+  assert.equal(pkg.manifest.mechanic, "grid-deduction");
+  const state = pkg.engine.createState();
+  assert.equal(state.board.length, 9);
+  assert.equal(state.difficulty, "easy");
+  assert.equal(state.board.flat().filter(Boolean).length, 42, "easy reveals the classic puzzle's blanks");
+});
+
+test("Sudoku: a correct digit fills the cell, a wrong one costs a mistake, three end the run", () => {
+  const engine = packageFor("grid-deduction").engine;
+  let state = engine.start(engine.createState());
+  state = engine.withDifficulty(state, "medium"); // medium row 0, col 2 is blank; its solution is 4
+  state = engine.tap(state, 2, 0);
+  state = engine.place(state, 4);
+  assert.equal(state.board[0][2], 4);
+  assert.equal(state.mistakes, 0);
+
+  state = engine.tap(state, 3, 0); // row 0, col 3: solution 6
+  state = engine.place(state, 1);
+  assert.equal(state.mistakes, 1);
+  assert.deepEqual(state.wrongAt, { x: 3, y: 0 });
+  assert.equal(state.phase, "running");
+
+  state = engine.tap(state, 3, 0);
+  state = engine.place(state, 1);
+  state = engine.tap(state, 3, 0);
+  state = engine.place(state, 1);
+  assert.equal(state.phase, "over");
+  assert.equal(state.won, false);
+});
+
+test("Sudoku: filling every blank wins, and the match is bounded", () => {
+  const engine = packageFor("grid-deduction").engine;
+  const solution = [
+    [5, 3, 4, 6, 7, 8, 9, 1, 2],
+    [6, 7, 2, 1, 9, 5, 3, 4, 8],
+    [1, 9, 8, 3, 4, 2, 5, 6, 7],
+    [8, 5, 9, 7, 6, 1, 4, 2, 3],
+    [4, 2, 6, 8, 5, 3, 7, 9, 1],
+    [7, 1, 3, 9, 2, 4, 8, 5, 6],
+    [9, 6, 1, 5, 3, 7, 2, 8, 4],
+    [2, 8, 7, 4, 1, 9, 6, 3, 5],
+    [3, 4, 5, 2, 8, 6, 1, 7, 9],
+  ];
+  let state = engine.start(engine.createState());
+  for (let y = 0; y < 9; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      if (state.given[y][x]) continue;
+      state = engine.tap(state, x, y);
+      state = engine.place(state, solution[y][x]);
+    }
+  }
+  assert.equal(state.won, true);
+  assert.equal(state.phase, "over");
+  assert.ok(engine.score(state) > 0);
+
+  let timed = engine.start(engine.createState());
+  let guard = 0;
+  while (!engine.isFinished(timed) && guard < 200000) {
+    timed = engine.step(timed, 0.05);
+    guard += 1;
+  }
+  assert.equal(timed.maxSeconds, 900);
+  assert.equal(Math.round(timed.endedAt * 1000), 900_000);
+});
+
 test("a falling-blocks design generates a playable falling engine", () => {
   const pkg = packageFor("falling-blocks");
   assert.equal(pkg.manifest.mechanic, "falling-blocks");
