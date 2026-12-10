@@ -126,18 +126,34 @@ function mount(doc, win, labels) {
     REFERENCE_ENGINE,
   ].join("\n");
 
-  /** The codegen prompt: the contract + one reference shape + the design JSON. */
-  function buildCodegenPrompt({ spec, manifest, config, attempt = 1, previous = null, errors = [] }) {
+  /** The codegen prompt: the contract + one reference shape + the design JSON (or a refinement). */
+  function buildCodegenPrompt({
+    spec,
+    manifest,
+    config,
+    attempt = 1,
+    previous = null,
+    errors = [],
+    baseSource = null,
+    instruction = "",
+    notes = [],
+  }) {
     const system = [
       "You are a senior browser-game engineer. You compile a confirmed game design into a small, safe, deterministic engine module body.",
       CONTRACT_TEXT,
+      "REFINEMENT: when `baseSource` is present, revise that compiled engine. Return the FULL revised function body (all required functions), keep the design and the contract, and change only what `instruction` and `notes` describe. `baseSource` is a compiled module: do not copy its manifest/config or export lines into your output.",
     ].join("\n\n");
     const user = JSON.stringify({
-      task: "Write the engine module body for this design. Output code only.",
+      task: baseSource
+        ? "Revise the existing engine module body for the instruction/notes. Output code only."
+        : "Write the engine module body for this design. Output code only.",
       attempt,
       spec,
       manifest,
       config,
+      instruction: typeof instruction === "string" ? instruction.slice(0, 4000) : "",
+      notes: Array.isArray(notes) ? notes.slice(0, 20) : [],
+      baseSource: typeof baseSource === "string" ? baseSource.slice(0, 30000) : null,
       previousErrors: Array.isArray(errors) ? errors.slice(0, 12) : [],
       previousSource: typeof previous === "string" ? previous.slice(0, 20000) : null,
     });

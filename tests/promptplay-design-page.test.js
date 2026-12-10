@@ -171,6 +171,8 @@ function boot({
   artifactBody = { artifactId: "a".repeat(64), buildId: "b".repeat(64) },
   compileStatus = 200,
   compileBody = null,
+  refineStatus = 200,
+  refineBody = null,
 } = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
@@ -230,22 +232,39 @@ function boot({
           : respond(422, { ok: false, reason: local.reason });
       }
       if (String(url) === "/api/design/compile") {
-        const spec = init && init.body ? JSON.parse(init.body).spec : null;
-        if (compileStatus !== 200) {
+        const parsed = init && init.body ? JSON.parse(init.body) : {};
+        const spec = parsed.spec;
+        const isRefine = Boolean(parsed.base);
+        if (isRefine && refineStatus !== 200) {
+          return respond(refineStatus, refineBody || {
+            error: "compile_failed",
+            errors: ["the refinement did not pass the contract"],
+            attempts: [],
+          });
+        }
+        if (!isRefine && compileStatus !== 200) {
           return respond(compileStatus, compileBody || {
             error: "compile_failed",
             errors: ["missing function mount()"],
             attempts: [{ attempt: 1, error: "missing function mount()" }],
           });
         }
+        if (isRefine && refineBody) return respond(refineStatus, refineBody);
         return respond(200, compileBody || {
           ok: true,
-          buildId: "c".repeat(64),
+          buildId: (isRefine ? "d" : "c").repeat(64),
           status: "tested",
-          engineSource: COMPILED_SOURCE,
+          engineSource: isRefine
+            ? `${COMPILED_SOURCE}\n// refined: ${String(parsed.instruction || "").slice(0, 40)}`
+            : COMPILED_SOURCE,
           manifest: generate.buildManifest(spec),
           ui: generate.buildUi(spec),
-          report: { ok: true, engineKind: "compiled", replay: { script: "compiled-v1", hash: "h".repeat(64) } },
+          report: {
+            ok: true,
+            engineKind: "compiled",
+            replay: { script: "compiled-v1", hash: "h".repeat(64) },
+            compile: { parentBuildId: isRefine && parsed.base ? parsed.base.buildId : null },
+          },
           hash: "h".repeat(64),
         });
       }
@@ -699,6 +718,20 @@ test("a note on a line is saved with the draft and exported in the review report
   const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
   assert.ok(put, "the draft was saved");
   assert.equal(JSON.parse(put.init.body).notes[0].text, "A piece must keep moving after it slides.");
+
+  // P3: the notes are not just a report; they can go back to the engine compiler.
+  const refineNotes = findAll(panel, (node) => node.tagName === "BUTTON" && /Refine with these notes/.test(node.textContent))[0];
+  assert.ok(refineNotes, "the notes can be sent to the compiler");
+  refineNotes.click();
+  await flush();
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 2, "the refinement is a second compile");
+  const sent = JSON.parse(compileCalls[1].init.body);
+  assert.equal(sent.notes[0].text, "A piece must keep moving after it slides.");
+  assert.match(sent.instruction, /Apply these code review notes/);
+  const refinedFrame = page.dom.getElementById("generated-frame");
+  refinedFrame.listeners.load[0]();
+  assert.match(refinedFrame.messages[0].source, /refined/, "the frame receives the revised source");
 });
 
 test("publishing publishes the compiled build id, not a second build", async () => {
@@ -752,7 +785,7 @@ test("a failed compile is not published, and a guest is told to sign in", async 
   assert.equal(guest.calls.some((call) => call.url === "/api/artifacts"), false);
 });
 
-test("a bug report after a game offers the generated code review", async () => {
+test("a bug report after a game can refine the engine and still open the code", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -765,9 +798,28 @@ test("a bug report after a game offers the generated code review", async () => {
   page.byId.get("send").click();
   await flush();
 
-  const line = page.byId.get("chat-log").children.find((node) => /can't change the engine code/.test(node.textContent));
-  assert.ok(line, `the bug report gets the honest path: ${chatTexts(page).join(" | ")}`);
-  const open = line.children.find((node) => /Open the generated code/.test(node.textContent));
+  const log = page.byId.get("chat-log");
+  const refineLine = log.children.find((node) => /send this report to the engine compiler/.test(nodeText(node)));
+  assert.ok(refineLine, `the bug report gets a refine path: ${chatTexts(page).join(" | ")}`);
+  const refine = findAll(refineLine, (node) => node.tagName === "BUTTON" && /Refine the engine/.test(node.textContent))[0];
+  assert.ok(refine, "the refine action is offered");
+  refine.click();
+  await flush();
+
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 2, "the report goes back to the compiler");
+  const sent = JSON.parse(compileCalls[1].init.body);
+  assert.equal(sent.base.source, COMPILED_SOURCE);
+  assert.equal(sent.instruction, "移动有bug");
+  const frame = page.dom.getElementById("generated-frame");
+  frame.listeners.load[0]();
+  assert.match(frame.messages[0].source, /refined: 移动有bug/);
+  assert.ok(chatTexts(page).some((text) => /Refined/.test(text)), chatTexts(page).join(" | "));
+
+  // The listing is still reachable from the second action.
+  const openLine = log.children.find((node) => /or you can open the code/.test(nodeText(node)));
+  assert.ok(openLine, "the open-code hint is still offered");
+  const open = findAll(openLine, (node) => node.tagName === "BUTTON" && /Open the generated code/.test(node.textContent))[0];
   assert.ok(open, "and a button that opens the listing");
   open.click();
   await flush();

@@ -563,7 +563,7 @@
    * offer, a refusal, or a nudge the reply did not already name). A reframe always replaces the
    * reply — a blocked topic is never repeated by the UI.
    */
-  async function applyTurn(result) {
+  async function applyTurn(result, message = "") {
     const { session: next, response } = loop.step(session, {
       type: "utterance",
       updates: (result && result.updates) || {},
@@ -590,7 +590,7 @@
       await renderResponse(response, reply);
       // A bug report about the mounted game gets the honest path: open the generated code and let
       // the user point at the line (D46). The model cannot change engine code (D34).
-      offerCodeReview(result);
+      offerCodeReview(result, message);
       // A knowledge answer asks a question of its own; adding the next-step nudge there would be
       // exactly the "one question after another" the design page must avoid. A live model's reply
       // is the guidance, so the deterministic nudge is suppressed for it too (the stub keeps it:
@@ -605,7 +605,7 @@
       return;
     }
     await renderResponse(response);
-    offerCodeReview(result);
+    offerCodeReview(result, message);
   }
 
   /** The next field a "Spark decides" tap can fill: the first not-green field with a known default. */
@@ -957,9 +957,16 @@
     if (codePanel && codePanel.scrollIntoView) codePanel.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  /** The bug report's honest next step: open the code and point at a line (D46). */
-  function offerCodeReview(result) {
+  /** The bug report's honest next step: refine the compiled engine, or open the code (P3/D51). */
+  function offerCodeReview(result, message) {
     if (!result || !result.bugReport || !codeSource) return;
+    say({
+      role: "spark", kind: "spark", source: "i18n", key: "pp.code.refineHint",
+      action: {
+        key: "pp.code.refine",
+        run: () => refineEngine({ instruction: typeof message === "string" ? message : "", notes: [] }),
+      },
+    });
     say({
       role: "spark", kind: "spark", source: "i18n", key: "pp.code.openHint",
       action: { key: "pp.code.open", run: openCodePanel },
@@ -1111,6 +1118,17 @@
       list.append(li);
     }
     wrap.append(heading, list);
+    if (codeNotes.length > 0) {
+      const refine = doc.createElement("button");
+      refine.type = "button";
+      refine.className = "btn btn-accent btn-sm";
+      refine.textContent = t("pp.code.refineNotes");
+      refine.addEventListener("click", () => refineEngine({
+        instruction: t("pp.refine.notesInstruction"),
+        notes: codeNotes,
+      }));
+      wrap.append(refine);
+    }
     return wrap;
   }
 
@@ -1258,11 +1276,28 @@
   }
 
   /**
-   * Compile: the confirmed design → a model-written engine, validated by the VM sandbox. The server
-   * is the only path; there is no local fallback. `postJson` returns `{ ok, httpStatus, ...body }`.
+   * Compile: the confirmed design → a model-written engine, validated by the VM sandbox. A refinement
+   * carries the current compiled source + the user's instruction/notes; the model revises it and the
+   * sandbox decides again. The server is the only path; there is no local fallback.
    */
-  async function compileGame(spec) {
-    return postJson("/api/design/compile", { spec });
+  async function compileGame(spec, refinement = {}) {
+    const body = { spec };
+    if (refinement.base && typeof refinement.base.source === "string") {
+      body.base = { source: refinement.base.source, buildId: refinement.base.buildId || null };
+    }
+    if (typeof refinement.instruction === "string" && refinement.instruction.trim() !== "") {
+      body.instruction = refinement.instruction.trim().slice(0, 4000);
+    }
+    if (Array.isArray(refinement.notes) && refinement.notes.length > 0) {
+      body.notes = refinement.notes.slice(0, 20);
+    }
+    return postJson("/api/design/compile", body);
+  }
+
+  function compileErrorText(result) {
+    if (!result) return "";
+    if (Array.isArray(result.errors) && result.errors.length > 0) return result.errors.slice(0, 2).join("; ");
+    return result.reason || result.error || "";
   }
 
   function renderGenerated(result) {
@@ -1271,10 +1306,7 @@
         sayKey("pp.compileSignIn");
         return;
       }
-      const reason = result && Array.isArray(result.errors) && result.errors.length
-        ? result.errors.slice(0, 2).join("; ")
-        : (result && (result.reason || result.error)) || "";
-      sayKey("pp.compileFailed", { reason });
+      sayKey("pp.compileFailed", { reason: compileErrorText(result) });
       trace("compile-failed", {
         status: result && result.httpStatus,
         error: result && result.error,
@@ -1292,6 +1324,47 @@
       report: result.report,
     });
     renderRoadmap();
+  }
+
+  /**
+   * P3: the refine loop. The compiled source + the user's report/notes go back to the model; the new
+   * build is validated in the sandbox and replaces the frame. A failed refinement leaves the current
+   * game running (the user can try again), unlike a failed first compile, which mounts nothing.
+   */
+  async function refineEngine({ instruction = "", notes = [] } = {}) {
+    if (busy || !codeSource) return;
+    const base = { source: codeSource.source, buildId: codeSource.buildId };
+    busy = true;
+    renderRoadmap();
+    sayKey("pp.refine.working");
+    try {
+      const result = await compileGame(session.spec, { base, instruction, notes });
+      if (!result || !result.ok) {
+        sayKey("pp.refine.failed", { reason: compileErrorText(result) });
+        trace("refine-failed", {
+          parentBuildId: base.buildId,
+          status: result && result.httpStatus,
+          error: result && result.error,
+          errors: result && result.errors,
+        });
+        return;
+      }
+      const name = (result.manifest && result.manifest.name) || "your game";
+      unmountGame();
+      mountBuild(result, session.spec);
+      sayKey("pp.refine.done", { name });
+      trace("refined", {
+        parentBuildId: base.buildId,
+        buildId: result.buildId,
+        hash: result.hash,
+        notes: notes.length,
+        instruction,
+        report: result.report,
+      });
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
   }
 
   // ---- the conversation ----
@@ -1333,7 +1406,7 @@
       session = { ...session, history: history.slice(-12), remaining: remainingFields(), review: currentFindings };
       const result = await provider.turn(session.spec, message, session);
       hideTyping();
-      await applyTurn(result);
+      await applyTurn(result, message);
       announceReview();
       trace("turn", {
         message,
@@ -1343,9 +1416,10 @@
         ledger: session.ledger,
         review: currentFindings,
       });
-    } catch {
+    } catch (error) {
       // withFallback already degrades a dead model; this only covers a page-level bug.
       hideTyping();
+      trace("turn-failed", { message: String((error && error.stack) || error) });
       sayKey("pp.turnFailed");
     } finally {
       busy = false;

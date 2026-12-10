@@ -121,7 +121,45 @@ test("compile: a contract failure is repaired with the previous source and the e
   assert.ok(seen[1].errors.length > 0, "the missing verbs are the repair context");
 });
 
+test("compile: a refinement carries the base source, instruction and notes and stores a child build", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const baseSource = contract.wrapEngineSource({ manifest, config, body: contract.REFERENCE_ENGINE });
+  const seen = [];
+  const env = envWith({
+    compileEngine: async (ctx) => {
+      seen.push(ctx);
+      return contract.REFERENCE_ENGINE;
+    },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(null, {
+    body: JSON.stringify({
+      spec,
+      base: { source: baseSource, buildId: "b".repeat(64) },
+      instruction: "make the tap add two points",
+      notes: [{ file: "engine.js", line: 12, text: "the tap should be louder", snippet: "function tap" }],
+    }),
+  }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.ok, true);
+  assert.equal(seen[0].baseSource, baseSource);
+  assert.equal(seen[0].instruction, "make the tap add two points");
+  assert.deepEqual(seen[0].notes, [
+    { file: "engine.js", line: 12, text: "the tap should be louder", snippet: "function tap" },
+  ]);
+  assert.match(seen[0].system, /REFINEMENT/);
+  assert.equal(body.report.compile.parentBuildId, "b".repeat(64));
+  assert.equal(typeof body.report.compile.baseSourceHash, "string");
+  assert.equal(env.DB.rows.length, 1);
+});
+
 test("compile: three failures return 422 and store no build — there is no fallback", async () => {
+
   const { handleDesignCompile } = await compileModule;
   const env = envWith({
     compileEngine: async () => "function createState() { return {}; }",

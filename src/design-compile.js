@@ -125,10 +125,24 @@ async function validateInSandbox(env, { source, manifest, config }) {
 }
 
 /** One model call (a test seam or the evroc code model). Returns `{ text, model }`. */
-async function compileOnce(env, { spec, manifest, config, attempt, previous, errors }) {
-  const prompt = contract.buildCodegenPrompt({ spec, manifest, config, attempt, previous, errors });
+async function compileOnce(env, {
+  spec,
+  manifest,
+  config,
+  attempt,
+  previous,
+  errors,
+  baseSource = null,
+  instruction = "",
+  notes = [],
+}) {
+  const prompt = contract.buildCodegenPrompt({
+    spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+  });
   if (typeof env.compileEngine === "function") {
-    const result = await env.compileEngine({ ...prompt, spec, manifest, config, attempt, previous, errors });
+    const result = await env.compileEngine({
+      ...prompt, spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+    });
     if (typeof result === "string") return { text: result, model: "test" };
     return { text: result?.text ?? "", model: result?.model || "test" };
   }
@@ -169,6 +183,28 @@ export async function handleDesignCompile(request, env) {
     return json({ error: "not_confirmed", reason: "the design is not complete" }, 422);
   }
 
+  // A refinement carries the compiled source the user is looking at plus their instruction/notes.
+  // The source is untrusted input to the model (never evaluated here); the sandbox still decides.
+  const baseSource = body && body.base && typeof body.base.source === "string" ? body.base.source : null;
+  if (baseSource && new TextEncoder().encode(baseSource).length > MAX_SOURCE_BYTES) {
+    return json({ error: "too_large" }, 413);
+  }
+  const instruction = body && typeof body.instruction === "string" ? body.instruction.slice(0, 4000) : "";
+  const notes = body && Array.isArray(body.notes)
+    ? body.notes
+      .filter((note) => note && typeof note.text === "string" && note.text.trim() !== "")
+      .slice(0, 20)
+      .map((note) => ({
+        file: typeof note.file === "string" ? note.file.slice(0, 40) : "",
+        line: Number.isInteger(note.line) ? note.line : 0,
+        text: note.text.slice(0, 500),
+        snippet: typeof note.snippet === "string" ? note.snippet.slice(0, 200) : "",
+      }))
+    : [];
+  const parentBuildId = body && body.base && typeof body.base.buildId === "string"
+    ? body.base.buildId.slice(0, 128)
+    : null;
+
   const manifest = generate.buildManifest(spec);
   const config = generate.engineConfig(spec);
   const ui = generate.buildUi(spec);
@@ -181,7 +217,9 @@ export async function handleDesignCompile(request, env) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     let compiled;
     try {
-      compiled = await compileOnce(env, { spec, manifest, config, attempt, previous, errors });
+      compiled = await compileOnce(env, {
+        spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+      });
     } catch (error) {
       return json({
         error: "compile_unavailable",
@@ -242,6 +280,8 @@ export async function handleDesignCompile(request, env) {
         attempts,
         specHash,
         sourceHash,
+        parentBuildId,
+        baseSourceHash: baseSource ? await buildModule.sha256(baseSource) : null,
       },
       summary: validation.summary,
     };
