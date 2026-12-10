@@ -1,0 +1,150 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const schema = require("../promptplay/schema.js");
+const buildModule = require("../promptplay/build.js");
+const { runEngine } = require("../sandbox/execute.js");
+
+/**
+ * The sandbox (D49): a generated engine runs in a restricted child process (Node permission model,
+ * memory cap, timeout, output cap), and the sandbox HTTP service exposes it behind a token.
+ *
+ * The central property: the sandbox hash equals the build's golden replay hash — the artifact that
+ * was tested is the code that runs. The negative cases are the reason the sandbox exists: an fs read
+ * is denied, an infinite loop is killed, and a malformed source is an error, never a hung request.
+ */
+
+function sliding() {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "sliding-blocks";
+  return spec;
+}
+
+test("the sandbox runs the emitted engine and the hash matches the build", async () => {
+  const spec = sliding();
+  const built = await buildModule.build(spec);
+  assert.equal(built.ok, true, JSON.stringify(built.report));
+  const result = await runEngine({ source: built.engineSource, seed: 7 });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.hash, built.report.replay.hash, "the sandbox ran the artifact that was tested");
+  assert.equal(result.result.mechanic, "sliding-blocks");
+  assert.ok(result.result.frames > 0);
+  assert.equal(result.result.summary.gameId, built.manifest.id);
+});
+
+test("a source that reads the filesystem is denied", async () => {
+  const evil = 'import fs from "node:fs";\nfs.readFileSync("/etc/passwd", "utf8");\nexport const manifest = {};\n';
+  const result = await runEngine({ source: evil });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "engine_failed");
+  assert.match(result.detail, /restricted|ERR_ACCESS_DENIED/i);
+});
+
+test("an endless loop is killed at the timeout", async () => {
+  const started = Date.now();
+  const result = await runEngine({ source: "while (true) {}\nexport const manifest = {};", timeoutMs: 600 });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "timeout_or_overflow");
+  assert.ok(Date.now() - started < 4000, "the timeout is enforced by the parent");
+});
+
+/** Boot the real sandbox service on an ephemeral port and parse the port from its one log line. */
+function startSandbox(token) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(__dirname, "..", "sandbox", "server.js")], {
+      cwd: path.join(__dirname, ".."),
+      env: { ...process.env, PORT: "0", HOST: "127.0.0.1", SANDBOX_TOKEN: token },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("sandbox did not start"));
+    }, 5000);
+    child.stdout.on("data", (chunk) => {
+      out += chunk.toString();
+      const match = /sandbox listening on 127\.0\.0\.1:(\d+)/.exec(out);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ child, url: `http://127.0.0.1:${match[1]}` });
+      }
+    });
+    child.stderr.on("data", () => {});
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      if (code !== 0) {
+        clearTimeout(timer);
+        reject(new Error(`sandbox exited ${code}`));
+      }
+    });
+  });
+}
+
+test("the sandbox service requires its token and returns the build's replay", async () => {
+  const { child, url } = await startSandbox("test-token");
+  try {
+    const health = await fetch(`${url}/healthz`);
+    assert.equal(health.status, 200);
+
+    const noToken = await fetch(`${url}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ source: "export const manifest = {};" }),
+    });
+    assert.equal(noToken.status, 401);
+
+    const built = await buildModule.build(sliding());
+    const ok = await fetch(`${url}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-token" },
+      body: JSON.stringify({ source: built.engineSource, seed: 7 }),
+    });
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.result.hash, built.report.replay.hash);
+
+    const badJson = await fetch(`${url}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-token" },
+      body: "not json",
+    });
+    assert.equal(badJson.status, 400);
+
+    const evil = await fetch(`${url}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-token" },
+      body: JSON.stringify({ source: 'import fs from "node:fs";\nfs.readFileSync("/etc/passwd");\nexport const manifest = {};' }),
+    });
+    assert.equal(evil.status, 422);
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
+test("a sandbox with no token configured refuses every run but still answers health", async () => {
+  const { child, url } = await startSandbox("");
+  try {
+    assert.equal((await fetch(`${url}/healthz`)).status, 200);
+    const refused = await fetch(`${url}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer anything" },
+      body: JSON.stringify({ source: "export const manifest = {};" }),
+    });
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).error, "sandbox_disabled");
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
+
+test("an empty or oversized source is refused before a child is spawned", async () => {
+  assert.equal((await runEngine({ source: "" })).error, "no_source");
+  const huge = `// ${"x".repeat(300 * 1024)}\nexport const manifest = {};`;
+  assert.equal((await runEngine({ source: huge })).error, "source_too_large");
+});

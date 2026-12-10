@@ -5,6 +5,7 @@ import { handleDesignGenerate } from "./design-generate.js";
 import { handleDesignSession } from "./design-session.js";
 import { handleDesignBuild } from "./design-build.js";
 import { handleDesignArtifacts } from "./design-artifacts.js";
+import { handleDesignRuns } from "./design-runs.js";
 
 export default {
   async fetch(request, env) {
@@ -55,6 +56,12 @@ export default {
     // Published artifacts (D48): public read (spec + code + report), fork into a draft, lineage.
     if (url.pathname === "/api/artifacts" || url.pathname.startsWith("/api/artifacts/")) {
       return handleDesignArtifacts(request, env, url);
+    }
+
+    // Runs (D49): call a published artifact's game code in the sandbox. The Worker never evals; it
+    // forwards the source to the sandbox service. 503 until SANDBOX_URL/SANDBOX_TOKEN are configured.
+    if (url.pathname === "/api/runs") {
+      return handleDesignRuns(request, env, url);
     }
 
     // The generation endpoint (D25): a confirmed design → a game package (promptplay/generate.js).

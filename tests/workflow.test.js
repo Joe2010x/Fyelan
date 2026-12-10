@@ -68,7 +68,7 @@ test("private directories stay out of the public assets, the room page stays pub
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
-  for (const dir of ["/src/", "/tests/", "/docs/", "/game/", "/games/", "/database/", "/.github/"]) {
+  for (const dir of ["/src/", "/tests/", "/docs/", "/game/", "/games/", "/sandbox/", "/database/", "/.github/"]) {
     assert.ok(entries.includes(dir), `${dir} must be excluded from the served assets`);
   }
   assert.ok(!entries.includes("/r/"), "the room page is public, it is the thing people open");
@@ -126,7 +126,7 @@ test("the docker build context excludes the site, the tests and the secrets", ()
   ]) {
     assert.ok(entries.includes(entry), `${entry} should be in .dockerignore`);
   }
-  for (const needed of ["game", "games"]) {
+  for (const needed of ["game", "games", "sandbox"]) {
     assert.ok(!entries.includes(`/${needed}`), `${needed} must stay in the build context`);
   }
 });

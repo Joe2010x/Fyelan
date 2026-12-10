@@ -18,6 +18,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY game/*.js ./game/
 COPY game/migrations ./game/migrations
 COPY games ./games
+# The sandbox service runs from the same image (`node sandbox/server.js`); its runner is dependency-free.
+COPY sandbox ./sandbox
 
 # The database lives on a volume; the image only has to make the mount point writable for uid 65532.
 RUN mkdir -p /data && chown 65532:65532 /data && chmod 755 /data

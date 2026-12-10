@@ -6,5 +6,11 @@
 # The game container is never published on the host: Caddy reaches it over the compose network.
 play.fyelan.com {
 	encode zstd gzip
-	reverse_proxy game:8080
+	# Generated code runs only in the sandbox service (D49); the Worker calls this route with a token.
+	handle /sandbox/* {
+		reverse_proxy sandbox:8082
+	}
+	handle {
+		reverse_proxy game:8080
+	}
 }
