@@ -15,7 +15,7 @@
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayContract = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (generate) {
-  const CONTRACT_VERSION = "engine-contract-1";
+  const CONTRACT_VERSION = "engine-contract-2";
 
   const REQUIRED_EXPORTS = [
     "createState",
@@ -109,6 +109,7 @@ function mount(doc, win, labels) {
   const CONTRACT_TEXT = [
     "ENGINE CONTRACT (v1)",
     "The server prepends `const manifest = ...` and `const config = ...` to your code. Your output is the module body, and must use those names.",
+    "There is NO global `spec`, `game`, `rules` or `limits` at runtime. `config` carries the design constants: maxSeconds, scoringModel, seeded, goal, board {layout, size}, input, difficulty and pacing {matchSeconds, rematchSeconds, restartOnRefresh}. Use config.board.size / config.input / config.difficulty instead of undefined globals.",
     "Output ONLY JavaScript: no markdown fences, no prose, no import statements and no export statements.",
     "Define exactly these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels).",
     "Purity: createState/start/tap/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame.",

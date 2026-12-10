@@ -164,11 +164,26 @@
         ? spec.rules.scoring.model
         : "score";
       const seeded = !!(spec.game && spec.game.rng && spec.game.rng.seeded);
+      const board = isObject(spec.game && spec.game.board) ? spec.game.board : { layout: "grid", size: 9 };
+      const difficulty = spec.game && isObject(spec.game.config) && Array.isArray(spec.game.config.difficulty)
+        ? spec.game.config.difficulty.slice(0, 3)
+        : [];
       return {
         maxSeconds: matchSeconds > 0 ? matchSeconds : 60, // a match is always bounded (D7)
         scoringModel,
         seeded,
         goal: goalOf(spec),
+        // The compiled model has no global `spec`/`game`/`rules` at runtime: the design constants it
+        // may need live here (a snake that reads `game.board.size` failed on attempt 1 in the D53
+        // live smoke). Reference engines ignore the extra fields.
+        board: { layout: board.layout || "grid", size: board.size || 9 },
+        input: spec.game && typeof spec.game.input === "string" ? spec.game.input : "click",
+        difficulty,
+        pacing: {
+          matchSeconds: matchSeconds > 0 ? matchSeconds : 60,
+          rematchSeconds: Number(spec.limits && spec.limits.rematchSeconds) || 0,
+          restartOnRefresh: !!(spec.limits && spec.limits.restartOnRefresh),
+        },
       };
     }
 
