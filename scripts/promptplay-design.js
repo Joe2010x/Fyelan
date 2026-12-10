@@ -1689,6 +1689,10 @@
       renderRoadmap();
       await renderResponse(response);
       if (restored) sayKey("pp.restored");
+      // A forked draft says where it came from; the decisions are the original author's (D48).
+      if (restored && restored.parentArtifactId) {
+        sayKey("pp.forkedFrom", { id: String(restored.parentArtifactId).slice(0, 12) });
+      }
       // Notes are part of the draft; they show up when the game is generated again.
       if (codeNotes.length > 0) sayKey("pp.code.restored", { count: codeNotes.length });
       // A restored design can already have findings; say so once, next to the list.

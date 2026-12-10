@@ -765,6 +765,24 @@ test("code notes restored from a draft are announced and traced", async () => {
   assert.equal(ready[1].notes.length, 1);
 });
 
+test("a restored fork says which artifact it came from", async () => {
+  const page = boot({
+    restoreDesign: {
+      spec: schema.sampleDesign(),
+      ledger: { fields: {} },
+      notes: [],
+      phase: "wait",
+      language: "en",
+      parentArtifactId: "f".repeat(64),
+    },
+  });
+  await flush();
+  assert.ok(
+    chatTexts(page).some((text) => /Based on artifact ffffffffffff/.test(text)),
+    `the lineage is not silent: ${chatTexts(page).join(" | ")}`,
+  );
+});
+
 test("the generated falling-blocks game renders a board and a falling piece", async () => {
 
   const page = boot();
