@@ -151,7 +151,7 @@ jobs:
           VM_USER: ${{ secrets.VM_USER }}
         run: |
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" \
-            "set -euo pipefail; cd ~/Fyelan; (git fetch origin main && git switch -C main FETCH_HEAD) || echo 'WARN: using existing checkout'; cd docker; sed -i 's#^GAME_IMAGE=.*#GAME_IMAGE=${IMAGE}:${TAG}#' .env; grep '^GAME_IMAGE=' .env; docker compose pull; docker compose up -d; docker image prune -f"
+            "set -euo pipefail; cd ~/Fyelan; (git fetch origin main && git switch -C main FETCH_HEAD) || echo 'WARN: using existing checkout'; cd docker; sed -i 's#^GAME_IMAGE=.*#GAME_IMAGE=${IMAGE}:${TAG}#' .env; grep '^GAME_IMAGE=' .env; docker compose pull; docker compose up -d; docker compose up -d --force-recreate caddy; docker image prune -f"
 
       - name: Verify the live runtime
         run: |

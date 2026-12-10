@@ -131,6 +131,15 @@ test("the docker build context excludes the site, the tests and the secrets", ()
   }
 });
 
+test("the deploy re-reads the Caddyfile, because a single-file bind mount keeps the old inode", () => {
+  const text = read(".github/workflows/image.yml");
+  assert.match(
+    text,
+    /docker compose up -d --force-recreate caddy/,
+    "a git switch replaces the Caddyfile's inode; without recreating Caddy the old route survives",
+  );
+});
+
 test("the deployment keeps rooms on a volume instead of losing them on restart", () => {
   const compose = read("docker/compose.yaml");
   const dockerfile = read("docker/Dockerfile");
