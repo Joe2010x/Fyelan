@@ -81,7 +81,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && pathname === "/run") {
+  if (req.method === "POST" && (pathname === "/run" || pathname === "/validate")) {
     if (!TOKEN) {
       json(res, 503, { error: "sandbox_disabled" });
       return;
@@ -106,7 +106,14 @@ const server = createServer(async (req, res) => {
     }
     const source = body && body.source;
     const seed = Number.isInteger(body && body.seed) ? body.seed : 7;
-    const result = await runEngine({ source, seed });
+    const validate = pathname === "/validate";
+    const result = await runEngine({
+      source,
+      seed,
+      mode: validate ? "validate" : "run",
+      manifest: validate && body && body.manifest ? body.manifest : null,
+      script: validate ? "compiled-v1" : body && body.script === "compiled-v1" ? "compiled-v1" : null,
+    });
     if (!result.ok) {
       const status = result.error === "no_source" || result.error === "source_too_large"
         ? 400

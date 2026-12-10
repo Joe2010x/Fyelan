@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const schema = require("../promptplay/schema.js");
+const generate = require("../promptplay/generate.js");
+const contract = require("../promptplay/contract.js");
 const buildModule = require("../promptplay/build.js");
 const { runEngine } = require("../sandbox/execute.js");
 
@@ -95,6 +97,67 @@ test("the sandbox runs a Sudoku build and its hash matches the build", async () 
   assert.equal(result.result.hash, built.report.replay.hash);
 });
 
+test("the sandbox validates a compiled engine with the canonical hash", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const source = contract.wrapEngineSource({ manifest, config, body: contract.REFERENCE_ENGINE });
+
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, true, result.result.errors.join("; "));
+  assert.equal(result.result.mechanic, "compiled");
+  assert.equal(result.result.frames, 103);
+  assert.equal(typeof result.result.hash, "string");
+
+  // The published-run path (the /run endpoint) uses the same canonical script.
+  const run = await runEngine({ source, script: "compiled-v1" });
+  assert.equal(run.ok, true, run.detail);
+  assert.equal(run.result.hash, result.result.hash, "the build and the run agree");
+  assert.equal(run.result.mechanic, "compiled");
+});
+
+test("the sandbox refuses a compiled engine whose mount is not a function", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = contract.REFERENCE_ENGINE.slice(0, contract.REFERENCE_ENGINE.indexOf("function mount"));
+  const source = contract.wrapEngineSource({ manifest, config, body: `${body}\nconst mount = 42;` });
+
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.errors.some((line) => /engine\.mount/.test(line)), result.result.errors.join("; "));
+});
+
+test("the sandbox refuses a non-deterministic compiled engine", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = contract.REFERENCE_ENGINE.replace(
+    "function start(state) {\n  return { ...state, phase: \"running\" };\n}",
+    "function start(state) {\n  return { ...state, phase: \"running\", noise: Math.random() };\n}",
+  );
+  const source = contract.wrapEngineSource({ manifest, config, body });
+
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.errors.some((line) => /deterministic/i.test(line)), result.result.errors.join("; "));
+});
+
+test("the sandbox reports a malformed compiled engine as an engine failure", async () => {
+  const result = await runEngine({
+    source: "export const manifest = {}; function createState( {",
+    mode: "validate",
+    manifest: {},
+    script: "compiled-v1",
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "engine_failed");
+});
+
+
 test("the sandbox service requires its token and returns the build's replay", async () => {
   const { child, url } = await startSandbox("test-token");
   try {
@@ -120,6 +183,26 @@ test("the sandbox service requires its token and returns the build's replay", as
     const body = await ok.json();
     assert.equal(body.ok, true);
     assert.equal(body.result.hash, built.report.replay.hash);
+
+    const compiledSpec = schema.sampleDesign();
+    const compiledManifest = generate.buildManifest(compiledSpec);
+    const compiledConfig = generate.engineConfig(compiledSpec);
+    const compiledSource = contract.wrapEngineSource({
+      manifest: compiledManifest,
+      config: compiledConfig,
+      body: contract.REFERENCE_ENGINE,
+    });
+    const validated = await fetch(`${url}/validate`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-token" },
+      body: JSON.stringify({ source: compiledSource, manifest: compiledManifest, script: "compiled-v1" }),
+    });
+    assert.equal(validated.status, 200);
+    const validatedBody = await validated.json();
+    assert.equal(validatedBody.ok, true);
+    assert.equal(validatedBody.result.ok, true, validatedBody.result.errors.join("; "));
+    assert.equal(validatedBody.result.mechanic, "compiled");
+    assert.equal(typeof validatedBody.result.hash, "string");
 
     const badJson = await fetch(`${url}/run`, {
       method: "POST",

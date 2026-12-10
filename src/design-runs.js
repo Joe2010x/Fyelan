@@ -61,7 +61,8 @@ export async function handleDesignRuns(request, env, url) {
   let row;
   try {
     row = await env.DB.prepare(
-      `SELECT a.id AS artifactId, a.build_id AS buildId, b.engine_source AS engineSource
+      `SELECT a.id AS artifactId, a.build_id AS buildId, b.engine_source AS engineSource,
+              b.test_report AS testReport
        FROM artifacts a JOIN builds b ON b.id = a.build_id
        WHERE a.id = ?`,
     )
@@ -76,6 +77,18 @@ export async function handleDesignRuns(request, env, url) {
     return json({ error: "sandbox_unavailable" }, 503);
   }
 
+  // A compiled build replays the canonical `compiled-v1` script; the sandbox must use the same one
+  // or its hash will not equal the build's golden hash (D51).
+  let script = null;
+  if (row.testReport) {
+    try {
+      const report = JSON.parse(row.testReport);
+      if (report && report.replay && report.replay.script === "compiled-v1") script = "compiled-v1";
+    } catch {
+      // an unreadable report means the auto script; the hash comparison will surface any mismatch
+    }
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SANDBOX_TIMEOUT_MS);
   try {
@@ -85,7 +98,7 @@ export async function handleDesignRuns(request, env, url) {
         "content-type": "application/json",
         authorization: `Bearer ${env.SANDBOX_TOKEN}`,
       },
-      body: JSON.stringify({ source: row.engineSource, seed }),
+      body: JSON.stringify({ source: row.engineSource, seed, ...(script ? { script } : {}) }),
       signal: controller.signal,
     });
     const data = await response.json().catch(() => ({}));

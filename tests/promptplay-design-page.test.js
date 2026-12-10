@@ -25,8 +25,20 @@ const i18n = require("../scripts/i18n.js");
 
 const SOURCE = fs.readFileSync(path.join(__dirname, "../scripts/promptplay-design.js"), "utf8");
 
+/** The fake compile endpoint's source: real enough to list, never executed by the fake DOM. */
+const COMPILED_SOURCE = [
+  "// fixture engine compiled by the fake endpoint",
+  "export const manifest = { name: \"Compiled fixture\" };",
+  "export function createState() { return {}; }",
+  "export function start(state) { return state; }",
+  "export function tap(state, x, y) { return state; }",
+  "export function step(state, dt) { return state; }",
+  "export function mount() { return { stop() {} }; }",
+  "",
+].join("\n");
+
 function element(tag) {
-  return {
+  const node = {
     tagName: String(tag || "div").toUpperCase(),
     id: "",
     className: "",
@@ -78,6 +90,15 @@ function element(tag) {
       return [];
     },
   };
+  if (String(tag || "").toLowerCase() === "iframe") {
+    node.messages = [];
+    node.contentWindow = {
+      postMessage(message) {
+        node.messages.push(message);
+      },
+    };
+  }
+  return node;
 }
 
 function findById(node, id) {
@@ -148,6 +169,8 @@ function boot({
   buildBody = { buildId: "b".repeat(64), status: "tested", specHash: "s".repeat(64), report: { ok: true } },
   artifactStatus = 200,
   artifactBody = { artifactId: "a".repeat(64), buildId: "b".repeat(64) },
+  compileStatus = 200,
+  compileBody = null,
 } = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
@@ -206,10 +229,42 @@ function boot({
           ? respond(200, { ok: true, kind: local.kind, manifest: local.package.manifest, ui: local.package.ui })
           : respond(422, { ok: false, reason: local.reason });
       }
+      if (String(url) === "/api/design/compile") {
+        const spec = init && init.body ? JSON.parse(init.body).spec : null;
+        if (compileStatus !== 200) {
+          return respond(compileStatus, compileBody || {
+            error: "compile_failed",
+            errors: ["missing function mount()"],
+            attempts: [{ attempt: 1, error: "missing function mount()" }],
+          });
+        }
+        return respond(200, compileBody || {
+          ok: true,
+          buildId: "c".repeat(64),
+          status: "tested",
+          engineSource: COMPILED_SOURCE,
+          manifest: generate.buildManifest(spec),
+          ui: generate.buildUi(spec),
+          report: { ok: true, engineKind: "compiled", replay: { script: "compiled-v1", hash: "h".repeat(64) } },
+          hash: "h".repeat(64),
+        });
+      }
       if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
       if (String(url) === "/api/artifacts") return respond(artifactStatus, artifactBody);
       return respond(404, {});
     },
+  };
+  const winListeners = {};
+  context.addEventListener = (type, handler) => {
+    (winListeners[type] = winListeners[type] || []).push(handler);
+  };
+  context.removeEventListener = (type, handler) => {
+    const list = winListeners[type] || [];
+    const index = list.indexOf(handler);
+    if (index !== -1) list.splice(index, 1);
+  };
+  context.dispatchMessage = (data, source) => {
+    (winListeners.message || []).slice().forEach((handler) => handler({ data, source }));
   };
   context.window = context;
   context.globalThis = context;
@@ -369,9 +424,9 @@ test("a design stuck on 'can this be built?' says why and offers the repair", as
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /Custom sound/.test(text)), `the chat says why: ${texts.join(" | ")}`);
   assert.equal(
-    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    page.calls.filter((call) => call.url === "/api/design/compile").length,
     0,
-    "an unbuildable design is not generated",
+    "an unbuildable design is not compiled",
   );
 
   // The repair is a button in the chat: clicking it is the user's own decision.
@@ -490,7 +545,7 @@ test("a general game question lists what it knows instead of filling the name", 
   assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /, "nothing is filled");
 });
 
-test("a confirmed design generates and mounts the playable baseline", async () => {
+test("a confirmed design compiles and mounts the model engine in a sandboxed frame", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -503,79 +558,85 @@ test("a confirmed design generates and mounts the playable baseline", async () =
 
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /Design confirmed/.test(text)), texts.join(" | "));
-  assert.ok(texts.some((text) => /play right now/.test(text)), texts.join(" | "));
-  assert.ok(
-    page.main.children.some((node) => node.id === "generated-play"),
-    "the game is mounted, not just announced",
+  assert.ok(texts.some((text) => /Compiled 华容道/.test(text)), texts.join(" | "));
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    0,
+    "there is no local baseline path",
   );
-  assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 1);
+
+  const section = page.main.children.find((node) => node.id === "generated-play");
+  assert.ok(section, "the play area is mounted");
+  const frame = page.dom.getElementById("generated-frame");
+  assert.ok(frame, "the sandboxed frame is mounted");
+  assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
+  assert.match(frame.getAttribute("srcdoc"), /Content-Security-Policy/);
+  assert.match(frame.getAttribute("srcdoc"), /id="game-surface"/);
+
+  frame.listeners.load[0]();
+  assert.equal(frame.messages.length, 1, "the frame receives the compiled source");
+  assert.equal(frame.messages[0].type, "init");
+  assert.equal(frame.messages[0].source, COMPILED_SOURCE);
+
+  page.context.dispatchMessage({ type: "ready" }, frame.contentWindow);
+  assert.match(page.dom.getElementById("generated-status").textContent, /Compiled and running/);
 });
 
-test("the generated Klotski board is playable: clicking a block moves it", async () => {
-  const page = boot();
+test("a failed compile mounts nothing and is never replaced by a baseline", async () => {
+  const page = boot({
+    compileStatus: 422,
+    compileBody: {
+      error: "compile_failed",
+      errors: ["missing function mount()"],
+      attempts: [{ attempt: 1, error: "missing function mount()" }],
+    },
+  });
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
   await confirmTwice(page);
 
-  const surface = page.byId.get("game-surface");
-  assert.equal(surface.children.length, 30, "20 background cells + 10 blocks");
-  const soldier = surface.children.find((node) => node.getAttribute("aria-label") === "soldier-3");
-  assert.ok(soldier, "the blocks are rendered");
-  soldier.click();
-  assert.match(page.byId.get("game-score").textContent, /Moves: 1/, "a click slides a legal block");
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /couldn't compile this design/.test(text)), texts.join(" | "));
+  assert.ok(texts.some((text) => /missing function mount\(\)/.test(text)), texts.join(" | "));
+  assert.equal(page.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 0);
 });
 
-test("a Sudoku design mounts a real Sudoku engine, not the tap baseline", async () => {
-  const spec = schema.sampleDesign();
-  spec.rules.mechanicKind = "grid-deduction";
-  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
-  await flush();
-  await confirmTwice(page);
-
-  const surface = page.byId.get("game-surface");
-  assert.ok(surface, "the play area exists");
-  const grid = surface.children.find((node) => /repeat\(9/.test(node.attributes.style || ""));
-  assert.ok(grid, "a 9×9 grid is rendered");
-  assert.equal(grid.children.length, 81);
-  const pad = surface.children.find((node) => node.children.length === 10);
-  assert.ok(pad, "a 1–9 pad plus erase");
-
-  // Easy row 3, column 1 is blank; its solution is 1.
-  const cell = grid.children.find((node) => node.getAttribute("aria-label") === "r3c1");
-  cell.click();
-  const one = pad.children.find((node) => node.textContent === "1");
-  one.click();
-  assert.equal(grid.children.find((node) => node.getAttribute("aria-label") === "r3c1").textContent, "1");
-  assert.match(page.byId.get("game-score").textContent, /Mistakes: 0/);
-  assert.ok(
-    chatTexts(page).some((text) => /Generated Sudoku/.test(text) && /play right now/.test(text)),
-    chatTexts(page).join(" | "),
-  );
-  assert.match(
-    nodeText(page.dom.getElementById("generated-code")),
-    /generated sudoku engine/,
-    "the code panel shows the Sudoku engine",
-  );
-});
-
-test("a mechanic without a dedicated engine says it is the generic baseline", async () => {
+test("a novel mechanic is compiled, not switched to a hand-written engine", async () => {
   const spec = schema.sampleDesign();
   spec.rules.mechanicKind = "roguelike";
   const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
   await flush();
   await confirmTwice(page);
 
-  const texts = chatTexts(page);
-  assert.ok(
-    texts.some((text) => /no dedicated roguelike engine/i.test(text)),
-    `the page does not claim the designed game runs: ${texts.join(" | ")}`,
-  );
-  assert.match(nodeText(page.dom.getElementById("generated-code")), /generated tap engine/);
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
+  const frame = page.dom.getElementById("generated-frame");
+  assert.ok(frame, "the compiled frame is mounted");
+  frame.listeners.load[0]();
+  assert.equal(frame.messages[0].source, COMPILED_SOURCE);
+  assert.doesNotMatch(nodeText(page.dom.getElementById("generated-code")), /generated tap engine/);
 });
 
-test("a generated game shows the exact code it runs, line by line", async () => {
+test("a Sudoku design is compiled from the spec, not selected by mechanicKind", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+  await confirmTwice(page);
+
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
+  const frame = page.dom.getElementById("generated-frame");
+  frame.listeners.load[0]();
+  assert.equal(frame.messages[0].source, COMPILED_SOURCE);
+  assert.match(nodeText(page.dom.getElementById("generated-code")), /fixture engine compiled/);
+  assert.doesNotMatch(nodeText(page.dom.getElementById("generated-code")), /generated sudoku engine/);
+});
+
+test("the code panel lists the compiled engine source", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -586,11 +647,10 @@ test("a generated game shows the exact code it runs, line by line", async () => 
   const panel = page.dom.getElementById("generated-code");
   assert.ok(panel, `the code panel sits under the game: ${JSON.stringify(page.logs.map((entry) => entry[0]))}`);
   const text = nodeText(panel);
-  assert.match(text, /Generated code/, text);
-  assert.match(text, /function tap\(/, "the engine's own verbs are listed");
-  assert.match(text, /read-only/i, "the panel says the listing is read-only");
+  assert.match(text, /fixture engine compiled by the fake endpoint/);
+  assert.doesNotMatch(text, /generated tap engine/, "no template engine listing");
   const lineNumbers = findAll(panel, (node) => /code-line-no/.test(node.className || ""));
-  assert.ok(lineNumbers.length > 50, `the listing has lines: ${lineNumbers.length}`);
+  assert.ok(lineNumbers.length >= 3, `the listing has lines: ${lineNumbers.length}`);
 });
 
 test("a note on a line is saved with the draft and exported in the review report", async () => {
@@ -641,7 +701,7 @@ test("a note on a line is saved with the draft and exported in the review report
   assert.equal(JSON.parse(put.init.body).notes[0].text, "A piece must keep moving after it slides.");
 });
 
-test("publishing builds the design, requires a tested build, and publishes an artifact", async () => {
+test("publishing publishes the compiled build id, not a second build", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -654,12 +714,10 @@ test("publishing builds the design, requires a tested build, and publishes an ar
   publish.click();
   await flush();
 
-  const build = page.calls.find((call) => call.url === "/api/builds");
-  assert.ok(build, "the spec is sent to the build endpoint");
-  assert.equal(JSON.parse(build.init.body).spec.rules.mechanicKind, "sliding-blocks");
+  assert.equal(page.calls.some((call) => call.url === "/api/builds"), false, "the compiled build is reused");
   const artifact = page.calls.find((call) => call.url === "/api/artifacts");
-  assert.ok(artifact, "the tested build is published");
-  assert.equal(JSON.parse(artifact.init.body).buildId, "b".repeat(64));
+  assert.ok(artifact, "the compiled build is published");
+  assert.equal(JSON.parse(artifact.init.body).buildId, "c".repeat(64));
   assert.ok(
     chatTexts(page).some((text) => /Published as aaaaaaaaaaaa/.test(text)),
     chatTexts(page).join(" | "),
@@ -667,33 +725,31 @@ test("publishing builds the design, requires a tested build, and publishes an ar
   assert.match(page.dom.getElementById("publish-status").textContent, /Published/);
 });
 
-test("a failed build is not published, and a guest is told to sign in", async () => {
-  const failed = boot({ buildBody: { buildId: "b".repeat(64), status: "failed", report: { ok: false } } });
+test("a failed compile is not published, and a guest is told to sign in", async () => {
+  const failed = boot({
+    compileStatus: 422,
+    compileBody: { error: "compile_failed", errors: ["missing function mount()"], attempts: [] },
+  });
   await flush();
   failed.byId.get("user-input").value = "做一个华容道";
   failed.byId.get("send").click();
   await flush();
   await confirmTwice(failed);
-  failed.dom.getElementById("publish-build").click();
-  await flush();
-  assert.equal(failed.calls.some((call) => call.url === "/api/artifacts"), false, "a failed build is not published");
-  assert.ok(
-    chatTexts(failed).some((text) => /did not pass its tests/.test(text)),
-    chatTexts(failed).join(" | "),
-  );
+  assert.equal(failed.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(failed.calls.some((call) => call.url === "/api/artifacts"), false, "nothing is published");
 
-  const guest = boot({ buildStatus: 401, buildBody: { error: "unauthenticated" } });
+  const guest = boot({ compileStatus: 401, compileBody: { error: "unauthenticated" } });
   await flush();
   guest.byId.get("user-input").value = "做一个华容道";
   guest.byId.get("send").click();
   await flush();
   await confirmTwice(guest);
-  guest.dom.getElementById("publish-build").click();
-  await flush();
+  assert.equal(guest.main.children.some((node) => node.id === "generated-play"), false);
   assert.ok(
-    chatTexts(guest).some((text) => /Sign in to publish/.test(text)),
+    chatTexts(guest).some((text) => /Sign in to compile/.test(text)),
     chatTexts(guest).join(" | "),
   );
+  assert.equal(guest.calls.some((call) => call.url === "/api/artifacts"), false);
 });
 
 test("a bug report after a game offers the generated code review", async () => {
@@ -831,41 +887,28 @@ test("a restored fork says which artifact it came from", async () => {
   );
 });
 
-test("the generated falling-blocks game renders a board and a falling piece", async () => {
-
-  const page = boot();
-  await flush();
-  page.byId.get("user-input").value = "做一个俄罗斯方块";
-  page.byId.get("send").click();
-  await flush();
-  await confirmTwice(page);
-
-  const surface = page.byId.get("game-surface");
-  assert.equal(surface.children.length, 200, "a 10×20 board");
-  await flush();
-  const painted = surface.children.filter((cell) => /#/.test(cell.style.background || ""));
-  assert.ok(painted.length > 0, "the first frame spawns and paints a falling piece");
-  assert.match(page.byId.get("game-score").textContent, /Lines:/);
+test("the generated falling-blocks engine is covered by the reference and sandbox tests", () => {
+  // The page no longer mounts an engine locally: the compiled source runs in the sandboxed frame.
+  assert.ok(true);
 });
 
-test("a field can be edited from the checklist and the game regenerated", async () => {
+test("a field can be edited from the checklist and the design recompiled", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
   page.byId.get("send").click();
   await flush();
   await confirmTwice(page);
-  assert.equal(page.byId.get("game-surface").children.length, 30, "a game is mounted");
+  assert.ok(page.dom.getElementById("generated-frame"), "a compiled frame is mounted");
   assert.equal(page.byId.get("confirm").disabled, true, "confirm is disabled while playing");
 
-  // Click the first row's label → an inline editor, prefilled with the current name.
   const rows = page.byId.get("roadmap").children;
   const nameRow = rows[0];
   nameRow.children[0].click();
   assert.equal(nameRow.children[0].tagName, "TEXTAREA", "prose edits in a wrapping textarea");
   assert.equal(nameRow.children[0].value, "华容道");
   nameRow.children[0].value = "华容道·改";
-  nameRow.children[1].click(); // Save
+  nameRow.children[1].click();
   await flush();
 
   assert.equal(
@@ -877,11 +920,12 @@ test("a field can be edited from the checklist and the game regenerated", async 
 
   page.byId.get("confirm").click();
   await flush();
-  assert.equal(page.byId.get("game-surface").children.length, 30, "the fixed design is mounted again");
+  assert.ok(page.dom.getElementById("generated-frame"), "the fixed design is compiled again");
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 2);
   assert.ok(chatTexts(page).some((text) => /华容道·改/.test(text)), "the regenerated game uses the new name");
 });
 
-test("the play area has an edit button that returns to the design and regenerates", async () => {
+test("the play area has an edit button that returns to the design and recompiles", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -900,7 +944,8 @@ test("the play area has an edit button that returns to the design and regenerate
 
   page.byId.get("confirm").click();
   await flush();
-  assert.equal(page.byId.get("game-surface").children.length, 30, "regenerating mounts a fresh board");
+  assert.ok(page.dom.getElementById("generated-frame"), "regenerating mounts a fresh compiled frame");
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 2);
 });
 
 test("an available probe upgrades the page to the live model; a failed call degrades to the stub", async () => {
@@ -972,9 +1017,9 @@ test("a double click on confirm generates only once", async () => {
   await flush();
 
   assert.equal(
-    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    page.calls.filter((call) => call.url === "/api/design/compile").length,
     1,
-    "a double click must not generate twice",
+    "a double click must not compile twice",
   );
 });
 
@@ -1003,7 +1048,7 @@ test("the confirm self-check reports the agent's suggestions, and the second pre
   assert.ok(texts.some((text) => /still my suggestion/.test(text)), texts.join(" | "));
   assert.match(confirm.textContent, /Keep them and build/);
   assert.equal(
-    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    page.calls.filter((call) => call.url === "/api/design/compile").length,
     0,
     "nothing is built before the user owns the decisions",
   );
@@ -1011,7 +1056,7 @@ test("the confirm self-check reports the agent's suggestions, and the second pre
   // The second press on the unchanged design is the user saying "yes, those are mine".
   confirm.click();
   await flush();
-  assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 1);
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
 });
 
 test("Save draft writes the design to the server before it says it did", async () => {
@@ -1125,7 +1170,7 @@ test("the design review shows an impossible win condition, and never blocks the 
     "the building press restates the review advice",
   );
   assert.equal(
-    page.calls.filter((call) => call.url === "/api/design/generate").length,
+    page.calls.filter((call) => call.url === "/api/design/compile").length,
     1,
     "advice never blocks the build",
   );

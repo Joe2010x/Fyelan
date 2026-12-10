@@ -34,7 +34,7 @@ function kill(child) {
  * Run one engine source. Resolves (never rejects) with
  * `{ ok, result?, error?, detail?, durationMs }`; the caller maps that to a response.
  */
-function runEngine({ source, seed = 7, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+function runEngine({ source, seed = 7, timeoutMs = DEFAULT_TIMEOUT_MS, mode = "run", manifest = null, script = null } = {}) {
   return new Promise((resolve) => {
     if (typeof source !== "string" || source.trim() === "") {
       resolve({ ok: false, error: "no_source", durationMs: 0 });
@@ -58,6 +58,17 @@ function runEngine({ source, seed = 7, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
 
     const engineFile = path.join(real, "engine.mjs");
     const runnerFile = path.join(__dirname, "runner.mjs");
+    // The validator/contract are read-only code shipped with the image (or the repo during tests).
+    const contractDirs = [
+      path.resolve(__dirname, "..", "promptplay"),
+      path.resolve(__dirname, "..", "contract"),
+    ].filter((dir) => {
+      try {
+        return fs.existsSync(dir);
+      } catch {
+        return false;
+      }
+    });
     const started = Date.now();
     let settled = false;
     let killed = false;
@@ -86,10 +97,11 @@ function runEngine({ source, seed = 7, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
           "--permission",
           `--allow-fs-read=${real}`,
           `--allow-fs-read=${fs.realpathSync(runnerFile)}`,
+          ...contractDirs.map((dir) => `--allow-fs-read=${dir}`),
           "--max-old-space-size=64",
           runnerFile,
           engineFile,
-          JSON.stringify({ seed: Number.isInteger(seed) ? seed : 7 }),
+          JSON.stringify({ seed: Number.isInteger(seed) ? seed : 7, mode, manifest, script }),
         ],
         {
           cwd: real,

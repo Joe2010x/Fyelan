@@ -31,7 +31,12 @@ function fakeDb() {
             if (!artifact) return null;
             const build = builds.get(artifact.buildId);
             return build
-              ? { artifactId: artifact.artifactId, buildId: artifact.buildId, engineSource: build.engineSource }
+              ? {
+                  artifactId: artifact.artifactId,
+                  buildId: artifact.buildId,
+                  engineSource: build.engineSource,
+                  testReport: build.testReport,
+                }
               : null;
           }
           return null;
@@ -118,6 +123,17 @@ test("a run forwards the artifact source and seed to the sandbox with the token"
   const sent = JSON.parse(calls[0].init.body);
   assert.equal(sent.source, "export const manifest = { id: \"x\" };");
   assert.equal(sent.seed, 11);
+});
+
+test("a compiled build forwards the compiled-v1 script so its hash can match", async () => {
+  const db = fakeDb();
+  db.builds.get(BUILD).testReport = JSON.stringify({ replay: { script: "compiled-v1", hash: "h" } });
+  const { response, calls } = await withFetch(okSandbox, () =>
+    handleDesignRuns(request({ artifactId: ARTIFACT }), envWith({ db }), url),
+  );
+  assert.equal(response.status, 200);
+  const sent = JSON.parse(calls[0].init.body);
+  assert.equal(sent.script, "compiled-v1");
 });
 
 test("a sandbox error is a 502, and an abort is a 504", async () => {

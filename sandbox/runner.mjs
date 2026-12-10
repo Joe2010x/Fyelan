@@ -8,6 +8,7 @@
  * sandbox hash can be compared with the build's golden hash.
  */
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 const [engineFile, requestJson] = process.argv.slice(2);
@@ -24,6 +25,77 @@ try {
 }
 const seed = Number.isInteger(request.seed) ? request.seed : 7;
 
+/**
+ * The contract + validator live in `promptplay/` in the repo and in `contract/` in the image. The
+ * runner loads whichever exists; a missing contract is a hard error (a validation that cannot
+ * validate must not claim success).
+ */
+function loadContract() {
+  const require = createRequire(import.meta.url);
+  const candidates = ["../promptplay/", "../contract/"];
+  let lastError = null;
+  for (const base of candidates) {
+    try {
+      const contract = require(`${base}contract.js`);
+      const generate = require(`${base}generate.js`);
+      return { contract, generate };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("contract unavailable");
+}
+
+function hashOf(state) {
+  return createHash("sha256").update(JSON.stringify(state)).digest("hex");
+}
+
+const mod = await import(pathToFileURL(engineFile).href);
+
+if (request.mode === "validate") {
+  let check;
+  try {
+    const { contract, generate } = loadContract();
+    check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
+    let played = null;
+    let hash = null;
+    let summary = null;
+    try {
+      played = contract.replayCompiled(mod);
+      hash = hashOf(played.state);
+      summary = typeof mod.summary === "function" ? mod.summary(played.state) : null;
+    } catch (error) {
+      check = { ok: false, errors: [...(check.errors || []), `replay: ${String((error && error.message) || error)}`] };
+    }
+    console.log(JSON.stringify({
+      ok: check.ok === true,
+      errors: check.errors || [],
+      hash,
+      summary,
+      frames: played ? played.frames : 0,
+      mechanic: "compiled",
+    }));
+  } catch (error) {
+    console.log(JSON.stringify({
+      ok: false,
+      errors: [String((error && error.message) || error)],
+      hash: null,
+      summary: null,
+      frames: 0,
+      mechanic: "compiled",
+    }));
+  }
+  process.exit(0);
+}
+
+if (request.script === "compiled-v1") {
+  const { contract } = loadContract();
+  const played = contract.replayCompiled(mod);
+  const summary = typeof mod.summary === "function" ? mod.summary(played.state) : null;
+  console.log(JSON.stringify({ mechanic: "compiled", frames: played.frames, hash: hashOf(played.state), summary }));
+  process.exit(0);
+}
+
 /** The same fixed-seed LCG as promptplay/build.js. */
 function seeded(value = 7) {
   let index = value;
@@ -32,8 +104,6 @@ function seeded(value = 7) {
     return index / 0x7fffffff;
   };
 }
-
-const mod = await import(pathToFileURL(engineFile).href);
 
 const mechanic = typeof mod.place === "function"
   ? "sudoku"

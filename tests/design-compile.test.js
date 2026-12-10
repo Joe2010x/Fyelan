@@ -1,0 +1,215 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const schema = require("../promptplay/schema.js");
+const generate = require("../promptplay/generate.js");
+const contract = require("../promptplay/contract.js");
+const buildModule = require("../promptplay/build.js");
+const compileModule = import("../src/design-compile.js");
+
+/** A D1-ish recorder: enough for INSERT OR IGNORE + bind().run(). */
+function fakeDb() {
+  const rows = [];
+  return {
+    rows,
+    prepare(sql) {
+      return {
+        sql,
+        args: null,
+        bind(...args) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          rows.push({ sql: this.sql, args: this.args });
+          return { success: true };
+        },
+      };
+    },
+  };
+}
+
+function request(spec, { body = null } = {}) {
+  return new Request("https://fyelan.com/api/design/compile", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: body === null ? JSON.stringify({ spec }) : body,
+  });
+}
+
+/** Validate a wrapped module locally, exactly as the sandbox's /validate will. */
+async function localValidate({ source, manifest }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fyelan-compile-"));
+  const file = path.join(dir, `engine-${Date.now()}-${Math.random().toString(16).slice(2)}.mjs`);
+  try {
+    fs.writeFileSync(file, source, { mode: 0o600 });
+    const mod = await import(`${pathToFileURL(file).href}?v=${Date.now()}`);
+    const check = generate.validatePackage({ manifest: mod.manifest, engine: mod });
+    if (!check.ok) return { ok: false, errors: check.errors };
+    const played = contract.replayCompiled(mod);
+    return {
+      ok: true,
+      errors: [],
+      hash: await buildModule.sha256(JSON.stringify(played.state)),
+      summary: mod.summary(played.state),
+      frames: played.frames,
+      state: played.state,
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function envWith(overrides = {}) {
+  return {
+    DB: fakeDb(),
+    getSession: async () => ({ user: { id: "user-1" } }),
+    ...overrides,
+  };
+}
+
+test("compile: the model's engine body is wrapped, validated, stored and returned", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async ({ system }) => {
+      assert.match(system, /ENGINE CONTRACT/);
+      return contract.REFERENCE_ENGINE;
+    },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.status, "tested");
+  assert.equal(body.engineKind, "compiled");
+  assert.match(body.engineSource, /Compiled by Fyelan/);
+  assert.match(body.engineSource, /function createState\(/);
+  assert.equal(body.report.engineKind, "compiled");
+  assert.equal(body.report.replay.script, "compiled-v1");
+  assert.equal(typeof body.report.replay.hash, "string");
+  assert.equal(body.report.compile.attempts.length, 1);
+  assert.equal(env.DB.rows.length, 1, "the build is stored");
+  assert.equal(env.DB.rows[0].args[0], body.buildId);
+  assert.equal(env.DB.rows[0].args[9], "tested");
+});
+
+test("compile: a contract failure is repaired with the previous source and the errors", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const seen = [];
+  const env = envWith({
+    compileEngine: async ({ attempt, previous, errors }) => {
+      seen.push({ attempt, previous, errors: errors.slice() });
+      if (attempt === 1) return "function createState() { return {}; }";
+      return contract.REFERENCE_ENGINE;
+    },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.ok, true);
+  assert.equal(body.report.compile.attempts.length, 2);
+  assert.ok(body.report.compile.attempts[0].error || body.report.compile.attempts[0].errors.length > 0);
+  assert.equal(seen[1].attempt, 2);
+  assert.match(seen[1].previous, /function createState/);
+  assert.ok(seen[1].errors.length > 0, "the missing verbs are the repair context");
+});
+
+test("compile: three failures return 422 and store no build — there is no fallback", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async () => "function createState() { return {}; }",
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.error, "compile_failed");
+  assert.equal(body.attempts.length, 3);
+  assert.equal(env.DB.rows.length, 0, "a failed compile is not a build");
+  assert.equal(body.engineSource, undefined, "no source is handed to the page");
+  assert.equal(body.manifest, undefined);
+});
+
+test("compile: a non-deterministic engine fails validation instead of being mounted", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const broken = contract.REFERENCE_ENGINE.replace(
+    "function start(state) {\n  return { ...state, phase: \"running\" };\n}",
+    "function start(state) {\n  return { ...state, phase: \"running\", noise: Math.random() };\n}",
+  );
+  const env = envWith({
+    compileEngine: async () => broken,
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.error, "compile_failed");
+  assert.ok(
+    body.errors.some((line) => /deterministic/i.test(line)),
+    `the reason is explicit: ${body.errors.join("; ")}`,
+  );
+});
+
+test("compile: auth, body, spec and confirm gates are enforced before the model", async () => {
+  const { handleDesignCompile } = await compileModule;
+
+  const guest = await handleDesignCompile(request(schema.sampleDesign()), envWith({ getSession: async () => null }));
+  assert.equal(guest.status, 401);
+
+  const badJson = await handleDesignCompile(request(null, { body: "{" }), envWith());
+  assert.equal(badJson.status, 400);
+
+  const noSpec = await handleDesignCompile(request(null, { body: "{}" }), envWith());
+  assert.equal(noSpec.status, 400);
+
+  const badSpec = await handleDesignCompile(request({ ...schema.emptyDesign(), game: "no" }), envWith());
+  assert.equal(badSpec.status, 400);
+
+  const incomplete = schema.emptyDesign();
+  let called = false;
+  const unconfirmed = await handleDesignCompile(request(incomplete), envWith({
+    compileEngine: async () => { called = true; return contract.REFERENCE_ENGINE; },
+  }));
+  assert.equal(unconfirmed.status, 422);
+  assert.equal(called, false, "a not-confirmed design never reaches the model");
+
+  const noDb = await handleDesignCompile(request(schema.sampleDesign()), { getSession: async () => ({ user: { id: "u" } }) });
+  assert.equal(noDb.status, 503);
+});
+
+test("compile: a sandbox transport failure is 503 and never a baseline", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    validateEngine: async () => ({ ok: false, unavailable: true, errors: ["sandbox down"] }),
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 503);
+  assert.equal(body.error, "sandbox_unavailable");
+  assert.equal(env.DB.rows.length, 0);
+  assert.equal(body.engineSource, undefined);
+});
+
+test("compile: a model failure is 503 and never a baseline", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async () => { throw new Error("model down"); },
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 503);
+  assert.equal(body.error, "compile_unavailable");
+  assert.equal(env.DB.rows.length, 0);
+});

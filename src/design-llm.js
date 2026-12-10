@@ -23,6 +23,8 @@ import phrases from "../promptplay/phrases.js";
 import knowledge from "../promptplay/knowledge.js";
 
 const DEFAULT_MODEL = "google/gemma-4-26B-A4B-it";
+/** The code model the compiled-engine endpoint uses (a stronger model than the chat default). */
+export const DEFAULT_CODEGEN_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_BASE_URL = "https://models.think.evroc.com";
 // A model call the design page makes is interactive; keep it bounded so a slow call degrades to the
 // stub (the client's withFallback) rather than hanging.
@@ -56,13 +58,24 @@ async function currentUserId(env, request) {
  * The gateway asks vLLM to disable thinking by default (`chat_template_kwargs`), and reports the
  * finish reason so the caller can retry instead of degrading on a truncated budget.
  */
-async function requestCompletion(env, { system, user, temperature, maxTokens }, { disableThinking }) {
+async function requestCompletion(
+  env,
+  {
+    system,
+    user,
+    temperature,
+    maxTokens,
+    timeoutMs = MODEL_TIMEOUT_MS,
+    model = env.EVROC_LLM_MODEL || DEFAULT_MODEL,
+  },
+  { disableThinking },
+) {
   const key = env.EVROC_LLM_API_KEY;
   if (!key) throw new Error("EVROC_LLM_API_KEY is not configured");
 
   const base = (env.EVROC_LLM_URL || DEFAULT_BASE_URL).replace(/\/$/, "");
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
     response = await fetch(`${base}/v1/chat/completions`, {
@@ -72,7 +85,7 @@ async function requestCompletion(env, { system, user, temperature, maxTokens }, 
         authorization: `Bearer ${key}`,
       },
       body: JSON.stringify({
-        model: env.EVROC_LLM_MODEL || DEFAULT_MODEL,
+        model,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
@@ -127,6 +140,40 @@ async function callModel(env, { system, user, temperature, maxTokens }) {
   }
 
   console.warn?.("[design-llm] empty content", first.finishReason || "unknown");
+  throw new Error("evroc inference returned no content");
+}
+
+/**
+ * A code completion with a separate, larger budget and a code-capable model (D51). The engine source
+ * is long, so the turn's 20 s/700-token defaults would truncate it; this is the only caller that
+ * needs the bigger frame. Returns `{ text, model, finishReason }` so a build can record what wrote it.
+ */
+export async function complete(env, {
+  system,
+  user,
+  temperature = 0.2,
+  maxTokens = 6000,
+  timeoutMs = 90_000,
+  model = env.EVROC_CODEGEN_MODEL || DEFAULT_CODEGEN_MODEL,
+}) {
+  const setting = String(env.EVROC_LLM_THINKING || "").toLowerCase();
+  const disableThinking = !["on", "true", "1"].includes(setting);
+
+  const first = await requestCompletion(
+    env,
+    { system, user, temperature, maxTokens, timeoutMs, model },
+    { disableThinking },
+  );
+  if (first.content) return { text: first.content, model, finishReason: first.finishReason };
+
+  if (first.finishReason === "length") {
+    const retry = await requestCompletion(
+      env,
+      { system, user, temperature, maxTokens: Math.min(maxTokens * 2, 14_000), timeoutMs, model },
+      { disableThinking },
+    );
+    if (retry.content) return { text: retry.content, model, finishReason: retry.finishReason };
+  }
   throw new Error("evroc inference returned no content");
 }
 

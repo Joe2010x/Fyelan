@@ -29,10 +29,9 @@
   const persona = win.FyelanPromptPlayPersona;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
-  const generate = win.FyelanPromptPlayGenerate;
   const codeview = win.FyelanPromptPlayCodeview;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !generate || !codeview) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -734,7 +733,78 @@
     return typeof value === "string" ? value : JSON.stringify(value);
   }
 
-  function ensurePlayArea(engineKind) {
+  /**
+   * The sandboxed frame (D51): the only place a compiled engine runs. The frame has an opaque origin
+   * (`allow-scripts`, no same-origin), a CSP that forbids network/storage and allows only the inline
+   * runtime plus the Blob module, and the three elements the contract's `mount` expects. The page
+   * sends the source; the frame imports it and posts ready/error back. No generated code runs in the
+   * page origin.
+   */
+  const FRAME_DOCUMENT = [
+    "<!doctype html><html><head><meta charset=\"utf-8\">",
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">",
+    "<style>html,body{margin:0;height:100%;font-family:system-ui,sans-serif;color:inherit;background:transparent}body{display:flex;flex-direction:column;gap:8px;padding:8px;box-sizing:border-box}#game-surface{flex:1;min-height:300px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:rgba(128,128,128,.06);overflow:auto}#game-score{font-weight:600;text-align:center}#game-restart{align-self:center;padding:.4rem .8rem;border:1px solid currentColor;border-radius:.5rem;background:transparent;color:inherit;cursor:pointer;font:inherit}</style>",
+    "</head><body>",
+    "<div id=\"game-surface\"></div><div id=\"game-score\"></div><button id=\"game-restart\" type=\"button\">Restart</button>",
+    "<script>",
+    "var handle = null; var url = null;",
+    "function post(type, payload) { parent.postMessage(Object.assign({ type: type }, payload || {}), '*'); }",
+    "addEventListener('message', function (event) {",
+    "  if (event.source !== parent) return;",
+    "  var data = event.data || {};",
+    "  if (data.type === 'init') { init(data); }",
+    "  else if (data.type === 'restart') { try { if (handle && handle.restart) handle.restart(); } catch (error) { post('error', { message: String(error && error.message || error) }); } }",
+    "  else if (data.type === 'stop') { try { if (handle && handle.stop) handle.stop(); } catch (error) {} if (url) { URL.revokeObjectURL(url); url = null; } }",
+    "});",
+    "function init(data) {",
+    "  try {",
+    "    if (url) { URL.revokeObjectURL(url); url = null; }",
+    "    var restart = document.getElementById('game-restart');",
+    "    if (restart) restart.textContent = (data.labels && data.labels.restart) || 'Restart';",
+    "    url = URL.createObjectURL(new Blob([String(data.source || '')], { type: 'text/javascript' }));",
+    "    import(url).then(function (mod) {",
+    "      handle = mod.mount(document, window, data.labels || {}) || {};",
+    "      post('ready', { manifest: mod.manifest });",
+    "    }).catch(function (error) { post('error', { message: String(error && error.message || error) }); });",
+    "  } catch (error) { post('error', { message: String(error && error.message || error) }); }",
+    "}",
+    "</script></body></html>",
+  ].join("");
+
+  function postToFrame(message) {
+    const frame = playArea && doc.getElementById("generated-frame");
+    const target = frame && frame.contentWindow;
+    if (target && typeof target.postMessage === "function") target.postMessage(message, "*");
+  }
+
+  function playLabels() {
+    return {
+      tap: t("pp.play.tap"),
+      moves: t("pp.play.moves"),
+      solved: t("pp.play.solved"),
+      lines: t("pp.play.lines"),
+      over: t("pp.play.over"),
+      mistakes: t("pp.play.mistakes"),
+      sudokuSolved: t("pp.play.sudokuSolved"),
+      erase: t("pp.play.erase"),
+      restart: t("pp.play.restart"),
+    };
+  }
+
+  function onFrameMessage(event) {
+    const frame = playArea && doc.getElementById("generated-frame");
+    if (!frame || !frame.contentWindow || event.source !== frame.contentWindow) return;
+    const data = (event && event.data) || {};
+    const status = doc.getElementById("generated-status");
+    if (data.type === "ready") {
+      if (status) status.textContent = t("pp.play.ready");
+    } else if (data.type === "error") {
+      if (status) status.textContent = t("pp.play.frameError");
+      trace("frame-error", { message: data.message });
+    }
+  }
+
+  function ensurePlayArea() {
     if (playArea) return playArea;
     const section = doc.createElement("section");
     section.className = "section generated-play-section";
@@ -747,33 +817,25 @@
     heading.textContent = t("pp.play.heading");
     const hint = doc.createElement("p");
     hint.className = "generated-hint";
-    // The hint describes the engine that actually runs (D50): Sudoku has its own controls, a
-    // falling board its keys, Klotski its slide rule, and a generic fallback is labeled a baseline.
-    const hintKey = engineKind === "sudoku" ? "pp.play.sudokuHint"
-      : engineKind === "falling-blocks" ? "pp.play.keys"
-      : engineKind === "sliding-blocks" ? "pp.play.slideHint"
-      : "pp.play.hint";
-    hint.textContent = t(hintKey);
-    const surface = doc.createElement("div");
-    surface.id = "game-surface";
-    surface.className = "game-surface";
-    surface.setAttribute(
-      "style",
-      "width:100%;min-height:160px;display:flex;align-items:center;justify-content:center;" +
-        "cursor:pointer;border:1px solid currentColor;border-radius:12px;" +
-        "background:rgba(128,128,128,.08);touch-action:manipulation;user-select:none",
-    );
-    const score = doc.createElement("div");
-    score.id = "game-score";
-    score.className = "game-score";
-    score.setAttribute("aria-live", "polite");
-    score.setAttribute("style", "font-size:2.5rem;font-weight:700;margin:.5rem 0");
-    score.textContent = "0";
-    const restart = doc.createElement("button");
-    restart.id = "game-restart";
-    restart.className = "btn btn-outline btn-sm";
-    restart.setAttribute("type", "button");
-    restart.textContent = t("pp.play.restart");
+    hint.textContent = t("pp.play.compiledHint");
+
+    const frame = doc.createElement("iframe");
+    frame.id = "generated-frame";
+    frame.className = "generated-frame";
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("title", t("pp.play.heading"));
+    frame.setAttribute("style", "width:100%;height:460px;border:1px solid currentColor;border-radius:12px;background:rgba(128,128,128,.06)");
+    frame.setAttribute("srcdoc", FRAME_DOCUMENT);
+    frame.addEventListener("load", () => {
+      postToFrame({ type: "init", source: codeSource ? codeSource.source : "", labels: playLabels() });
+    });
+
+    const status = doc.createElement("p");
+    status.id = "generated-status";
+    status.className = "generated-status";
+    status.setAttribute("aria-live", "polite");
+    status.textContent = t("pp.play.loading");
+
     const edit = doc.createElement("button");
     edit.id = "edit-design";
     edit.className = "btn btn-outline btn-sm";
@@ -781,7 +843,6 @@
     edit.textContent = t("pp.editDesign");
     edit.addEventListener("click", () => backToEdit());
 
-    // Publish (D48): build + test + an immutable artifact another client can read and fork.
     const publish = doc.createElement("button");
     publish.id = "publish-build";
     publish.className = "btn btn-outline btn-sm";
@@ -794,35 +855,34 @@
     publishStatus.className = "publish-status";
     publishStatus.setAttribute("aria-live", "polite");
 
-    container.append(heading, hint, surface, score, restart, publish, edit, publishStatus);
+    container.append(heading, hint, frame, status, publish, edit, publishStatus);
     section.append(container);
     doc.querySelector("main").append(section);
     playArea = section;
     return section;
   }
 
-  function mountBaseline(spec) {
+  /**
+   * Mount a compiled build: the source is the model's engine, validated by the sandbox; the frame
+   * runs it. There is no local generation and no fallback: a build that did not compile never gets
+   * here.
+   */
+  function mountBuild(result, spec) {
     if (mountedGame) return null;
-    const generated = generate.generatePackage(spec);
-    if (!generated || !generated.ok) return null;
-    // The listing is the design at generation time; the page may move on, the review keeps its source.
-    codeSource = { package: generated.package, spec: schema.clone(spec) };
-    const engineKind = generated.package.engineKind || "generic";
-    ensurePlayArea(engineKind);
-    mountedGame = generated.package.engine.mount(doc, win, {
-      tap: t("pp.play.tap"),
-      moves: t("pp.play.moves"),
-      solved: t("pp.play.solved"),
-      lines: t("pp.play.lines"),
-      over: t("pp.play.over"),
-      mistakes: t("pp.play.mistakes"),
-      sudokuSolved: t("pp.play.sudokuSolved"),
-      erase: t("pp.play.erase"),
-    }) || { stop() {} };
-    // The generated code sits under the game, so "it does not behave like this" has a place to point.
+    if (!result || result.ok !== true || typeof result.engineSource !== "string") return null;
+    codeSource = {
+      source: result.engineSource,
+      manifest: result.manifest || {},
+      ui: result.ui || {},
+      spec: schema.clone(spec),
+      buildId: result.buildId || null,
+      report: result.report || null,
+    };
+    ensurePlayArea();
+    mountedGame = { stop() { postToFrame({ type: "stop" }); } };
     renderCodePanel();
     if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
-    return engineKind;
+    return "compiled";
   }
 
   /** Stop the current game (if any) and remove its play/code areas; the next confirm mounts fresh ones. */
@@ -1069,7 +1129,7 @@
     button.addEventListener("click", () => {
       out.value = codeview.buildReport({
         spec: codeSource.spec,
-        manifest: codeSource.package.manifest,
+        manifest: codeSource.manifest,
         notes: codeNotes,
       });
       out.hidden = false;
@@ -1096,9 +1156,9 @@
   function renderCodePanelNow() {
     const listing = codeview.files({
       spec: codeSource.spec,
-      manifest: codeSource.package.manifest,
-      ui: codeSource.package.ui,
-      engine: codeSource.package.engine,
+      manifest: codeSource.manifest,
+      ui: codeSource.ui,
+      engine: { source: codeSource.source },
     });
     if (!listing.ok) return;
     const section = ensureCodePanel();
@@ -1166,21 +1226,13 @@
     const status = doc.getElementById("publish-status");
     if (status) status.textContent = t("pp.publish.working");
     try {
-      const built = await postJson("/api/builds", { spec: session.spec });
-      if (!built.ok) {
+      const buildId = codeSource && codeSource.buildId;
+      if (!buildId) {
         if (status) status.textContent = "";
-        if (built.httpStatus === 401) sayKey("pp.publish.signIn");
-        else if (built.httpStatus === 422) sayKey("pp.publish.untested");
-        else sayKey("pp.publish.failed");
+        sayKey("pp.publish.failed");
         return;
       }
-      if (built.status !== "tested") {
-        if (status) status.textContent = "";
-        sayKey("pp.publish.untested");
-        trace("publish-untested", { buildId: built.buildId, report: built.report });
-        return;
-      }
-      const published = await postJson("/api/artifacts", { buildId: built.buildId });
+      const published = await postJson("/api/artifacts", { buildId });
       if (!published.ok || !published.artifactId) {
         if (status) status.textContent = "";
         if (published.httpStatus === 401) sayKey("pp.publish.signIn");
@@ -1191,9 +1243,9 @@
       if (status) status.textContent = `${t("pp.publish.doneShort")} ${short}`;
       sayKey("pp.publish.done", { id: short });
       trace("publish", {
-        buildId: built.buildId,
+        buildId,
         artifactId: published.artifactId,
-        report: built.report,
+        report: codeSource.report,
       });
     } catch {
       if (status) status.textContent = "";
@@ -1206,49 +1258,39 @@
   }
 
   /**
-   * Generation: the confirmed design → a game package. The live endpoint (D25) returns the
-   * baseline's data; on any failure the page degrades to the local deterministic generator — the
-   * same withFallback pattern as the model (D23), so a generation that cannot run never blocks a
-   * confirmed design. Both paths return { ok, manifest, ui } or { ok:false, reason }.
+   * Compile: the confirmed design → a model-written engine, validated by the VM sandbox. The server
+   * is the only path; there is no local fallback. `postJson` returns `{ ok, httpStatus, ...body }`.
    */
-  async function generateGame(spec) {
-    try {
-      const response = await fetch("/api/design/generate", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ spec }),
-      });
-      if (!response.ok) throw new Error(`generate ${response.status}`);
-      return await response.json();
-    } catch {
-      const local = generate.generatePackage(spec);
-      return local.ok
-        ? { ok: true, kind: local.kind, manifest: local.package.manifest, ui: local.package.ui }
-        : { ok: false, reason: local.reason };
-    }
+  async function compileGame(spec) {
+    return postJson("/api/design/compile", { spec });
   }
 
   function renderGenerated(result) {
     if (!result || !result.ok) {
-      sayKey("pp.couldntGenerate");
+      if (result && result.httpStatus === 401) {
+        sayKey("pp.compileSignIn");
+        return;
+      }
+      const reason = result && Array.isArray(result.errors) && result.errors.length
+        ? result.errors.slice(0, 2).join("; ")
+        : (result && (result.reason || result.error)) || "";
+      sayKey("pp.compileFailed", { reason });
+      trace("compile-failed", {
+        status: result && result.httpStatus,
+        error: result && result.error,
+        errors: result && result.errors,
+        reason: result && result.reason,
+      });
       return;
     }
-    const manifest = result.manifest || {};
-    const mechanic = manifest.mechanic || "tap";
-    const name = manifest.name || "your game";
-    const runtime = manifest.runtime || "browser-1";
-    const engineKind = mountBaseline(session.spec) || result.engineKind || "generic";
-    // Say what actually runs (D50): a named mechanic without a dedicated engine is a generic
-    // baseline, not the designed game — the old "playable" line claimed otherwise.
-    if (engineKind === "generic" && mechanic !== "tap") {
-      sayKey("pp.generatedBaseline", { name, runtime });
-      sayKey("pp.noEngine", { mechanic, name });
-    } else {
-      sayKey(mechanic !== "tap" ? "pp.generatedPlayable" : "pp.generatedBaseline", { name, runtime });
-    }
-    trace("engine", { engineKind, mechanic, name });
-    // The confirm button is disabled while a game is mounted (edit the design to change it).
+    const name = (result.manifest && result.manifest.name) || "your game";
+    mountBuild(result, session.spec);
+    sayKey("pp.generatedCompiled", { name });
+    trace("compiled", {
+      buildId: result.buildId,
+      hash: result.hash,
+      report: result.report,
+    });
     renderRoadmap();
   }
 
@@ -1454,17 +1496,16 @@
       scheduleSave();
       if (currentFindings.length > 0) sayKey("pp.check.review", { count: currentFindings.length });
       sayKey("pp.confirmGenerating");
-      const generated = await generateGame(session.spec);
-      // The generated package's data (the engine is code, so it is not in this JSON — D25).
-      trace("generate", {
+      const compiled = await compileGame(session.spec);
+      trace("compile", {
         spec: session.spec,
         ledger: session.ledger,
-        ok: Boolean(generated && generated.ok),
-        kind: generated && generated.kind,
-        manifest: generated && generated.manifest,
-        ui: generated && generated.ui,
+        ok: Boolean(compiled && compiled.ok),
+        buildId: compiled && compiled.buildId,
+        manifest: compiled && compiled.manifest,
+        report: compiled && compiled.report,
       });
-      renderGenerated(generated);
+      renderGenerated(compiled);
     } finally {
       confirming = false;
       busy = false;
@@ -1679,6 +1720,7 @@
   input.addEventListener("input", () => autoGrow(input));
   decidesBtn.addEventListener("click", sparkDecides);
   confirmBtn.addEventListener("click", confirmDesign);
+  win.addEventListener("message", onFrameMessage);
   if (resetBtn) resetBtn.addEventListener("click", resetDesign);
   if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());

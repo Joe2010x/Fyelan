@@ -1770,6 +1770,7 @@
       buildManifest,
       buildEngine,
       buildUi,
+      engineConfig,
       validatePackage,
       canGenerate,
       generatePackage,

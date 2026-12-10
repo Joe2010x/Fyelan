@@ -2,6 +2,7 @@ import { createAuth } from "./auth.js";
 import { handleProfile } from "./profile.js";
 import { handleDesignLlm } from "./design-llm.js";
 import { handleDesignGenerate } from "./design-generate.js";
+import { handleDesignCompile } from "./design-compile.js";
 import { handleDesignSession } from "./design-session.js";
 import { handleDesignBuild } from "./design-build.js";
 import { handleDesignArtifacts } from "./design-artifacts.js";
@@ -62,6 +63,12 @@ export default {
     // forwards the source to the sandbox service. 503 until SANDBOX_URL/SANDBOX_TOKEN are configured.
     if (url.pathname === "/api/runs") {
       return handleDesignRuns(request, env, url);
+    }
+
+    // The compiled-engine endpoint (D51): the only generation path. The model writes the engine
+    // body, the VM sandbox validates it, and the build is stored. There is no template fallback.
+    if (url.pathname === "/api/design/compile") {
+      return handleDesignCompile(request, env);
     }
 
     // The generation endpoint (D25): a confirmed design → a game package (promptplay/generate.js).
