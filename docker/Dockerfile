@@ -21,8 +21,10 @@ COPY games ./games
 # The sandbox service runs from the same image (`node sandbox/server.js`); its runner is dependency-free.
 COPY sandbox ./sandbox
 # The compiled-engine validator (D51): the contract + the package gate. Read-only; the sandbox's
-# runner loads it to validate a model-written engine before a build is stored.
-COPY promptplay/contract.js promptplay/generate.js promptplay/schema.js promptplay/fields.js ./contract/
+# runner loads it to validate a model-written engine before a build is stored. Copy the whole module
+# directory: `fields.js` requires `persona.js`, which requires `phrases.js`, and a partial copy fails
+# at `/validate` with a module-not-found error (caught by the live sandbox check).
+COPY promptplay ./contract
 
 # The database lives on a volume; the image only has to make the mount point writable for uid 65532.
 RUN mkdir -p /data && chown 65532:65532 /data && chmod 755 /data
