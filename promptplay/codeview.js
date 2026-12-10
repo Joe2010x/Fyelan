@@ -76,21 +76,22 @@
 
   /**
    * The generated package as reviewable files: `design.json`, `manifest.json`, `ui.json` and
-   * `engine.js`. `{ ok: false, reason }` when there is nothing to list.
+   * `engine.js`. `{ ok: false, reason }` when there is nothing to list. `engine.js` prefers the
+   * emitted build module (`engine.source`, D47) so a note anchors to exactly the code that is
+   * published; the older public-verb listing is the fallback for a package without a source.
    */
   function files({ spec, manifest, ui, engine } = {}) {
     if (!manifest || !engine) return { ok: false, reason: "nothing generated yet" };
+    const engineContent = typeof engine.source === "string" && engine.source.trim() !== ""
+      ? engine.source
+      : `${header({ spec, manifest })}\n${engineListing(engine)}\n`;
     return {
       ok: true,
       files: [
         ...(spec ? [{ name: "design.json", language: "json", content: pretty(spec) }] : []),
         { name: "manifest.json", language: "json", content: pretty(manifest) },
         { name: "ui.json", language: "json", content: pretty(ui) },
-        {
-          name: "engine.js",
-          language: "javascript",
-          content: `${header({ spec, manifest })}\n${engineListing(engine)}\n`,
-        },
+        { name: "engine.js", language: "javascript", content: engineContent },
       ],
     };
   }

@@ -31,11 +31,11 @@ test("the listing carries the design, the manifest, the UI and the engine", () =
   }
 
   const engine = listing.files.find((file) => file.name === "engine.js");
-  assert.match(engine.content, /generated engine listing/);
+  assert.match(engine.content, /generated .*engine/);
   assert.match(engine.content, /function tap\(/, "the actual mounted tap function is shown");
   assert.match(engine.content, /function mount\(/);
-  assert.match(engine.content, /read-only/, "it says what it is");
-  assert.match(engine.content, /not a standalone bundle/, "…and what it is not");
+  assert.match(engine.content, /do not edit by hand/, "the build module says what it is");
+  assert.match(engine.content, /export const manifest/, "it is the emitted, portable module");
   assert.ok(engine.content.split("\n").length > 50, "there is enough code to review");
   assert.ok(
     engine.content.indexOf("// ── createState") < engine.content.indexOf("// ── mount"),

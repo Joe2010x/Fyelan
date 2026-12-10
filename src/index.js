@@ -3,6 +3,8 @@ import { handleProfile } from "./profile.js";
 import { handleDesignLlm } from "./design-llm.js";
 import { handleDesignGenerate } from "./design-generate.js";
 import { handleDesignSession } from "./design-session.js";
+import { handleDesignBuild } from "./design-build.js";
+import { handleDesignArtifacts } from "./design-artifacts.js";
 
 export default {
   async fetch(request, env) {
@@ -42,6 +44,17 @@ export default {
     // survives a refresh. One draft per signed-in user; a guest gets 401 and the page stays usable.
     if (url.pathname === "/api/design/session") {
       return handleDesignSession(request, env);
+    }
+
+    // Builds (D47): a confirmed spec -> a stored, tested artifact with an immutable id. The first
+    // step of the mature pipeline (spec → build → tests → publish); publishing/forking is P1.
+    if (url.pathname === "/api/builds" || url.pathname.startsWith("/api/builds/")) {
+      return handleDesignBuild(request, env, url);
+    }
+
+    // Published artifacts (D48): public read (spec + code + report), fork into a draft, lineage.
+    if (url.pathname === "/api/artifacts" || url.pathname.startsWith("/api/artifacts/")) {
+      return handleDesignArtifacts(request, env, url);
     }
 
     // The generation endpoint (D25): a confirmed design → a game package (promptplay/generate.js).

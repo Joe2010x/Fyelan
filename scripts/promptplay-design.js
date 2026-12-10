@@ -780,7 +780,20 @@
     edit.textContent = t("pp.editDesign");
     edit.addEventListener("click", () => backToEdit());
 
-    container.append(heading, hint, surface, score, restart, edit);
+    // Publish (D48): build + test + an immutable artifact another client can read and fork.
+    const publish = doc.createElement("button");
+    publish.id = "publish-build";
+    publish.className = "btn btn-outline btn-sm";
+    publish.setAttribute("type", "button");
+    publish.textContent = t("pp.publish");
+    publish.title = t("pp.publishHint");
+    publish.addEventListener("click", () => publishBuild(publish));
+    const publishStatus = doc.createElement("span");
+    publishStatus.id = "publish-status";
+    publishStatus.className = "publish-status";
+    publishStatus.setAttribute("aria-live", "polite");
+
+    container.append(heading, hint, surface, score, restart, publish, edit, publishStatus);
     section.append(container);
     doc.querySelector("main").append(section);
     playArea = section;
@@ -1116,6 +1129,74 @@
     if (!silent) {
       sayKey("pp.backToEdit");
       if (input.focus) input.focus();
+    }
+  }
+
+  /** A JSON POST that never throws: `{ ok, httpStatus, ...body }` is the whole contract. */
+  async function postJson(path, body) {
+    try {
+      const response = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      return { ok: Boolean(response.ok), httpStatus: response.status, ...data };
+    } catch {
+      return { ok: false, httpStatus: 0, error: "network" };
+    }
+  }
+
+  /**
+   * Publish the current design (D48): build it (the server stores the emitted engine + a test
+   * report), require the report to pass, then publish an immutable artifact another client can
+   * read and fork. Every outcome is the server's word — the page never upgrades "built" to "tested".
+   */
+  async function publishBuild(button) {
+    if (busy) return;
+    busy = true;
+    if (button) button.disabled = true;
+    renderRoadmap();
+    const status = doc.getElementById("publish-status");
+    if (status) status.textContent = t("pp.publish.working");
+    try {
+      const built = await postJson("/api/builds", { spec: session.spec });
+      if (!built.ok) {
+        if (status) status.textContent = "";
+        if (built.httpStatus === 401) sayKey("pp.publish.signIn");
+        else if (built.httpStatus === 422) sayKey("pp.publish.untested");
+        else sayKey("pp.publish.failed");
+        return;
+      }
+      if (built.status !== "tested") {
+        if (status) status.textContent = "";
+        sayKey("pp.publish.untested");
+        trace("publish-untested", { buildId: built.buildId, report: built.report });
+        return;
+      }
+      const published = await postJson("/api/artifacts", { buildId: built.buildId });
+      if (!published.ok || !published.artifactId) {
+        if (status) status.textContent = "";
+        if (published.httpStatus === 401) sayKey("pp.publish.signIn");
+        else sayKey("pp.publish.failed");
+        return;
+      }
+      const short = published.artifactId.slice(0, 12);
+      if (status) status.textContent = `${t("pp.publish.doneShort")} ${short}`;
+      sayKey("pp.publish.done", { id: short });
+      trace("publish", {
+        buildId: built.buildId,
+        artifactId: published.artifactId,
+        report: built.report,
+      });
+    } catch {
+      if (status) status.textContent = "";
+      sayKey("pp.publish.failed");
+    } finally {
+      busy = false;
+      if (button) button.disabled = false;
+      renderRoadmap();
     }
   }
 

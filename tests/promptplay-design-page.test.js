@@ -144,6 +144,10 @@ function boot({
   restoreStatus = 200,
   saveStatus = 200,
   deleteStatus = 200,
+  buildStatus = 200,
+  buildBody = { buildId: "b".repeat(64), status: "tested", specHash: "s".repeat(64), report: { ok: true } },
+  artifactStatus = 200,
+  artifactBody = { artifactId: "a".repeat(64), buildId: "b".repeat(64) },
 } = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
@@ -202,6 +206,8 @@ function boot({
           ? respond(200, { ok: true, kind: local.kind, manifest: local.package.manifest, ui: local.package.ui })
           : respond(422, { ok: false, reason: local.reason });
       }
+      if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
+      if (String(url) === "/api/artifacts") return respond(artifactStatus, artifactBody);
       return respond(404, {});
     },
   };
@@ -585,6 +591,61 @@ test("a note on a line is saved with the draft and exported in the review report
   const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
   assert.ok(put, "the draft was saved");
   assert.equal(JSON.parse(put.init.body).notes[0].text, "A piece must keep moving after it slides.");
+});
+
+test("publishing builds the design, requires a tested build, and publishes an artifact", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const publish = page.dom.getElementById("publish-build");
+  assert.ok(publish, "the play area offers a publish action");
+  publish.click();
+  await flush();
+
+  const build = page.calls.find((call) => call.url === "/api/builds");
+  assert.ok(build, "the spec is sent to the build endpoint");
+  assert.equal(JSON.parse(build.init.body).spec.rules.mechanicKind, "sliding-blocks");
+  const artifact = page.calls.find((call) => call.url === "/api/artifacts");
+  assert.ok(artifact, "the tested build is published");
+  assert.equal(JSON.parse(artifact.init.body).buildId, "b".repeat(64));
+  assert.ok(
+    chatTexts(page).some((text) => /Published as aaaaaaaaaaaa/.test(text)),
+    chatTexts(page).join(" | "),
+  );
+  assert.match(page.dom.getElementById("publish-status").textContent, /Published/);
+});
+
+test("a failed build is not published, and a guest is told to sign in", async () => {
+  const failed = boot({ buildBody: { buildId: "b".repeat(64), status: "failed", report: { ok: false } } });
+  await flush();
+  failed.byId.get("user-input").value = "做一个华容道";
+  failed.byId.get("send").click();
+  await flush();
+  await confirmTwice(failed);
+  failed.dom.getElementById("publish-build").click();
+  await flush();
+  assert.equal(failed.calls.some((call) => call.url === "/api/artifacts"), false, "a failed build is not published");
+  assert.ok(
+    chatTexts(failed).some((text) => /did not pass its tests/.test(text)),
+    chatTexts(failed).join(" | "),
+  );
+
+  const guest = boot({ buildStatus: 401, buildBody: { error: "unauthenticated" } });
+  await flush();
+  guest.byId.get("user-input").value = "做一个华容道";
+  guest.byId.get("send").click();
+  await flush();
+  await confirmTwice(guest);
+  guest.dom.getElementById("publish-build").click();
+  await flush();
+  assert.ok(
+    chatTexts(guest).some((text) => /Sign in to publish/.test(text)),
+    chatTexts(guest).join(" | "),
+  );
 });
 
 test("a bug report after a game offers the generated code review", async () => {

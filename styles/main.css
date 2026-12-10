@@ -2342,6 +2342,13 @@ img {
   color: var(--muted, #6b7280);
 }
 
+.publish-status {
+  display: inline-block;
+  margin-left: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--muted, #6b7280);
+}
+
 @media (max-width: 720px) {
   .design-layout {
     grid-template-columns: 1fr;

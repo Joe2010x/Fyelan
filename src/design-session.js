@@ -96,6 +96,7 @@ function parseRow(row) {
     phase: PHASES.has(row.phase) ? row.phase : "wait",
     language: typeof row.language === "string" ? row.language : null,
     notes,
+    parentArtifactId: typeof row.parentArtifactId === "string" ? row.parentArtifactId : null,
     updatedAt: Number(row.updatedAt) || null,
   };
 }
@@ -127,7 +128,8 @@ export async function handleDesignSession(request, env) {
   if (request.method === "GET") {
     try {
       const row = await env.DB.prepare(
-        `SELECT spec, ledger, phase, language, notes, updated_at AS updatedAt
+        `SELECT spec, ledger, phase, language, notes, parent_artifact_id AS parentArtifactId,
+                updated_at AS updatedAt
          FROM designs WHERE user_id = ?`,
       )
         .bind(userId)

@@ -1,0 +1,160 @@
+/**
+ * The build endpoint (`/api/builds`, D47): a confirmed design → a stored, tested build artifact.
+ *
+ * This is the first step of the mature pipeline: the spec is no longer only a conversation result —
+ * it becomes a build with an immutable id, the emitted `engine.js`, and a test report (contract +
+ * golden replay). A build is content-addressed: the same spec + emitted code + generator version is
+ * the same build, so retrying is safe and a changed engine is a new build.
+ *
+ * `POST /api/builds` { spec }        → build it, store it, return the report
+ * `GET  /api/builds/<id>`            → metadata + report (owner only; publishing is P1)
+ * `GET  /api/builds/<id>/code`       → the build's files (owner only)
+ *
+ * A guest gets 401 (D14), a deployment without D1 gets 503, and a design that is not confirmed is
+ * 422 — the same gates as generation itself. Storage is D1 for now; the row is small (~20 KB) and an
+ * R2 move is a storage swap, not a contract change (P1/P2).
+ */
+import { createAuth } from "./auth.js";
+import schema from "../promptplay/schema.js";
+import buildModule from "../promptplay/build.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+function json(data, status = 200) {
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
+}
+
+/** Verify the session (the design/build pages are login-gated, D14). */
+async function currentUserId(env, request) {
+  try {
+    const session = typeof env.getSession === "function"
+      ? await env.getSession(request.headers)
+      : await createAuth(env).api.getSession({ headers: request.headers });
+    return session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parse `/api/builds` | `/api/builds/<id>` | `/api/builds/<id>/code` into its parts. */
+function segments(url) {
+  const parts = url.pathname.split("/").filter(Boolean); // ["api", "builds", id?, "code"?]
+  return { id: parts[2] || null, code: parts[3] === "code", extra: parts[3] && parts[3] !== "code" };
+}
+
+/** Entry point for `/api/builds*`; `src/index.js` routes it. */
+export async function handleDesignBuild(request, env, url) {
+  const userId = await currentUserId(env, request);
+  if (!userId) return json({ error: "unauthenticated" }, 401);
+  if (!env.DB) return json({ error: "no_database" }, 503);
+
+  const { id, code, extra } = segments(url);
+  if (extra) return json({ error: "not_found" }, 404);
+
+  if (!id && request.method === "POST") {
+    let raw;
+    try {
+      raw = await request.text();
+    } catch {
+      return json({ error: "bad_body" }, 400);
+    }
+    if (raw.length > MAX_BODY_BYTES) return json({ error: "too_large" }, 413);
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json({ error: "bad_json" }, 400);
+    }
+    const spec = body && body.spec;
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+      return json({ error: "bad_spec" }, 400);
+    }
+    if (!schema.validateShape(spec).ok) return json({ error: "invalid_spec" }, 400);
+
+    const result = await buildModule.build(spec);
+    if (result.status === "refused") {
+      return json({ error: "not_confirmed", reason: result.reason }, 422);
+    }
+
+    const now = Date.now();
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO builds
+           (id, user_id, spec, spec_hash, manifest, ui, engine_source, test_report, generator_version, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          result.buildId, userId,
+          JSON.stringify(spec), result.specHash,
+          JSON.stringify(result.manifest), JSON.stringify(result.ui),
+          result.engineSource, JSON.stringify(result.report),
+          buildModule.GENERATOR_VERSION, result.status, now,
+        )
+        .run();
+    } catch {
+      return json({ error: "storage_failed" }, 503);
+    }
+
+    return json({
+      buildId: result.buildId,
+      status: result.status,
+      specHash: result.specHash,
+      report: result.report,
+      manifest: result.manifest,
+      ui: result.ui,
+    });
+  }
+
+  if (id && request.method === "GET") {
+    let row;
+    try {
+      row = await env.DB.prepare(
+        `SELECT id, user_id AS userId, spec_hash AS specHash, manifest, ui,
+                engine_source AS engineSource, test_report AS testReport,
+                generator_version AS generatorVersion, status, created_at AS createdAt
+         FROM builds WHERE id = ?`,
+      )
+        .bind(id)
+        .first();
+    } catch {
+      return json({ error: "storage_failed" }, 503);
+    }
+    // A build belongs to its author until it is published (P1 makes a published artifact public).
+    if (!row || row.userId !== userId) return json({ error: "not_found" }, 404);
+
+    let manifest;
+    let ui;
+    let report;
+    try {
+      manifest = JSON.parse(row.manifest);
+      ui = JSON.parse(row.ui);
+      report = JSON.parse(row.testReport);
+    } catch {
+      return json({ error: "unreadable_build" }, 500);
+    }
+
+    if (code) {
+      const files = buildModule.files({
+        ok: true,
+        engineSource: row.engineSource,
+        manifest,
+        ui,
+        report,
+      });
+      return json({ buildId: row.id, status: row.status, files });
+    }
+
+    return json({
+      buildId: row.id,
+      status: row.status,
+      specHash: row.specHash,
+      generatorVersion: row.generatorVersion,
+      createdAt: row.createdAt,
+      manifest,
+      ui,
+      report,
+    });
+  }
+
+  return json({ error: "method_not_allowed" }, 405);
+}
