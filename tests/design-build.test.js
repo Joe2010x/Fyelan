@@ -11,8 +11,10 @@ const schema = require("../promptplay/schema.js");
 
 function fakeDb() {
   const builds = new Map();
+  const designs = new Map([["d-1", { id: "d-1", userId: "u-1" }]]);
   return {
     builds,
+    designs,
     prepare(sql) {
       const statement = String(sql);
       return {
@@ -22,14 +24,22 @@ function fakeDb() {
           return this;
         },
         async first() {
+          if (/FROM designs/.test(statement)) return designs.get(this.args[0]) || null;
+          if (/FROM builds WHERE design_id = \?/.test(statement)) {
+            const own = builds.get([...builds.keys()].find((key) => {
+              const row = builds.get(key);
+              return row.designId === this.args[0] && row.userId === this.args[1];
+            }));
+            return own || null;
+          }
           if (/FROM builds/.test(statement)) return builds.get(this.args[0]) || null;
           return null;
         },
         async run() {
           if (/INSERT OR IGNORE INTO builds/.test(statement)) {
-            const [id, userId, spec, specHash, manifest, ui, engineSource, testReport, generatorVersion, status, createdAt] = this.args;
+            const [id, userId, spec, specHash, manifest, ui, engineSource, testReport, generatorVersion, status, createdAt, designId] = this.args;
             if (!builds.has(id)) {
-              builds.set(id, { id, userId, spec, specHash, manifest, ui, engineSource, testReport, generatorVersion, status, createdAt });
+              builds.set(id, { id, userId, spec, specHash, manifest, ui, engineSource, testReport, generatorVersion, status, createdAt, designId });
             }
           }
           return { success: true };
@@ -127,3 +137,30 @@ test("an unknown method is refused, not silently accepted", async () => {
   const response = await handleDesignBuild(request(undefined, "DELETE"), envWith(), urlFor("/api/builds"));
   assert.equal(response.status, 405);
 });
+
+test("a project's newest build is readable with its source, owner only", async () => {
+  const db = fakeDb();
+  const env = envWith({ db });
+  const spec = SPEC();
+  const created = await bodyJson(await handleDesignBuild(
+    request({ spec, designId: "d-1" }),
+    env,
+    urlFor("/api/builds"),
+  ));
+  assert.equal(created.designId, "d-1");
+
+  const response = await handleDesignBuild(request(undefined, "GET"), env, urlFor("/api/builds?designId=d-1"));
+  assert.equal(response.status, 200);
+  const body = await bodyJson(response);
+  assert.equal(body.buildId, created.buildId);
+  assert.equal(body.spec.meta.name, spec.meta.name, "the preview restores the design it was built from");
+  assert.match(body.engineSource, /export const manifest/, "the source travels so the preview can run it");
+
+  const stranger = envWith({ db, userId: "u-2" });
+  const hidden = await handleDesignBuild(request(undefined, "GET"), stranger, urlFor("/api/builds?designId=d-1"));
+  assert.equal(hidden.status, 404, "a project's build is private to its owner");
+
+  const missing = await handleDesignBuild(request(undefined, "GET"), env, urlFor("/api/builds?designId=nope"));
+  assert.equal(missing.status, 404);
+});
+

@@ -10,11 +10,13 @@ const contract = require("../promptplay/contract.js");
 const buildModule = require("../promptplay/build.js");
 const compileModule = import("../src/design-compile.js");
 
-/** A D1-ish recorder: enough for INSERT OR IGNORE + bind().run(). */
+/** A D1-ish recorder: enough for INSERT OR IGNORE + bind().run() and an owned-project lookup. */
 function fakeDb() {
   const rows = [];
+  const designs = new Map([["d-1", { id: "d-1", userId: "user-1" }]]);
   return {
     rows,
+    designs,
     prepare(sql) {
       return {
         sql,
@@ -22,6 +24,10 @@ function fakeDb() {
         bind(...args) {
           this.args = args;
           return this;
+        },
+        async first() {
+          if (/FROM designs/.test(String(this.sql))) return designs.get(this.args[0]) || null;
+          return null;
         },
         async run() {
           rows.push({ sql: this.sql, args: this.args });
@@ -251,3 +257,32 @@ test("compile: a model failure is 503 and never a baseline", async () => {
   assert.equal(body.error, "compile_unavailable");
   assert.equal(env.DB.rows.length, 0);
 });
+
+test("compile: a build remembers its project, and another user's project is refused", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const engine = async () => contract.REFERENCE_ENGINE;
+
+  const plain = await (await handleDesignCompile(
+    request(schema.sampleDesign()),
+    envWith({ compileEngine: engine, validateEngine: localValidate }),
+  )).json();
+
+  const scopedEnv = envWith({ compileEngine: engine, validateEngine: localValidate });
+  const spec = schema.sampleDesign();
+  const response = await handleDesignCompile(
+    request(spec, { body: JSON.stringify({ spec, designId: "d-1" }) }),
+    scopedEnv,
+  );
+  const scoped = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(scoped));
+  assert.equal(scoped.designId, "d-1");
+  assert.notEqual(scoped.buildId, plain.buildId, "the project scopes the content-addressed id");
+  assert.equal(scopedEnv.DB.rows[0].args[11], "d-1", "the build stores its project");
+
+  const denied = await handleDesignCompile(
+    request(spec, { body: JSON.stringify({ spec, designId: "someone-else" }) }),
+    envWith({ compileEngine: engine, validateEngine: localValidate }),
+  );
+  assert.equal(denied.status, 404, "a project that is not the caller's is a 404");
+});
+

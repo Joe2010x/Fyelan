@@ -115,11 +115,31 @@ function makeDocument() {
   const byId = new Map();
   const main = element("main");
   const documentElement = { lang: "en" };
-  // The chat input is a textarea in the real page. The fake document does not parse HTML, so seed
-  // the one element whose tag the behaviour depends on (Enter sends, Shift+Enter wraps).
+  // The Studio shell (D54) exists in the real page. The fake document does not parse HTML, so seed
+  // the containers the script mounts into: a mounted `#generated-play` must be findable under <main>.
+  const chrome = element("div");
+  chrome.id = "studio-shell";
+  main.append(chrome);
+  for (const id of [
+    "studio-sidebar", "studio-sidebar-toggle", "studio-projects", "studio-projects-empty",
+    "studio-search", "studio-new", "studio-ideas", "studio-ideas-section",
+    "studio-title", "studio-title-edit", "studio-rename", "studio-save-state",
+    "studio-build", "studio-build-empty",
+    "studio-tab-preview", "studio-tab-design", "studio-tab-code",
+    "studio-design-count", "studio-code-count",
+    "studio-preview-pane", "studio-design-pane", "studio-code-pane",
+    "studio-preview-empty", "studio-preview-body", "studio-code-empty", "studio-code-body",
+    "studio-gate",
+  ]) {
+    const node = element("div");
+    node.id = id;
+    chrome.append(node);
+  }
+  // The chat input is a textarea in the real page. The behaviour depends on the tag (Enter sends,
+  // Shift+Enter wraps), so seed it as one.
   const userInput = element("textarea");
   userInput.id = "user-input";
-  byId.set("user-input", userInput);
+  chrome.append(userInput);
   return {
     main,
     byId,
@@ -173,6 +193,8 @@ function boot({
   compileBody = null,
   refineStatus = 200,
   refineBody = null,
+  projectApi = null,
+  projectStatus = 200,
 } = {}) {
   const { dom, byId, main } = makeDocument();
   const observers = [];
@@ -211,6 +233,63 @@ function boot({
     })(),
     fetch: async (url, init) => {
       calls.push({ url: String(url), init: init || {} });
+      // The Studio (D54): an in-memory project collection when the test asks for one. Without it the
+      // endpoint is a 404, exactly like an older deployment — the page then uses the draft endpoint.
+      if (String(url) === "/api/auth/get-session") return respond(200, { user: { id: "u-1" } });
+      if (String(url).startsWith("/api/designs")) {
+        if (projectStatus !== 200) return respond(projectStatus, { error: "unauthenticated" });
+        if (!projectApi || !Array.isArray(projectApi.projects)) return respond(404, {});
+        const designId = String(url).split("?")[0].replace("/api/designs/", "");
+        const method = (init && init.method) || "GET";
+        if (designId === "/api/designs" || designId === "") {
+          if (method === "POST") {
+            const design = {
+              id: `p-new-${projectApi.projects.length + 1}`,
+              title: null,
+              mechanic: null,
+              spec: schema.emptyDesign(),
+              ledger: { fields: {} },
+              phase: "wait",
+              language: "en",
+              notes: [],
+              parentArtifactId: null,
+              updatedAt: Date.now(),
+              latestBuildId: null,
+              latestBuildStatus: null,
+            };
+            projectApi.projects.push(design);
+            return respond(200, { design });
+          }
+          return respond(200, {
+            designs: projectApi.projects.map((design) => ({
+              id: design.id,
+              title: design.title,
+              mechanic: design.mechanic,
+              phase: design.phase,
+              updatedAt: design.updatedAt,
+              latestBuildId: design.latestBuildId || null,
+              latestBuildStatus: design.latestBuildStatus || null,
+            })),
+          });
+        }
+        const index = projectApi.projects.findIndex((design) => design.id === designId);
+        if (index === -1) return respond(404, { error: "not_found" });
+        if (method === "PUT") {
+          const body = init && init.body ? JSON.parse(init.body) : {};
+          Object.assign(projectApi.projects[index], body, { updatedAt: Date.now() });
+          return respond(200, { ok: true, updatedAt: Date.now() });
+        }
+        if (method === "DELETE") {
+          projectApi.projects.splice(index, 1);
+          return respond(200, { ok: true });
+        }
+        return respond(200, { design: projectApi.projects[index] });
+      }
+      if (String(url).startsWith("/api/builds?designId=")) {
+        const designId = String(url).split("designId=")[1];
+        const build = projectApi && projectApi.builds ? projectApi.builds[designId] : null;
+        return build ? respond(200, build) : respond(404, { error: "not_found" });
+      }
       if (String(url) === "/api/design/llm") return respond(probeStatus, probeBody);
       if (String(url) === "/api/design/session") {
         // The draft endpoint (D38): PUT saves, GET restores. The page must treat both failures and
@@ -585,7 +664,7 @@ test("a confirmed design compiles and mounts the model engine in a sandboxed fra
     "there is no local baseline path",
   );
 
-  const section = page.main.children.find((node) => node.id === "generated-play");
+  const section = findById(page.main, "generated-play");
   assert.ok(section, "the play area is mounted");
   const frame = page.dom.getElementById("generated-frame");
   assert.ok(frame, "the sandboxed frame is mounted");
@@ -620,7 +699,7 @@ test("a failed compile mounts nothing and is never replaced by a baseline", asyn
   const texts = chatTexts(page);
   assert.ok(texts.some((text) => /couldn't compile this design/.test(text)), texts.join(" | "));
   assert.ok(texts.some((text) => /missing function mount\(\)/.test(text)), texts.join(" | "));
-  assert.equal(page.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(Boolean(findById(page.main, "generated-play")), false);
   assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
   assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 0);
 });
@@ -768,7 +847,7 @@ test("a failed compile is not published, and a guest is told to sign in", async 
   failed.byId.get("send").click();
   await flush();
   await confirmTwice(failed);
-  assert.equal(failed.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(Boolean(findById(failed.main, "generated-play")), false);
   assert.equal(failed.calls.some((call) => call.url === "/api/artifacts"), false, "nothing is published");
 
   const guest = boot({ compileStatus: 401, compileBody: { error: "unauthenticated" } });
@@ -777,7 +856,7 @@ test("a failed compile is not published, and a guest is told to sign in", async 
   guest.byId.get("send").click();
   await flush();
   await confirmTwice(guest);
-  assert.equal(guest.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(Boolean(findById(guest.main, "generated-play")), false);
   assert.ok(
     chatTexts(guest).some((text) => /Sign in to compile/.test(text)),
     chatTexts(guest).join(" | "),
@@ -847,8 +926,8 @@ test("reset asks twice, then clears the design, the game and the saved draft", a
   reset.click();
   await flush();
   assert.match(page.byId.get("roadmap-progress").textContent, /^3\/16 /, "the second click clears the design");
-  assert.equal(page.main.children.some((node) => node.id === "generated-play"), false, "the game is gone");
-  assert.equal(page.main.children.some((node) => node.id === "generated-code"), false, "the code panel is gone");
+  assert.equal(Boolean(findById(page.main, "generated-play")), false, "the game is gone");
+  assert.equal(Boolean(findById(page.main, "generated-code")), false, "the code panel is gone");
   assert.ok(
     page.calls.some((call) => call.url === "/api/design/session" && call.init.method === "DELETE"),
     "the saved draft is deleted",
@@ -964,7 +1043,7 @@ test("a field can be edited from the checklist and the design recompiled", async
   await flush();
 
   assert.equal(
-    page.main.children.some((node) => node.id === "generated-play"),
+    Boolean(findById(page.main, "generated-play")),
     false,
     "the stale game is removed when the design changes",
   );
@@ -985,12 +1064,12 @@ test("the play area has an edit button that returns to the design and recompiles
   await flush();
   await confirmTwice(page);
 
-  const section = page.main.children.find((node) => node.id === "generated-play");
+  const section = findById(page.main, "generated-play");
   const editButton = section.children[0].children.find((node) => node.id === "edit-design");
   assert.ok(editButton, "the edit control is present");
   editButton.click();
 
-  assert.equal(page.main.children.some((node) => node.id === "generated-play"), false);
+  assert.equal(Boolean(findById(page.main, "generated-play")), false);
   assert.ok(chatTexts(page).some((text) => /Back to editing/.test(text)), "the chat explains the return");
   assert.equal(page.byId.get("confirm").disabled, false);
 
@@ -1356,3 +1435,192 @@ test("the win condition's numbers are edited beside its sentence", async () => {
   assert.match(item.children[0].className, /review-fix/);
 });
 
+
+// ── the Studio shell (D54) ─────────────────────────────────────────────────────────────────────
+// These cases drive the three-column workspace: the project list, the canvas tabs, restoring a
+// project's last build, the guest gate and creating a project.
+
+/** A full project record as `/api/designs/:id` returns it. */
+function projectRecord(id, title, spec, extra = {}) {
+  return {
+    id,
+    title,
+    mechanic: (spec.rules && spec.rules.mechanicKind) || null,
+    spec,
+    ledger: { fields: {} },
+    phase: "wait",
+    language: "en",
+    notes: [],
+    parentArtifactId: null,
+    updatedAt: 1710000000000,
+    latestBuildId: null,
+    latestBuildStatus: null,
+    ...extra,
+  };
+}
+
+test("the Studio lists projects, opens one, and switching stops the running game", async () => {
+  const klotski = schema.sampleDesign();
+  klotski.name = "华容道";
+  const snake = schema.emptyDesign();
+  snake.name = "贪吃蛇";
+  const projectApi = {
+    projects: [projectRecord("p1", "华容道", klotski), projectRecord("p2", "贪吃蛇", snake)],
+  };
+  const page = boot({ projectApi });
+  await flush();
+
+  assert.equal(page.byId.get("studio-title").textContent, "华容道", "the first project is open");
+  const rows = findAll(
+    page.byId.get("studio-projects"),
+    (node) => typeof node.className === "string" && node.className.split(" ").includes("studio-project"),
+  );
+  assert.equal(rows.length, 2, "both projects are in the sidebar");
+
+  // Build the open project, so the switch has a running game to stop.
+  await confirmTwice(page);
+  assert.ok(page.dom.getElementById("generated-frame"));
+
+  const second = rows.find((row) => row.dataset.designId === "p2");
+  assert.ok(second, "the second project has a row");
+  second.children[0].click(); // its main button
+  await flush();
+
+  assert.equal(page.byId.get("studio-title").textContent, "贪吃蛇", "the other project is now open");
+  assert.equal(Boolean(findById(page.main, "generated-play")), false, "the previous game is stopped");
+  assert.ok(
+    page.calls.some((call) => call.url === "/api/designs/p1" && call.init.method === "PUT"),
+    "the previous project was saved before switching",
+  );
+});
+
+test("a build opens the Preview tab; Edit design returns to Design", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  assert.equal(page.byId.get("studio-tab-preview").getAttribute("aria-selected"), "true");
+  assert.equal(page.byId.get("studio-preview-pane").hidden, false);
+  assert.equal(page.byId.get("studio-design-pane").hidden, true);
+
+  const edit = page.dom.getElementById("edit-design");
+  assert.ok(edit, "the preview offers a way back to editing");
+  edit.click();
+  assert.equal(page.byId.get("studio-tab-design").getAttribute("aria-selected"), "true");
+  assert.equal(page.byId.get("studio-design-pane").hidden, false);
+  assert.equal(page.byId.get("studio-preview-pane").hidden, true);
+});
+
+test("reopening a project restores its newest build into the preview", async () => {
+  const spec = schema.sampleDesign();
+  spec.name = "华容道";
+  const projectApi = {
+    projects: [projectRecord("p1", "华容道", spec, { latestBuildId: "b1", latestBuildStatus: "tested" })],
+    builds: {
+      p1: {
+        buildId: "b1",
+        status: "tested",
+        engineSource: COMPILED_SOURCE,
+        manifest: { name: "Compiled fixture" },
+        ui: {},
+        report: { ok: true },
+      },
+    },
+  };
+  const page = boot({ projectApi });
+  await flush();
+
+  const frame = page.dom.getElementById("generated-frame");
+  assert.ok(frame, "the stored build is mounted");
+  assert.ok(frame.listeners && frame.listeners.load, "the frame listens for its load");
+  assert.equal(page.byId.get("studio-tab-preview").getAttribute("aria-selected"), "true");
+  frame.listeners.load[0]();
+  assert.equal(frame.messages[0].source, COMPILED_SOURCE);
+});
+
+test("an account with no projects gets one, and New game creates another", async () => {
+  const projectApi = { projects: [] };
+  const page = boot({ projectApi });
+  await flush();
+
+  assert.equal(projectApi.projects.length, 1, "the first visit is given a project");
+  assert.equal(page.byId.get("studio-title").textContent, "Untitled game");
+
+  page.byId.get("studio-new").click();
+  await flush();
+  assert.equal(projectApi.projects.length, 2, "New game creates a project");
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/designs" && call.init.method === "POST").length,
+    2,
+    "the first project and the one the button asked for",
+  );
+});
+
+test("a guest sees the way in instead of a dead workspace", async () => {
+  const page = boot({ projectStatus: 401 });
+  await flush();
+  assert.equal(page.byId.get("studio-gate").hidden, false);
+});
+
+
+
+test("a project can be renamed inline, and the new name is saved", async () => {
+  const page = boot({ projectApi: { projects: [projectRecord("p1", "华容道", schema.emptyDesign())] } });
+  await flush();
+
+  page.byId.get("studio-rename").click();
+  const editor = page.byId.get("studio-title-edit").children[0];
+  assert.equal(editor.tagName, "INPUT", "the title becomes an input");
+  editor.value = "华容道 2";
+  editor.listeners.keydown[0]({ key: "Enter", preventDefault() {} });
+  await flush();
+
+  assert.equal(page.byId.get("studio-title").textContent, "华容道 2");
+  assert.ok(
+    page.calls.some((call) => call.url === "/api/designs/p1" && call.init.method === "PUT"),
+    "the rename is saved",
+  );
+});
+
+test("deleting a project asks twice, then opens the next project", async () => {
+  const first = projectRecord("p1", "华容道", schema.emptyDesign());
+  const second = projectRecord("p2", "贪吃蛇", schema.emptyDesign());
+  const page = boot({ projectApi: { projects: [first, second] } });
+  await flush();
+
+  const rowOf = () => findAll(
+    page.byId.get("studio-projects"),
+    (node) => typeof node.className === "string" && node.className.split(" ").includes("studio-project"),
+  ).find((row) => row.dataset.designId === "p1");
+  rowOf().children[1].click(); // arm
+  assert.match(rowOf().children[1].textContent, /again/i);
+  rowOf().children[1].click(); // confirm
+  await flush();
+
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/designs/p1" && call.init.method === "DELETE").length,
+    1,
+  );
+  assert.equal(page.byId.get("studio-title").textContent, "贪吃蛇", "the next project opens");
+});
+
+test("an idea chip starts a game in an untouched project", async () => {
+  const page = boot({ projectApi: { projects: [projectRecord("p1", null, schema.emptyDesign())] } });
+  await flush();
+
+  page.byId.get("studio-ideas").children[0].click();
+  await flush();
+
+  assert.ok(
+    chatTexts(page).some((text) => /Make a .+ game/.test(text)),
+    `the idea becomes the first message: ${chatTexts(page).join(" | ")}`,
+  );
+  assert.equal(
+    page.calls.filter((call) => call.url === "/api/designs" && call.init.method === "POST").length,
+    0,
+    "an untouched project is reused",
+  );
+});

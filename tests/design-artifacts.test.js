@@ -44,8 +44,8 @@ function fakeDb() {
               artifacts.set(id, { id, buildId, userId, title, specHash, parentArtifactId, provenance, createdAt });
             }
           } else if (/INSERT INTO designs/.test(statement)) {
-            const [id, userId, spec, ledger, phase, language, notes, createdAt, updatedAt, parentArtifactId] = this.args;
-            designs.set(userId, { id, userId, spec, ledger, phase, language, notes, createdAt, updatedAt, parentArtifactId });
+            const [id, userId, spec, ledger, phase, language, notes, createdAt, updatedAt, parentArtifactId, title] = this.args;
+            designs.set(userId, { id, userId, spec, ledger, phase, language, notes, createdAt, updatedAt, parentArtifactId, title });
           }
           return { success: true };
         },
@@ -159,12 +159,23 @@ test("fork copies the spec into the caller's draft and records the parent", asyn
   const body = await bodyJson(response);
   assert.equal(body.parentArtifactId, artifactId);
   assert.equal(body.spec.meta.name, "Sudoku");
+  assert.match(body.designId, /^[0-9a-f-]{36}$/, "the fork is a project of its own (D54)");
 
   const draft = db.designs.get("u-2");
-  assert.ok(draft, "the fork is the caller's draft");
+  assert.ok(draft, "the fork is the caller's project");
   assert.equal(draft.parentArtifactId, artifactId);
+  assert.equal(draft.title, "Sudoku", "the project borrows the artifact's title");
   assert.deepEqual(JSON.parse(draft.ledger).fields, {}, "the forker must confirm the decisions themselves");
   assert.equal(draft.phase, "wait");
+
+  // Forking the same artifact again returns the project that already came from it, not a duplicate.
+  const again = await bodyJson(await handleDesignArtifacts(
+    request(`/api/artifacts/${artifactId}/fork`),
+    envWith({ db, userId: "u-2" }),
+    urlFor(`/api/artifacts/${artifactId}/fork`),
+  ));
+  assert.equal(again.designId, body.designId);
+  assert.equal(db.designs.size, 1, "no second project for the same fork");
 });
 
 

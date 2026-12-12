@@ -30,6 +30,7 @@
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
   const codeview = win.FyelanPromptPlayCodeview;
+  const knowledge = win.FyelanPromptPlayKnowledge;
   const i18n = win.FyelanI18n;
   if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview) return;
 
@@ -45,6 +46,42 @@
   const sendBtn = doc.getElementById("send");
   const decidesBtn = doc.getElementById("spark-decides");
   const modeEl = doc.getElementById("design-mode");
+
+  // The Studio shell (D54): the project list, the conversation and the canvas are three columns.
+  // Every reference is optional so the same script still runs on a page that only has the old
+  // two-panel markup (and in the fake DOM the page tests build).
+  const previewBody = doc.getElementById("studio-preview-body");
+  const codeBody = doc.getElementById("studio-code-body");
+  const previewEmpty = doc.getElementById("studio-preview-empty");
+  const codeEmpty = doc.getElementById("studio-code-empty");
+  const panes = {
+    preview: doc.getElementById("studio-preview-pane"),
+    design: doc.getElementById("studio-design-pane"),
+    code: doc.getElementById("studio-code-pane"),
+  };
+  const tabs = {
+    preview: doc.getElementById("studio-tab-preview"),
+    design: doc.getElementById("studio-tab-design"),
+    code: doc.getElementById("studio-tab-code"),
+  };
+  const designCountEl = doc.getElementById("studio-design-count");
+  const codeCountEl = doc.getElementById("studio-code-count");
+  const titleEl = doc.getElementById("studio-title");
+  const titleEditEl = doc.getElementById("studio-title-edit");
+  const renameBtn = doc.getElementById("studio-rename");
+  const saveStateEl = doc.getElementById("studio-save-state");
+  const buildBtn = doc.getElementById("studio-build");
+  const buildEmptyBtn = doc.getElementById("studio-build-empty");
+  const projectsEl = doc.getElementById("studio-projects");
+  const projectsEmptyEl = doc.getElementById("studio-projects-empty");
+  const projectSearch = doc.getElementById("studio-search");
+  const newProjectBtn = doc.getElementById("studio-new");
+  const ideasEl = doc.getElementById("studio-ideas");
+  const ideasSection = doc.getElementById("studio-ideas-section");
+  const gateEl = doc.getElementById("studio-gate");
+  const shellEl = doc.getElementById("studio-shell");
+  const sidebarEl = doc.getElementById("studio-sidebar");
+  const sidebarToggle = doc.getElementById("studio-sidebar-toggle");
   let modeKey = null;
 
   const lang = () => doc.documentElement.lang || "en";
@@ -88,6 +125,42 @@
     if (!Number.isFinite(scroll)) return;
     node.style.height = "auto";
     node.style.height = `${Math.min(Math.max(scroll, 36), max)}px`;
+  }
+
+  // ── the canvas shell (D54) ────────────────────────────────────────────────────────────────────
+  // Three panes, one visible at a time: Preview (the sandboxed game), Design (the checklist and the
+  // review) and Code (the read-only listing). Buttons and panes are addressed by id, not by a
+  // selector, so the page test's minimal fake DOM can drive them as well.
+  const TAB_KEYS = ["preview", "design", "code"];
+
+  /** Show one canvas tab. Unknown names fall back to Preview rather than hiding every pane. */
+  function setTab(name) {
+    const active = TAB_KEYS.includes(name) ? name : "preview";
+    for (const key of TAB_KEYS) {
+      const tab = tabs[key];
+      const pane = panes[key];
+      if (tab) {
+        tab.setAttribute("aria-selected", String(key === active));
+        tab.className = `studio-tab${key === active ? " is-active" : ""}`;
+      }
+      if (pane) pane.hidden = key !== active;
+    }
+  }
+
+  /** The top-bar save indicator: "Saving…", "Saved" or "Couldn't save". */
+  function setSaveState(state) {
+    if (!saveStateEl) return;
+    const keys = { saving: "studio.save.saving", saved: "studio.save.saved", failed: "studio.save.failed" };
+    saveStateEl.dataset.state = state;
+    saveStateEl.textContent = t(keys[state] || "studio.save.saved");
+  }
+
+  /** The project's name in the canvas head: the user's title, else the design's name. */
+  function syncTitle() {
+    if (!titleEl) return;
+    const name = projectTitleValue || (session.spec && session.spec.name) || "";
+    titleEl.textContent = name || t("studio.untitled");
+    if (doc.title) doc.title = `${name || t("studio.untitled")} — ${t("studio.title")}`;
   }
 
   /** A note restored from a draft, kept to the same shape the server stores (D46). */
@@ -141,6 +214,17 @@
   let codeEditing = null;
   let codeSource = null;
   let codePanel = null;
+
+  // ── Studio projects (D54) ─────────────────────────────────────────────────────────────────────
+  // The sidebar's list, the project that is open, and whether the project API answered. When it did
+  // not (an older deployment, or the page test's fake fetch), the page falls back to the single-draft
+  // endpoint so the workspace never becomes unusable while the backend catches up.
+  let projects = [];
+  let currentDesignId = null;
+  let projectTitleValue = null;
+  let projectApi = false;
+  let deleteArmedId = null;
+  let deleteTimer = null;
 
   function entryText(entry) {
     if (entry.source === "phrases" && phrases) return phrases.text(entry.lang || lang(), entry.key, entry.params || {});
@@ -369,6 +453,7 @@
       roadmapEl.append(li);
     }
     progressEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length} ${t("pp.status.green")}`;
+    if (designCountEl) designCountEl.textContent = `${rm.counts.green}/${schema.FIELD_KEYS.length}`;
     // The confirm button *is* the self-check (D45). It is offered as soon as nothing is undecided
     // (there is a design to review): pressing it reports blockers and suggestions in the chat, and
     // builds only once the design is green and the user has owned every gate decision. It is never
@@ -379,12 +464,22 @@
     confirmBtn.title = undecided > 0
       ? fill(t("pp.confirmWaiting"), { count: undecided })
       : t("pp.confirmHint");
+    if (buildBtn) {
+      buildBtn.disabled = confirmBtn.disabled;
+      buildBtn.textContent = t(
+        confirmKeepPending()
+          ? "pp.confirmKeep"
+          : (codeSource ? "studio.preview.rebuild" : "studio.build"),
+      );
+      buildBtn.title = t("pp.confirmHint");
+    }
     if (resetBtn) {
       resetBtn.textContent = t(resetArmed ? "pp.resetConfirm" : "pp.reset");
       resetBtn.title = t("pp.resetHint");
       resetBtn.disabled = busy;
     }
     currentFindings = renderReview();
+    syncTitle();
     return rm;
   }
 
@@ -826,7 +921,6 @@
     frame.className = "generated-frame";
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("title", t("pp.play.heading"));
-    frame.setAttribute("style", "width:100%;height:460px;border:1px solid currentColor;border-radius:12px;background:rgba(128,128,128,.06)");
     frame.setAttribute("srcdoc", FRAME_DOCUMENT);
     frame.addEventListener("load", () => {
       postToFrame({ type: "init", source: codeSource ? codeSource.source : "", labels: playLabels() });
@@ -859,7 +953,11 @@
 
     container.append(heading, hint, frame, status, publish, edit, publishStatus);
     section.append(container);
-    doc.querySelector("main").append(section);
+    // The Studio mounts the game in the canvas's Preview pane (D54); an older page keeps the section
+    // under <main>. Either way `#generated-play` stays the one thing the tests can find.
+    const host = previewBody || doc.querySelector("main");
+    if (host) host.append(section);
+    if (previewEmpty) previewEmpty.hidden = true;
     playArea = section;
     return section;
   }
@@ -869,20 +967,25 @@
    * runs it. There is no local generation and no fallback: a build that did not compile never gets
    * here.
    */
-  function mountBuild(result, spec) {
+  function mountBuild(result, spec, builtSpec) {
     if (mountedGame) return null;
     if (!result || result.ok !== true || typeof result.engineSource !== "string") return null;
     codeSource = {
       source: result.engineSource,
       manifest: result.manifest || {},
       ui: result.ui || {},
-      spec: schema.clone(spec),
+      // The listing describes the design this build was compiled from. A project reopened after
+      // later edits shows the built version here, not a newer checklist that would not match.
+      spec: schema.clone(builtSpec || spec),
       buildId: result.buildId || null,
       report: result.report || null,
     };
     ensurePlayArea();
     mountedGame = { stop() { postToFrame({ type: "stop" }); } };
     renderCodePanel();
+    // A build that just passed the sandbox opens where it can be played (D54): the canvas switches
+    // to Preview, so "build it" never leaves the user looking at an empty pane.
+    setTab("preview");
     if (playArea && playArea.scrollIntoView) playArea.scrollIntoView({ behavior: "smooth" });
     return "compiled";
   }
@@ -897,6 +1000,7 @@
       else if (playArea.remove) playArea.remove();
       playArea = null;
     }
+    if (previewEmpty) previewEmpty.hidden = false;
   }
 
   // ── the generated code view (D46) ───────────────────────────────────────────────────────────────
@@ -940,7 +1044,9 @@
     const container = doc.createElement("div");
     container.className = "container";
     section.append(container);
-    doc.querySelector("main").append(section);
+    const host = codeBody || doc.querySelector("main");
+    if (host) host.append(section);
+    if (codeEmpty) codeEmpty.hidden = true;
     codePanel = section;
     return section;
   }
@@ -950,12 +1056,14 @@
     if (codePanel.parentNode && codePanel.parentNode.removeChild) codePanel.parentNode.removeChild(codePanel);
     else if (codePanel.remove) codePanel.remove();
     codePanel = null;
+    if (codeEmpty) codeEmpty.hidden = false;
   }
 
   /** The bug-report / note path: show the code panel (only when a generated package is available). */
   function openCodePanel() {
     if (!codeSource) return;
     renderCodePanel();
+    setTab("code");
     if (codePanel && codePanel.scrollIntoView) codePanel.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -1182,6 +1290,8 @@
     });
     if (!listing.ok) return;
     const section = ensureCodePanel();
+    if (codeCountEl) codeCountEl.textContent = codeNotes.length > 0 ? String(codeNotes.length) : "";
+    if (codeEmpty) codeEmpty.hidden = true;
     const container = section.children[0];
     container.replaceChildren();
     const active = listing.files.find((file) => file.name === codeFile) || listing.files[listing.files.length - 1];
@@ -1211,6 +1321,8 @@
     unmountGame();
     session = { ...session, phase: "wait", confirmed: false, draft: true, lastNudge: nextRemaining() };
     renderRoadmap();
+    // Editing happens in the design checklist (D54): the canvas moves to the pane it can change.
+    setTab("design");
     if (!silent) {
       sayKey("pp.backToEdit");
       if (input.focus) input.focus();
@@ -1284,6 +1396,8 @@
    */
   async function compileGame(spec, refinement = {}) {
     const body = { spec };
+    // The project this build belongs to (D54): reopening the project restores its newest build.
+    if (currentDesignId) body.designId = currentDesignId;
     if (refinement.base && typeof refinement.base.source === "string") {
       body.base = { source: refinement.base.source, buildId: refinement.base.buildId || null };
     }
@@ -1537,6 +1651,8 @@
       const rm = fields.roadmap(session.spec);
       if (!rm.isComplete) {
         reportBlockers(rm);
+        // The blockers are named in the chat, but the rows they refer to are in the Design tab.
+        setTab("design");
         trace("confirm-blocked", { blockers: rm.blockers, spec: session.spec });
         return;
       }
@@ -1704,9 +1820,12 @@
       }
       renderRoadmap();
       await renderResponse(response);
-      const removed = await deleteDraft();
+      // In the Studio a reset clears the project's design but keeps the project itself (D54): the
+      // sidebar item must not vanish because the user started over. The legacy page still deletes
+      // the one draft it knows about.
+      const removed = currentDesignId ? await saveNow() : await deleteDraft();
       sayKey(removed ? "pp.resetDone" : "pp.resetLocalOnly");
-      trace("reset", { removed });
+      trace("reset", { removed, designId: currentDesignId });
     } finally {
       busy = false;
       renderRoadmap();
@@ -1731,6 +1850,9 @@
       phase: session.phase,
       language: session.language || lang(),
       notes: codeNotes,
+      // The sidebar's label (D54). A project without a user-given title borrows the design's name,
+      // so "华容道" is recognisable in the list before any rename.
+      title: projectTitleValue || (session.spec && session.spec.name) || null,
     };
   }
 
@@ -1743,31 +1865,54 @@
     }, 600);
   }
 
+  /** The project's own endpoint when the Studio API answered, the legacy draft otherwise. */
+  function savePath() {
+    return currentDesignId ? `/api/designs/${encodeURIComponent(currentDesignId)}` : "/api/design/session";
+  }
+
   /** Saves are serialised so two PUTs can never land out of order. */
   function saveNow() {
+    setSaveState("saving");
+    const body = snapshot();
     saveChain = saveChain
-      .then(() => fetch("/api/design/session", {
+      .then(() => fetch(savePath(), {
         method: "PUT",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(snapshot()),
+        body: JSON.stringify(body),
       }))
-      .then((response) => response && response.ok)
-      .catch(() => false);
+      .then((response) => {
+        const ok = Boolean(response && response.ok);
+        setSaveState(ok ? "saved" : "failed");
+        if (ok && currentDesignId) {
+          const project = projects.find((entry) => entry.id === currentDesignId);
+          if (project) {
+            project.title = body.title || project.title || null;
+            project.updatedAt = Date.now();
+            renderProjects();
+          }
+        }
+        return ok;
+      })
+      .catch(() => {
+        setSaveState("failed");
+        return false;
+      });
     return saveChain;
   }
 
   /** Delete the saved draft; serialised with saves so it can never race a queued PUT (D46). */
   function deleteDraft() {
+    const path = currentDesignId ? `/api/designs/${encodeURIComponent(currentDesignId)}` : "/api/design/session";
     saveChain = saveChain
-      .then(() => fetch("/api/design/session", { method: "DELETE", credentials: "same-origin" }))
+      .then(() => fetch(path, { method: "DELETE", credentials: "same-origin" }))
       // A guest has no draft to delete: 401 is "nothing there", not a failure worth warning about.
       .then((response) => Boolean(response && (response.ok || response.status === 401)))
       .catch(() => false);
     return saveChain;
   }
 
-  /** The saved draft for this user, or null (a guest, nothing saved, or the endpoint is down). */
+  /** The legacy draft for this user, or null (a guest, nothing saved, or the endpoint is down). */
   async function restore() {
     try {
       const response = await fetch("/api/design/session", { credentials: "same-origin" });
@@ -1782,6 +1927,444 @@
     } catch {
       return null;
     }
+  }
+
+  /** A JSON request that never throws: `{ ok, status, data }` is the whole contract. */
+  async function apiRequest(path, options = {}) {
+    try {
+      const response = await fetch(path, {
+        credentials: "same-origin",
+        ...options,
+        headers: {
+          ...(options.body ? { "content-type": "application/json" } : {}),
+          ...(options.headers || {}),
+        },
+      });
+      const data = response.status === 204 ? null : await response.json().catch(() => null);
+      return { ok: Boolean(response.ok), status: response.status, data };
+    } catch {
+      return { ok: false, status: 0, data: null };
+    }
+  }
+
+  // ── the project list (D54) ─────────────────────────────────────────────────────────────────────
+  // Every game requirement is a project. The list loads from `/api/designs`; when that endpoint is
+  // not there (an older deployment, or the page test's fake fetch) `projectApi` stays false and the
+  // page keeps the single-draft behaviour instead of showing an empty, unusable sidebar.
+
+  const MECHANIC_ICONS = {
+    "sliding-blocks": "🧩",
+    "falling-blocks": "🧱",
+    "grid-deduction": "🔢",
+    snake: "🐍",
+  };
+
+  function projectTitleOf(project) {
+    return (project && project.title) || t("studio.untitled");
+  }
+
+  function statusOf(project) {
+    if (!project) return "draft";
+    if (project.latestBuildId || project.latestBuildStatus === "tested") return "built";
+    if (project.phase === "review" || project.phase === "exit" || project.phase === "confirm") return "ready";
+    return "draft";
+  }
+
+  function formatWhen(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    try {
+      return date.toLocaleDateString(lang(), { month: "short", day: "numeric" });
+    } catch {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+
+  /** The sidebar: one row per project, with a two-step delete and the current project marked. */
+  function renderProjects() {
+    if (!projectsEl) return;
+    const needle = (projectSearch && projectSearch.value ? projectSearch.value : "").trim().toLowerCase();
+    const shown = projects.filter((project) => {
+      if (!needle) return true;
+      return projectTitleOf(project).toLowerCase().includes(needle);
+    });
+    projectsEl.replaceChildren();
+    for (const project of shown) {
+      const row = doc.createElement("div");
+      row.className = `studio-project${project.id === currentDesignId ? " is-active" : ""}`;
+      row.dataset.designId = project.id;
+      row.dataset.status = statusOf(project);
+
+      const main = doc.createElement("button");
+      main.type = "button";
+      main.className = "studio-project-main";
+      main.setAttribute("aria-current", project.id === currentDesignId ? "true" : "false");
+      main.addEventListener("click", () => {
+        // On a phone the list is a drawer: choosing a project is also closing the drawer.
+        if (sidebarEl && sidebarEl.classList) sidebarEl.classList.remove("open");
+        openProject(project.id);
+      });
+
+      const icon = doc.createElement("span");
+      icon.className = "studio-project-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = MECHANIC_ICONS[project.mechanic] || "🎮";
+
+      const copy = doc.createElement("span");
+      copy.className = "studio-project-copy";
+      const name = doc.createElement("span");
+      name.className = "studio-project-name";
+      name.textContent = projectTitleOf(project);
+      const meta = doc.createElement("span");
+      meta.className = "studio-project-meta";
+      const bits = [t(`studio.status.${statusOf(project)}`)];
+      const when = formatWhen(project.updatedAt);
+      if (when) bits.push(when);
+      meta.textContent = bits.join(" · ");
+      copy.append(name, meta);
+      main.append(icon, copy);
+
+      const remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = `studio-project-delete${deleteArmedId === project.id ? " is-armed" : ""}`;
+      remove.textContent = deleteArmedId === project.id ? t("studio.project.deleteArm") : t("studio.project.delete");
+      remove.title = deleteArmedId === project.id ? t("studio.project.deleteArm") : t("studio.project.delete");
+      remove.addEventListener("click", (event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        if (deleteArmedId === project.id) {
+          deleteProject(project);
+          return;
+        }
+        deleteArmedId = project.id;
+        if (deleteTimer) win.clearTimeout(deleteTimer);
+        deleteTimer = win.setTimeout(() => {
+          deleteTimer = null;
+          deleteArmedId = null;
+          renderProjects();
+        }, 4000);
+        renderProjects();
+      });
+
+      row.append(main, remove);
+      projectsEl.append(row);
+    }
+    if (projectsEmptyEl) projectsEmptyEl.hidden = projects.length > 0;
+  }
+
+  /** Load the list. `false` means the Studio API is not available here — use the legacy draft. */
+  async function loadProjects() {
+    const result = await apiRequest("/api/designs");
+    if (result.status === 401) {
+      showGate();
+      projectApi = false;
+      hideProjectChrome();
+      return false;
+    }
+    if (!result.ok || !result.data || !Array.isArray(result.data.designs)) {
+      projectApi = false;
+      hideProjectChrome();
+      return false;
+    }
+    projectApi = true;
+    if (newProjectBtn) newProjectBtn.hidden = false;
+    if (projectSearch) projectSearch.hidden = false;
+    projects = result.data.designs.slice();
+    renderProjects();
+    return true;
+  }
+
+  /** The project controls are meaningless on the legacy single-draft path; hide them honestly. */
+  function hideProjectChrome() {
+    if (newProjectBtn) newProjectBtn.hidden = true;
+    if (projectSearch) projectSearch.hidden = true;
+    if (projectsEmptyEl) projectsEmptyEl.hidden = true;
+  }
+
+  /** The project named by `?design=`, so a refresh (or a shared tab) keeps the open project. */
+  function requestedDesignId() {
+    try {
+      const search = win.location && typeof win.location.search === "string" ? win.location.search : "";
+      if (!search) return null;
+      const params = new URLSearchParams(search);
+      return params.get("design");
+    } catch {
+      return null;
+    }
+  }
+
+  function persistDesignId(id) {
+    try {
+      if (!win.history || typeof win.history.replaceState !== "function") return;
+      const url = new URL(win.location.href);
+      if (id) url.searchParams.set("design", id);
+      else url.searchParams.delete("design");
+      win.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // A page without history (the tests) simply keeps its address.
+    }
+  }
+
+  /** The guest gate: the entry is login-gated (D14). The API still decides; this is the honest UI. */
+  function showGate() {
+    if (gateEl) gateEl.hidden = false;
+    if (shellEl && shellEl.classList) shellEl.classList.add("is-locked");
+  }
+
+  /** Ask the session endpoint whether this is a signed-in account; unknown answers never lock. */
+  async function checkSession() {
+    try {
+      const response = await fetch("/api/auth/get-session", { credentials: "same-origin" });
+      if (!response || !response.ok) return;
+      const sessionInfo = await response.json().catch(() => null);
+      if (!sessionInfo || !sessionInfo.user) showGate();
+    } catch {
+      // An unavailable auth endpoint must not make the workspace disappear.
+    }
+  }
+
+  /** The curated ideas (knowledge.js) as one-tap starting points for a new project. */
+  function renderIdeas() {
+    if (!ideasEl || !knowledge || !Array.isArray(knowledge.GAMES)) return;
+    ideasEl.replaceChildren();
+    for (const game of knowledge.GAMES) {
+      const name = (game.name && (game.name[lang()] || game.name.en)) || game.kind;
+      const summary = (game.summary && (game.summary[lang()] || game.summary.en)) || "";
+      const chip = doc.createElement("button");
+      chip.type = "button";
+      chip.className = "studio-idea-chip";
+      chip.textContent = name;
+      if (summary) {
+        chip.title = summary;
+        chip.setAttribute("aria-label", `${name} — ${summary}`);
+      }
+      chip.addEventListener("click", () => startIdea(name));
+      ideasEl.append(chip);
+    }
+    if (ideasSection) ideasSection.hidden = false;
+  }
+
+  /** Start from an idea: a fresh project unless the open one is still untouched. */
+  async function startIdea(name) {
+    if (busy) return;
+    if (projectApi && currentDesignId) {
+      const rm = fields.roadmap(session.spec);
+      const untouched = rm.counts.green <= 3 && !(session.spec.name && String(session.spec.name).trim() !== "");
+      if (!untouched) {
+        const created = await createProject({ open: true });
+        if (!created) return;
+      }
+    }
+    if (!input) return;
+    input.value = fill(t("studio.ideaPrompt"), { name });
+    autoGrow(input);
+    await sendMessage();
+  }
+
+  /** Forget the open project's in-page state, keeping the DOM shell. */
+  function resetLocalSession() {
+    codeSource = null;
+    codeNotes = [];
+    codeEditing = null;
+    codeFile = "engine.js";
+    confirmReport = null;
+    lastReviewKey = "";
+    projectTitleValue = null;
+    history.length = 0;
+    renderChat();
+    session = loop.createSession({
+      spec: schema.emptyDesign(),
+      ledger: ledger.create(),
+      language: lang(),
+      greeting: t("pp.greeting"),
+    });
+  }
+
+  /** Put a server project into the page: spec, ledger, notes, language and the project's title. */
+  function applyDesign(design) {
+    codeNotes = cleanNotes(design.notes);
+    projectTitleValue = design.title || null;
+    session = loop.createSession({
+      spec: design.spec,
+      ledger: design.ledger,
+      language: design.language || lang(),
+      greeting: t("pp.greeting"),
+    });
+  }
+
+  /** Open one project: save the current one, tear down its game, restore this one, greet, rebuild. */
+  async function openProject(id) {
+    if (!id) return false;
+    if (id === currentDesignId) {
+      setTab("preview");
+      return true;
+    }
+    if (busy) return false;
+    busy = true;
+    try {
+      // The queued autosave is debounced; switching projects flushes it first so the work is kept.
+      if (saveTimer) {
+        win.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (currentDesignId) await saveNow();
+      unmountGame();
+      resetLocalSession();
+      const result = await apiRequest(`/api/designs/${encodeURIComponent(id)}`);
+      if (!result.ok || !result.data || !result.data.design) {
+        sayKey("studio.project.openFailed");
+        return false;
+      }
+      const design = result.data.design;
+      applyDesign(design);
+      currentDesignId = id;
+      persistDesignId(id);
+      renderProjects();
+      const { session: greeted, response } = loop.step(session, { type: "greet" });
+      session = greeted;
+      renderRoadmap();
+      await renderResponse(response);
+      if (design.parentArtifactId) {
+        sayKey("pp.forkedFrom", { id: String(design.parentArtifactId).slice(0, 12) });
+      }
+      if (codeNotes.length > 0) sayKey("pp.code.restored", { count: codeNotes.length });
+      announceReview();
+      // A project that was built before gets its newest build back in the preview pane (D54).
+      if (design.latestBuildId) await restoreBuild();
+      trace("project-open", {
+        designId: id,
+        latestBuildId: design.latestBuildId || null,
+        spec: session.spec,
+        ledger: session.ledger,
+      });
+      return true;
+    } finally {
+      busy = false;
+      renderRoadmap();
+    }
+  }
+
+  /** Create a project. The cap is the server's (50); the page only reports it honestly. */
+  async function createProject({ open = true } = {}) {
+    const result = await apiRequest("/api/designs", { method: "POST", body: JSON.stringify({}) });
+    if (result.status === 401) {
+      showGate();
+      return null;
+    }
+    if (!result.ok || !result.data || !result.data.design) {
+      const limit = result.status === 422 && result.data && result.data.error === "too_many_projects";
+      sayKey(limit ? "studio.project.limit" : "studio.project.createFailed");
+      return null;
+    }
+    const design = result.data.design;
+    projects = [design, ...projects.filter((entry) => entry.id !== design.id)];
+    renderProjects();
+    if (open) {
+      currentDesignId = null;
+      const opened = await openProject(design.id);
+      if (!opened) return null;
+    }
+    return design;
+  }
+
+  /** Restore a project's newest build into the sandboxed frame. */
+  async function restoreBuild() {
+    if (!currentDesignId) return;
+    const result = await apiRequest(`/api/builds?designId=${encodeURIComponent(currentDesignId)}`);
+    if (!result.ok || !result.data || typeof result.data.engineSource !== "string") {
+      sayKey("studio.preview.restoreFailed");
+      return;
+    }
+    mountBuild({
+      ok: true,
+      engineSource: result.data.engineSource,
+      manifest: result.data.manifest,
+      ui: result.data.ui,
+      buildId: result.data.buildId,
+      report: result.data.report,
+    }, session.spec, result.data.spec || session.spec);
+  }
+
+  /** Rename the open project inline (no native prompt: it cannot be styled or driven by a test). */
+  function startRename() {
+    if (!titleEditEl || busy) return;
+    if (titleEditEl.children && titleEditEl.children.length > 0) return;
+    const current = projectTitleValue || (titleEl ? titleEl.textContent : "") || "";
+    const editor = doc.createElement("input");
+    editor.type = "text";
+    editor.className = "studio-title-input";
+    editor.value = current;
+    editor.setAttribute("aria-label", t("studio.renameHint"));
+    let finished = false;
+    const close = () => {
+      if (titleEditEl.replaceChildren) titleEditEl.replaceChildren();
+      if (titleEl) titleEl.hidden = false;
+    };
+    const commit = async (value) => {
+      if (finished) return;
+      finished = true;
+      close();
+      const next = String(value || "").trim().slice(0, 120);
+      if (!next) return;
+      projectTitleValue = next;
+      syncTitle();
+      if (!currentDesignId) return;
+      const result = await apiRequest(`/api/designs/${encodeURIComponent(currentDesignId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ ...snapshot(), title: next }),
+      });
+      if (!result.ok) {
+        sayKey("studio.project.renameFailed");
+        return;
+      }
+      const project = projects.find((entry) => entry.id === currentDesignId);
+      if (project) project.title = next;
+      renderProjects();
+    };
+    editor.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        if (event.preventDefault) event.preventDefault();
+        commit(editor.value);
+      } else if (event.key === "Escape") {
+        finished = true;
+        close();
+      }
+    });
+    editor.addEventListener("blur", () => commit(editor.value));
+    if (titleEl) titleEl.hidden = true;
+    titleEditEl.replaceChildren(editor);
+    if (editor.focus) editor.focus();
+  }
+
+  /** Delete a project and move to the next one (creating one when the list becomes empty). */
+  async function deleteProject(project) {
+    if (!project || busy) return;
+    deleteArmedId = null;
+    if (deleteTimer) {
+      win.clearTimeout(deleteTimer);
+      deleteTimer = null;
+    }
+    const result = await apiRequest(`/api/designs/${encodeURIComponent(project.id)}`, { method: "DELETE" });
+    if (!result.ok) {
+      sayKey("studio.project.deleteFailed");
+      renderProjects();
+      return;
+    }
+    projects = projects.filter((entry) => entry.id !== project.id);
+    if (currentDesignId === project.id) {
+      unmountGame();
+      resetLocalSession();
+      currentDesignId = null;
+      persistDesignId(null);
+      if (projects.length > 0) {
+        await openProject(projects[0].id);
+      } else {
+        const created = await createProject({ open: true });
+        if (!created) renderRoadmap();
+      }
+    }
+    renderProjects();
+    sayKey("studio.project.deleted");
   }
 
   sendBtn.addEventListener("click", sendMessage);
@@ -1800,54 +2383,92 @@
   if (resetBtn) resetBtn.addEventListener("click", resetDesign);
   if (saveBtn) saveBtn.addEventListener("click", saveAndFinish);
   if (modeEl) modeEl.addEventListener("click", () => upgrade());
+  // The Studio chrome (D54): the canvas tabs, the build call to action, the project actions and the
+  // mobile drawer. Every one is optional so the old page (and the fake DOM) still boots.
+  if (buildBtn) buildBtn.addEventListener("click", () => confirmDesign());
+  if (buildEmptyBtn) buildEmptyBtn.addEventListener("click", () => confirmDesign());
+  if (renameBtn) renameBtn.addEventListener("click", startRename);
+  if (newProjectBtn) newProjectBtn.addEventListener("click", () => createProject());
+  if (projectSearch) projectSearch.addEventListener("input", () => renderProjects());
+  if (sidebarToggle) {
+    sidebarToggle.addEventListener("click", () => {
+      if (sidebarEl && sidebarEl.classList) sidebarEl.classList.toggle("open");
+    });
+  }
+  if (tabs.preview) tabs.preview.addEventListener("click", () => setTab("preview"));
+  if (tabs.design) tabs.design.addEventListener("click", () => setTab("design"));
+  if (tabs.code) tabs.code.addEventListener("click", () => setTab("code"));
+  setTab("preview");
+  renderIdeas();
+
+  /** The single-draft page (or a deployment without `/api/designs`): restore, greet, stay usable. */
+  async function initLegacy() {
+    // Restore before the greeting: a returning user should see their design, not an empty list.
+    const restored = await restore();
+    if (restored) applyDesign(restored);
+    const { session: greeted, response } = loop.step(session, { type: "greet" });
+    session = greeted;
+    renderRoadmap();
+    await renderResponse(response);
+    if (restored) sayKey("pp.restored");
+    // A forked draft says where it came from; the decisions are the original author's (D48).
+    if (restored && restored.parentArtifactId) {
+      sayKey("pp.forkedFrom", { id: String(restored.parentArtifactId).slice(0, 12) });
+    }
+    // Notes are part of the draft; they show up when the game is generated again.
+    if (codeNotes.length > 0) sayKey("pp.code.restored", { count: codeNotes.length });
+    // A restored design can already have findings; say so once, next to the list.
+    announceReview();
+    trace("ready", {
+      spec: session.spec,
+      ledger: session.ledger,
+      notes: codeNotes,
+      restored: Boolean(restored),
+      review: currentFindings,
+    });
+  }
+
+  /** The Studio path: list the projects, open the requested/first one, or create the first. */
+  async function initProjects() {
+    const loaded = await loadProjects();
+    if (!loaded) return false;
+    if (projects.length === 0) {
+      const created = await createProject({ open: false });
+      if (!created) return false;
+      const opened = await openProject(created.id);
+      if (!opened) return false;
+      sayKey("studio.project.created");
+      return true;
+    }
+    const requested = requestedDesignId();
+    const id = requested && projects.some((entry) => entry.id === requested) ? requested : projects[0].id;
+    return openProject(id);
+  }
+
+  /** Re-render the dynamic parts when the page language changes. */
+  function installObserver() {
+    if (!win.MutationObserver) return;
+    new win.MutationObserver(() => {
+      const next = phrases ? phrases.locale(lang()) : lang();
+      session = { ...session, language: next };
+      // Local phrasing follows the page language; the model's own words and the user's are kept.
+      for (const entry of history) if (entry.source === "phrases") entry.lang = next;
+      renderRoadmap();
+      renderChat();
+      renderProjects();
+      if (codePanel) renderCodePanel();
+      if (saveStateEl && saveStateEl.dataset.state) setSaveState(saveStateEl.dataset.state);
+      if (modeKey) setMode(modeEl && modeEl.dataset.mode ? modeEl.dataset.mode : "local", modeKey);
+    }).observe(doc.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  }
 
   async function init() {
     try {
-      // Restore before the greeting: a returning user should see their design, not an empty list.
-      const restored = await restore();
-      if (restored) {
-        codeNotes = cleanNotes(restored.notes);
-        session = loop.createSession({
-          spec: restored.spec,
-          ledger: restored.ledger,
-          language: restored.language || lang(),
-          greeting: t("pp.greeting"),
-        });
-      }
-      const { session: greeted, response } = loop.step(session, { type: "greet" });
-      session = greeted;
-      renderRoadmap();
-      await renderResponse(response);
-      if (restored) sayKey("pp.restored");
-      // A forked draft says where it came from; the decisions are the original author's (D48).
-      if (restored && restored.parentArtifactId) {
-        sayKey("pp.forkedFrom", { id: String(restored.parentArtifactId).slice(0, 12) });
-      }
-      // Notes are part of the draft; they show up when the game is generated again.
-      if (codeNotes.length > 0) sayKey("pp.code.restored", { count: codeNotes.length });
-      // A restored design can already have findings; say so once, next to the list.
-      announceReview();
-      trace("ready", {
-        spec: session.spec,
-        ledger: session.ledger,
-        notes: codeNotes,
-        restored: Boolean(restored),
-        review: currentFindings,
-      });
-      // The checklist and the chat are rendered dynamically (after i18n.applyLanguage ran), so a
-      // language switch must re-render both: watch <html lang> and redraw.
-      if (win.MutationObserver) {
-        new win.MutationObserver(() => {
-          const next = phrases ? phrases.locale(lang()) : lang();
-          session = { ...session, language: next };
-          // Local phrasing follows the page language; the model's own words and the user's are kept.
-          for (const entry of history) if (entry.source === "phrases") entry.lang = next;
-          renderRoadmap();
-          renderChat();
-          if (codePanel) renderCodePanel();
-          if (modeKey) setMode(modeEl && modeEl.dataset.mode ? modeEl.dataset.mode : "local", modeKey);
-        }).observe(doc.documentElement, { attributes: true, attributeFilter: ["lang"] });
-      }
+      await checkSession();
+      // Project mode when the Studio API answers; otherwise the legacy draft keeps the page usable.
+      const opened = await initProjects();
+      if (!opened) await initLegacy();
+      installObserver();
       await upgrade();
     } catch (error) {
       // A page regression must not take the design page down: log it, keep the checklist usable.

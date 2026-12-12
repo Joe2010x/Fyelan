@@ -74,6 +74,16 @@
     return Object.fromEntries(new FormData(form).entries());
   }
 
+  /** A relative return path from `?next=` (the Studio's gate sends one). Never an open redirect. */
+  function nextPath() {
+    try {
+      const next = new URLSearchParams(window.location.search).get("next");
+      return next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+    } catch {
+      return null;
+    }
+  }
+
   function formatDate(value) {
     if (!value) return "";
     const date = new Date(value);
@@ -267,6 +277,8 @@
       await request("sign-in/email", formValues(form));
       form.reset();
       await refresh();
+      const next = nextPath();
+      if (next) window.location.assign(next);
     } catch (error) {
       showMessage(error.message, true);
     }
@@ -279,6 +291,8 @@
       await request("sign-up/email", formValues(form));
       form.reset();
       await refresh();
+      const next = nextPath();
+      if (next) window.location.assign(next);
     } catch (error) {
       showMessage(error.message, true);
     }

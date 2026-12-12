@@ -221,30 +221,43 @@ export async function handleDesignArtifacts(request, env, url) {
     const spec = parseJson(build.spec, null);
     if (!spec) return json({ error: "unreadable_build" }, 500);
 
+    // A fork is its own project (D54): the Studio lists it, and the forker's existing work is never
+    // overwritten. Forking the same artifact twice returns the project that already came from it.
+    let existing;
+    try {
+      existing = await env.DB.prepare(
+        "SELECT id FROM designs WHERE user_id = ? AND parent_artifact_id = ? LIMIT 1",
+      )
+        .bind(userId, artifact.id)
+        .first();
+    } catch {
+      return json({ error: "storage_failed" }, 503);
+    }
+    if (existing) {
+      return json({ ok: true, designId: existing.id, parentArtifactId: artifact.id, spec });
+    }
+
+    const manifest = parseJson(build.manifest, {});
+    const title = (artifact.title || (manifest && manifest.name) || "").slice(0, 120) || null;
+    const designId = crypto.randomUUID();
     const now = Date.now();
     try {
+      // `title` is appended, so the parent-artifact position stays stable for older readers.
       await env.DB.prepare(
-        `INSERT INTO designs (id, user_id, spec, ledger, phase, language, notes, created_at, updated_at, parent_artifact_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET
-           spec = excluded.spec,
-           ledger = excluded.ledger,
-           phase = excluded.phase,
-           language = excluded.language,
-           notes = excluded.notes,
-           updated_at = excluded.updated_at,
-           parent_artifact_id = excluded.parent_artifact_id`,
+        `INSERT INTO designs
+           (id, user_id, spec, ledger, phase, language, notes, created_at, updated_at, parent_artifact_id, title)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
-          crypto.randomUUID(), userId,
+          designId, userId,
           JSON.stringify(spec), JSON.stringify({ fields: {} }),
-          "wait", null, "[]", now, now, artifact.id,
+          "wait", null, "[]", now, now, artifact.id, title,
         )
         .run();
     } catch {
       return json({ error: "storage_failed" }, 503);
     }
-    return json({ ok: true, parentArtifactId: artifact.id, spec });
+    return json({ ok: true, designId, parentArtifactId: artifact.id, spec });
   }
 
   // Lineage: the parent chain, for "what was this upgraded from".

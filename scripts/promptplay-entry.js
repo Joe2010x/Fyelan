@@ -50,7 +50,7 @@
     const lead = labelled("p", "", "pp.design.lead");
     const link = doc.createElement("a");
     link.className = "btn btn-accent";
-    link.href = "/promptplay";
+    link.href = "/account/studio";
     link.dataset.i18n = "pp.design.cta";
     link.textContent = t("pp.design.cta");
 

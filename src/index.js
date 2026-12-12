@@ -4,6 +4,7 @@ import { handleDesignLlm } from "./design-llm.js";
 import { handleDesignGenerate } from "./design-generate.js";
 import { handleDesignCompile } from "./design-compile.js";
 import { handleDesignSession } from "./design-session.js";
+import { handleDesignProjects } from "./design-projects.js";
 import { handleDesignBuild } from "./design-build.js";
 import { handleDesignArtifacts } from "./design-artifacts.js";
 import { handleDesignRuns } from "./design-runs.js";
@@ -40,6 +41,13 @@ export default {
     // to the stub) on any failure — the key never reaches the browser (D23).
     if (url.pathname === "/api/design/llm") {
       return handleDesignLlm(request, env);
+    }
+
+    // The Studio's projects (D54): the left-hand list of games a signed-in user is building. Each
+    // project owns its draft, its generated build and its code notes; the legacy draft endpoint below
+    // delegates here, so an old page and the Studio read the same rows.
+    if (url.pathname === "/api/designs" || url.pathname.startsWith("/api/designs/")) {
+      return handleDesignProjects(request, env, url);
     }
 
     // The design draft (D38): the page saves after every turn and restores on load, so a design

@@ -10,6 +10,7 @@ Forever Young studio website, upcoming AI product showcase, and personal homepag
 - `/joe` (`joe/index.html`) — Personal homepage and printable resume for **Dongping Joe Sun**.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
 - `/account` (`account/index.html`) — Sign-up/sign-in and profile controls backed by Better Auth once Cloudflare bindings are configured.
+- `/account/studio` (`account/studio/index.html`) — the private **Game Studio**: a project list on the left, the design conversation in the middle, and Preview / Design / Code on the right. `/promptplay` redirects here.
 - `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
 - `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
@@ -45,6 +46,12 @@ The production Worker is currently configured as static-assets-only. `wrangler.j
 Signed-in players get a profile at `/account`: a **nickname** (Better Auth `name`), a **password** (change with `change-password`), an **avatar** chosen from the built-in locker (`scripts/avatars.js`, stored as the `avatar` field), and a short **signature** (`bio`). Both extra fields are Better Auth additional fields (see `src/auth.js`) backed by `database/schema/0003_user_profile.sql` — apply that migration before deploying, or session reads will fail.
 
 Finished games report a result to `POST /api/profile/results` and the page aggregates them through `GET /api/profile/summary`. This is **early access: results are reported by the browser**, not server-verified yet (engineering-notes D21); the runtime's authoritative results (M1-5) will replace the writer without changing the reader or the page. Records live in `database/schema/0004_game_results.sql`; `client_id` de-duplicates retries, and a win rate only counts decided games (dino solo runs record as `run`, never as wins or losses). The pure parts are covered by `tests/avatars.test.js` and `tests/profile-client.test.js`.
+
+### Game Studio
+
+The profile links to the private Game Studio at `/account/studio`. It is a three-column workspace: the left column lists the user's **projects** (each game idea is its own project with its own conversation, checklist, generated build and code notes), the middle column is the design conversation, and the right column is the canvas — **Preview** (the sandboxed game), **Design** (the 16-field checklist and review) and **Code** (the read-only listing with line notes). A successful build switches the canvas to Preview; “Edit design” stops the game and returns to Design.
+
+Projects live in `database/schema/0009_studio_projects.sql` (the old one-draft `UNIQUE(user_id)` index is dropped, `title`/`mechanic` and `builds.design_id` are added). The API is `GET/POST /api/designs` + `GET/PUT/DELETE /api/designs/<id>` (`src/design-projects.js`); `/api/design/session` remains as a one-release compatibility layer over the newest project, and `/api/builds?designId=<id>` restores a project's latest build into the preview. Coverage: `tests/design-projects.test.js`, `tests/design-session.test.js`, `tests/design-compile.test.js`, `tests/design-artifacts.test.js` and `tests/promptplay-design-page.test.js`.
 
 ## Language Selection
 

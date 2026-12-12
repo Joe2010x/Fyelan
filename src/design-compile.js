@@ -204,6 +204,22 @@ export async function handleDesignCompile(request, env) {
   const parentBuildId = body && body.base && typeof body.base.buildId === "string"
     ? body.base.buildId.slice(0, 128)
     : null;
+  // The project a build belongs to (D54): the Studio reopens a project and restores its latest
+  // build. The id is verified as the caller's own; another user's id is a 404, never trusted.
+  const designId = body && typeof body.designId === "string" && body.designId !== ""
+    ? body.designId.slice(0, 64)
+    : null;
+  if (designId) {
+    let owned;
+    try {
+      owned = await env.DB.prepare("SELECT id FROM designs WHERE id = ? AND user_id = ?")
+        .bind(designId, userId)
+        .first();
+    } catch {
+      return json({ error: "storage_failed" }, 503);
+    }
+    if (!owned) return json({ error: "not_found" }, 404);
+  }
 
   const manifest = generate.buildManifest(spec);
   const config = generate.engineConfig(spec);
@@ -263,7 +279,13 @@ export async function handleDesignCompile(request, env) {
 
     const sourceHash = await buildModule.sha256(source);
     const generatorVersion = `${buildModule.GENERATOR_VERSION}+${contract.CONTRACT_VERSION}`;
-    const buildId = await buildModule.sha256(`${specHash}:${sourceHash}:${generatorVersion}`);
+    // Content-addressed, and project-scoped when a project is supplied (D54): the same design built
+    // inside two projects is two builds, so "the latest build of this project" is unambiguous. A
+    // caller without a project keeps the old material and therefore the old ids.
+    const buildMaterial = designId
+      ? `${specHash}:${sourceHash}:${generatorVersion}:${designId}`
+      : `${specHash}:${sourceHash}:${generatorVersion}`;
+    const buildId = await buildModule.sha256(buildMaterial);
     const report = {
       ok: true,
       engineKind: "compiled",
@@ -281,6 +303,7 @@ export async function handleDesignCompile(request, env) {
         specHash,
         sourceHash,
         parentBuildId,
+        designId,
         baseSourceHash: baseSource ? await buildModule.sha256(baseSource) : null,
       },
       summary: validation.summary,
@@ -289,15 +312,15 @@ export async function handleDesignCompile(request, env) {
     try {
       await env.DB.prepare(
         `INSERT OR IGNORE INTO builds
-           (id, user_id, spec, spec_hash, manifest, ui, engine_source, test_report, generator_version, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, user_id, spec, spec_hash, manifest, ui, engine_source, test_report, generator_version, status, created_at, design_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           buildId, userId,
           JSON.stringify(spec), specHash,
           JSON.stringify(manifest), JSON.stringify(ui),
           source, JSON.stringify(report),
-          generatorVersion, "tested", Date.now(),
+          generatorVersion, "tested", Date.now(), designId,
         )
         .run();
     } catch {
@@ -307,6 +330,7 @@ export async function handleDesignCompile(request, env) {
     return json({
       ok: true,
       buildId,
+      designId,
       status: "tested",
       specHash,
       engineKind: "compiled",

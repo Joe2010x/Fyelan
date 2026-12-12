@@ -4,16 +4,18 @@ const { handleDesignSession } = require("../src/design-session.js");
 const schema = require("../promptplay/schema.js");
 
 /**
- * The design draft endpoint (D38). A tiny in-memory D1 stands in for the binding: the point is the
- * contract (one draft per user, a validated spec, a restore that survives a reload), not SQL.
+ * The legacy draft endpoint (D38, now a compatibility layer over the Studio's projects — D54). A
+ * tiny in-memory D1 stands in for the binding: the point is the contract (a validated spec, a
+ * restore that survives a reload, the latest project winning), not SQL.
  */
 
 function fakeDb() {
-  const rows = new Map();
+  const rows = [];
+  const statementOf = (sql) => String(sql).replace(/\s+/g, " ").trim();
   return {
     rows,
     prepare(sql) {
-      const statement = String(sql);
+      const statement = statementOf(sql);
       return {
         args: [],
         bind(...args) {
@@ -21,26 +23,51 @@ function fakeDb() {
           return this;
         },
         async first() {
-          return rows.get(this.args[0]) || null;
+          if (/SELECT id FROM designs WHERE user_id = \? ORDER BY updated_at DESC/.test(statement)) {
+            const list = rows
+              .filter((row) => row.userId === this.args[0])
+              .sort((a, b) => b.updatedAt - a.updatedAt);
+            return list[0] ? { id: list[0].id } : null;
+          }
+          if (/FROM designs WHERE id = \? AND user_id = \?/.test(statement)) {
+            return rows.find((row) => row.id === this.args[0] && row.userId === this.args[1]) || null;
+          }
+          if (/COUNT\(\*\)/.test(statement)) {
+            return { n: rows.filter((row) => row.userId === this.args[0]).length };
+          }
+          if (/FROM builds/.test(statement)) return null;
+          return null;
+        },
+        async all() {
+          const list = rows
+            .filter((row) => row.userId === this.args[0])
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, Number(this.args[1]) || 50)
+            .map((row) => ({
+              id: row.id,
+              title: row.title,
+              mechanic: row.mechanic,
+              phase: row.phase,
+              updatedAt: row.updatedAt,
+            }));
+          return { results: list };
         },
         async run() {
-          // The reset's DELETE (D46) shares the prepare/bind/run surface with the upsert.
-          if (/^\s*DELETE\s+FROM/i.test(statement)) {
-            rows.delete(this.args[0]);
-            return { success: true };
+          if (/^INSERT INTO designs/.test(statement)) {
+            const [id, userId, title, mechanic, spec, ledger, phase, language, notes, createdAt, updatedAt] = this.args;
+            rows.push({
+              id, userId, title, mechanic, spec, ledger, phase, language, notes,
+              createdAt, updatedAt, parentArtifactId: null,
+            });
+          } else if (/^UPDATE designs/.test(statement)) {
+            const [spec, ledger, phase, language, notes, title, mechanic, updatedAt, id, userId] = this.args;
+            const row = rows.find((entry) => entry.id === id && entry.userId === userId);
+            if (row) Object.assign(row, { spec, ledger, phase, language, notes, title, mechanic, updatedAt });
+          } else if (/^DELETE FROM designs/.test(statement)) {
+            const index = rows.findIndex((row) => row.id === this.args[0] && row.userId === this.args[1]);
+            if (index !== -1) rows.splice(index, 1);
           }
-          const [id, userId, spec, ledger, phase, language, notes, , updatedAt] = this.args;
-          const existing = rows.get(userId);
-          rows.set(userId, {
-            id: existing ? existing.id : id,
-            spec,
-            ledger,
-            phase,
-            language,
-            notes,
-            updatedAt,
-          });
-          return { success: true };
+          return { success: true, meta: { changes: 1 } };
         },
       };
     },
@@ -107,12 +134,12 @@ test("a saved draft round-trips: spec, ledger, phase and language", async () => 
   assert.equal(got.design.ledger.fields.mechanic.state, "proposed");
 });
 
-test("saving twice keeps one draft per user (an upsert, not a pile of rows)", async () => {
+test("saving twice keeps one project for the legacy page (an upsert, not a pile of rows)", async () => {
   const db = fakeDb();
   const env = envWith({ db });
   await handleDesignSession(request(DESIGN()), env);
   await handleDesignSession(request({ ...DESIGN(), language: "en" }), env);
-  assert.equal(db.rows.size, 1);
+  assert.equal(db.rows.length, 1);
   const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
   assert.equal(got.design.language, "en", "the newest draft wins");
 });
@@ -122,8 +149,8 @@ test("a malformed design is refused instead of saved", async () => {
   const bad = await handleDesignSession(request({ spec: { nope: true }, ledger: {} }), env);
   assert.equal(bad.status, 422);
   assert.equal((await bodyJson(bad)).error, "invalid_design");
-  // Nothing was written.
-  assert.equal(env.DB.rows.size, 0);
+  // Nothing was written — not even an empty project.
+  assert.equal(env.DB.rows.length, 0);
 });
 
 test("an unknown phase falls back to wait instead of being trusted", async () => {
@@ -142,7 +169,10 @@ test("an oversized body is refused (a draft is a page of JSON, not a payload)", 
 
 test("a row written by an older version is ignored rather than half-restored", async () => {
   const db = fakeDb();
-  db.rows.set("u-1", { id: "d-1", spec: "{not json", ledger: "{}", phase: "wait", language: null, updatedAt: 1 });
+  db.rows.push({
+    id: "d-1", userId: "u-1", spec: "{not json", ledger: "{}", phase: "wait",
+    language: null, notes: "[]", updatedAt: 1,
+  });
   const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), envWith({ db })));
   assert.deepEqual(got, { design: null });
 });
@@ -197,3 +227,4 @@ test("DELETE without a session is refused, and without D1 answers 503", async ()
   assert.equal(dry.status, 503);
   assert.equal((await bodyJson(dry)).error, "no_database");
 });
+
