@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Admin — FYElan (fyelan.com)</title>
+  <meta name="fyelan-title" content="admin.pageTitle">
+  <meta name="description" content="Site overview for admins: sign-ups, sessions, games, errors and moderation.">
+  <meta name="fyelan-description" content="admin.pageDescription">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="FYElan Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          FYElan
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/account" class="btn btn-primary btn-sm" data-i18n="nav.login">Login</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="admin.eyebrow">ADMIN</span>
+          <h1 class="section-title" data-i18n="admin.title">Site overview</h1>
+          <p class="section-lead" data-i18n="admin.lead">Who signed in, what was built, and what failed.</p>
+        </div>
+
+        <!-- A guest or a non-admin sees this instead of a dead workspace. The API answers 401/403. -->
+        <section id="admin-gate" class="card admin-gate" hidden>
+          <h2 data-i18n="admin.gate.title">Admins only</h2>
+          <p data-i18n="admin.gate.lead">Sign in with an admin account to open this page.</p>
+          <a class="btn btn-primary" href="/account?next=%2Fadmin" data-i18n="admin.gate.cta">Go to sign in</a>
+        </section>
+
+        <section id="admin-workspace" hidden>
+          <div class="admin-cards" id="admin-cards"></div>
+          <p class="admin-runtime" id="admin-runtime" aria-live="polite"></p>
+
+          <div class="admin-columns">
+            <div class="card admin-panel">
+              <div class="admin-panel-head">
+                <h2 data-i18n="admin.users.heading">Users</h2>
+                <form id="admin-search" class="admin-search">
+                  <input id="admin-search-input" type="search" autocomplete="off" placeholder="Search name or email" data-i18n-attr="placeholder:admin.users.search">
+                  <button class="btn btn-outline btn-sm" type="submit" data-i18n="admin.users.find">Find</button>
+                </form>
+              </div>
+              <p class="admin-note" id="admin-users-status" aria-live="polite"></p>
+              <div class="admin-password" id="admin-password" hidden>
+                <p data-i18n="admin.users.passwordOnce">This password is shown once. Copy it now.</p>
+                <code id="admin-password-value"></code>
+              </div>
+              <div id="admin-users" class="admin-users"></div>
+            </div>
+
+            <div class="card admin-panel">
+              <h2 data-i18n="admin.errors.heading">Recent errors</h2>
+              <p class="admin-note" id="admin-errors-status" aria-live="polite"></p>
+              <ol id="admin-errors" class="admin-events"></ol>
+              <h2 data-i18n="admin.events.heading">Recent events</h2>
+              <p class="admin-note" id="admin-events-status" aria-live="polite"></p>
+              <ol id="admin-events" class="admin-events"></ol>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 FYElan (fyelan.com) &middot; Aijo Studio. Built with &eacute;lan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/aijo" data-i18n="nav.about">About Us</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/admin.js"></script>
+</body>
+</html>

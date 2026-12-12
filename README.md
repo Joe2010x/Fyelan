@@ -11,10 +11,12 @@ FYElan is the brand behind **PromptPlay** (the AI party-game platform); **Aijo S
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
 - `/account` (`account/index.html`) — Sign-up/sign-in and profile controls backed by Better Auth once Cloudflare bindings are configured.
 - `/account/studio` (`account/studio/index.html`) — the private **Game Studio**: a project list on the left, the design conversation in the middle, and Preview / Design / Code on the right. `/promptplay` redirects here.
+- `/g/` and `/g/<slug>` (`g/index.html`) — the public game pages: a community index and one playable page per public listing, with the author's name. Rendered from `/api/games`; a private listing is a 404.
+- `/admin` (`admin/index.html`) — the admin page (noindex, not linked from the public nav): site counts, the runtime's health, users with ban / unban / temporary password / delete, and the operational event log. The API is the boundary; a non-admin gets a 403.
 - `/styles/main.css` & `/scripts/main.js` — Design system, theme toggle, clipboard helpers, interactive preview switcher, and language control.
 - `/scripts/i18n.js` — Shared English, Swedish, Norwegian, and Simplified Chinese language selection and translation strings.
 - `/tests/i18n.test.js` — Node.js built-in tests for language selection, locale matching, translation application, and page controls.
-- `/docs` — internal engineering docs (not served publicly): `promptplay-platform.md` (design of the game platform) and `engineering-notes.md` (decisions, pitfalls, per-step acceptance checklists).
+- `/docs` — internal engineering docs (not served publicly): `promptplay-platform.md` (design of the game platform), `engineering-notes.md` (decisions, pitfalls, per-step acceptance checklists) and `roadmap-admin-games-modes.md` (the next three units: game publishing, the admin page, play modes).
 
 ## Game runtime (PromptPlay)
 

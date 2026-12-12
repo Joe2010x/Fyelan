@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Community games — FYElan (fyelan.com)</title>
+  <meta name="fyelan-title" content="g.index.title">
+  <meta name="description" content="Play a game designed and published by a PromptPlay player.">
+  <meta name="fyelan-description" content="g.description">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="FYElan Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          FYElan
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/account" class="btn btn-primary btn-sm" data-i18n="nav.login">Login</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <!-- Index head; the detail view hides it and shows `#game-detail-head` instead (the game's
+             own title and summary come from the public listing, so they are not translated). -->
+        <div class="section-header" id="game-index-head">
+          <span class="eyebrow" data-i18n="g.eyebrow">MADE WITH PROMPTPLAY</span>
+          <h1 class="section-title" data-i18n="g.index.heading">Community games</h1>
+          <p class="section-lead" data-i18n="g.index.lead">Games designed and published by players with PromptPlay.</p>
+        </div>
+
+        <div class="section-header" id="game-detail-head" hidden>
+          <span class="eyebrow" data-i18n="g.eyebrow">MADE WITH PROMPTPLAY</span>
+          <h1 class="section-title" id="game-detail-title"></h1>
+          <p class="game-detail-author" id="game-detail-author"></p>
+          <p class="section-lead" id="game-detail-summary"></p>
+        </div>
+
+        <div id="game-page-root" class="game-page-root"></div>
+        <p class="game-page-status" id="game-page-status" aria-live="polite"></p>
+        <p class="game-page-back"><a href="/g/" data-i18n="g.back">← All community games</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 FYElan (fyelan.com) &middot; Aijo Studio. Built with &eacute;lan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/aijo" data-i18n="nav.about">About Us</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/game-icons.js"></script>
+  <script src="/scripts/game-frame.js"></script>
+  <script src="/scripts/game-page.js"></script>
+</body>
+</html>

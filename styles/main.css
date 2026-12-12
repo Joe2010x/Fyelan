@@ -1792,6 +1792,57 @@ img {
   gap: 12px;
 }
 
+/* Unit A — the owner's games on the profile: one row per Studio project with its listing state. */
+.profile-games-owned {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.owned-game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.owned-game-icon {
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.owned-game-body {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.owned-game-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.owned-game-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted, #6b7280);
+  margin-top: 0.15rem;
+}
+
+.owned-game-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.community-see-all {
+  margin-top: 1.25rem;
+}
+
 .profile-games {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -2342,6 +2393,220 @@ img {
   color: var(--muted, #6b7280);
 }
 
+/* ── The admin page (`/admin/`) ────────────────────────────────────────────────────────────────── */
+.admin-gate {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
+.admin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+}
+
+.admin-card {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.9rem 1rem;
+}
+
+.admin-card-value {
+  font-family: var(--font-display, "Space Grotesk", sans-serif);
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.admin-card-label {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #6b7280);
+}
+
+.admin-runtime {
+  font-size: 0.85rem;
+  color: var(--muted, #6b7280);
+  margin: 0.75rem 0 0;
+}
+
+.admin-runtime[data-state="ok"] {
+  color: #0f766e;
+}
+
+.admin-runtime[data-state="down"] {
+  color: #b91c1c;
+}
+
+.admin-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+@media (max-width: 900px) {
+  .admin-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-panel {
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+.admin-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-search {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.admin-search input {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  min-width: 10rem;
+}
+
+.admin-note {
+  min-height: 1rem;
+  font-size: 0.8rem;
+  color: var(--muted, #6b7280);
+  margin: 0;
+}
+
+.admin-note[data-error="true"] {
+  color: #b91c1c;
+}
+
+.admin-password {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #fcd34d;
+  border-radius: 0.6rem;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.85rem;
+}
+
+.admin-password code {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-users {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.admin-user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+}
+
+.admin-user-main {
+  flex: 1 1 14rem;
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.admin-user-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.admin-user-meta {
+  font-size: 0.78rem;
+  color: var(--muted, #6b7280);
+}
+
+.admin-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.admin-events {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.admin-event {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.admin-event-main {
+  overflow-wrap: anywhere;
+}
+
+.admin-event-meta {
+  color: var(--muted, #6b7280);
+}
+
+/* ── The public game page (`/g/` and `/g/<slug>`) ────────────────────────────────────────────────
+   Cards reuse `.card.venture-card.game-card`; only the detail head and the status line are new. */
+.game-author {
+  font-size: 0.85rem;
+  color: var(--muted, #6b7280);
+  margin: 0.15rem 0 0.5rem;
+}
+
+.game-detail-author {
+  font-size: 0.95rem;
+  color: var(--muted, #6b7280);
+  margin: 0.25rem 0;
+}
+
+.game-page-root {
+  display: block;
+  margin-top: 1.25rem;
+}
+
+.game-page-status {
+  min-height: 1.25rem;
+  font-size: 0.85rem;
+  color: var(--muted, #6b7280);
+  margin: 0.5rem 0 0;
+}
+
+.game-page-back {
+  margin-top: 1rem;
+}
+
+.game-page-not-found {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
 /* The sandboxed game frame (D51): one global look, whether it sits in the old page's section or in
    the Studio's Preview pane. */
 .generated-frame {
@@ -2682,6 +2947,38 @@ img {
 }
 
 
+
+/* The publish panel (Unit A): inline, so the fake DOM can drive it and the canvas stays one column. */
+.publish-panel {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--bg-muted);
+}
+
+.publish-field {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.publish-field input,
+.publish-field select {
+  width: 100%;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.publish-actions {
+  display: flex;
+  gap: 0.5rem;
+}
 
 .publish-status {
   display: inline-block;

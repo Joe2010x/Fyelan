@@ -55,6 +55,21 @@
       </div>
     </section>
 
+    <!-- Community games (Unit A): public listings designed by players. The script hides nothing on
+         success but leaves the section hidden when the API is unavailable, so /play never breaks. -->
+    <section class="section" id="community" hidden>
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="play.community.eyebrow">PROMPTPLAY · COMMUNITY</span>
+          <h2 class="section-title" data-i18n="play.community.heading">Made with PromptPlay</h2>
+          <p class="section-lead" data-i18n="play.community.lead">Public games designed by players. Private games stay with their authors.</p>
+        </div>
+        <div class="cards-3" id="community-grid"></div>
+        <p class="profile-empty" id="community-empty" data-i18n="g.empty" hidden>No public games yet — be the first to publish one.</p>
+        <p class="community-see-all"><a class="btn btn-outline" href="/g/" data-i18n="play.community.seeAll">See all community games →</a></p>
+      </div>
+    </section>
+
     <!-- The design entry is hidden until the visitor is signed in (D14: guests only browse/play).
          A signed-in account is what a design — and its author/star level — attaches to. -->
     <section class="section" id="design" hidden>
@@ -96,6 +111,7 @@
        A test guards the generated file against the hand-authored one, so it cannot silently drift. -->
   <script src="/scripts/games/catalog.js"></script>
   <script src="/scripts/games/catalog.generated.js"></script>
+  <script src="/scripts/game-icons.js"></script>
   <script src="/scripts/play-hub.js"></script>
   <script src="/scripts/promptplay-entry.js"></script>
 </body>

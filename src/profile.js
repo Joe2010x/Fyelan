@@ -30,6 +30,8 @@ function publicUser(user) {
     createdAt: user.createdAt ?? null,
     avatar: user.avatar ?? null,
     bio: user.bio ?? null,
+    // Unit B: the caller's own role, so the profile can show the admin entry. It is their record.
+    role: user.role ?? "user",
   };
 }
 

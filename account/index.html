@@ -92,6 +92,27 @@
             </span>
           </a>
 
+          <!-- Unit B: only an admin sees this entry; the API is still the boundary. -->
+          <a class="card account-studio-card" href="/admin" id="admin-entry" hidden>
+            <span class="account-studio-mark" aria-hidden="true">🛠</span>
+            <span class="account-studio-copy">
+              <span class="eyebrow" data-i18n="account.admin.eyebrow">ADMIN</span>
+              <span class="account-studio-title" data-i18n="account.admin.heading">Site admin</span>
+              <span class="account-studio-lead" data-i18n="account.admin.lead">Users, sessions, games and errors.</span>
+              <span class="btn btn-outline btn-sm" data-i18n="account.admin.cta">Open the admin page →</span>
+            </span>
+          </a>
+
+          <!-- Unit A: every Studio project and its listing state (draft / private / public). The
+               content is rendered by scripts/account.js from /api/designs + /api/games/mine. -->
+          <div class="profile-block" id="profile-games-owned-block">
+            <div class="profile-stats-head">
+              <h3 data-i18n="account.gamesOwned.heading">Your games</h3>
+              <span class="profile-record-note" data-i18n="account.gamesOwned.lead">Everything in your studio, and who can see it.</span>
+            </div>
+            <div class="profile-games-owned" id="profile-games-owned"></div>
+          </div>
+
           <div class="profile-stats-head">
             <h3 data-i18n="account.stats.heading">Your record</h3>
             <span class="profile-record-note" data-i18n="account.record.note">Early access: results are reported by your browser.</span>
@@ -161,6 +182,7 @@
   <script src="/scripts/main.js"></script>
   <script src="/scripts/avatars.js"></script>
   <script src="/scripts/games/catalog.js"></script>
+  <script src="/scripts/game-icons.js"></script>
   <script src="/scripts/profile-client.js"></script>
   <script src="/scripts/account.js"></script>
 

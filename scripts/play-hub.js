@@ -57,4 +57,65 @@
   }
 
   grid.replaceChildren(...catalog.listGames().map(card));
+
+  // ── Community games (Unit A) ────────────────────────────────────────────────────────────────────
+  // Public listings rendered from /api/games. A failure leaves the section hidden; an empty answer
+  // shows one line, so the feature is discoverable before the first publish.
+  const community = document.getElementById("community");
+  const communityGrid = document.getElementById("community-grid");
+  const communityEmpty = document.getElementById("community-empty");
+
+  function communityCard(game) {
+    const article = document.createElement("article");
+    article.className = "card venture-card game-card";
+
+    const top = document.createElement("div");
+    top.className = "venture-top";
+    const icon = document.createElement("div");
+    icon.className = "venture-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = window.FyelanGameIcons ? window.FyelanGameIcons.glyph(game.icon) : "🎮";
+    top.append(icon, labelled("span", "status-pill status-emerald", "g.pill"));
+
+    const title = document.createElement("h3");
+    title.textContent = game.title || "";
+    const author = document.createElement("p");
+    author.className = "game-author";
+    author.textContent = t("g.author").replace("{name}", (game.author && game.author.name) || t("g.anonymous"));
+    const lead = document.createElement("p");
+    lead.textContent = game.summary || "";
+
+    const link = document.createElement("a");
+    link.className = "btn btn-accent";
+    link.href = `/g/${game.slug}`;
+    link.dataset.i18n = "g.play";
+    link.textContent = t("g.play");
+
+    article.append(top, title, author, lead, link);
+    return article;
+  }
+
+  async function loadCommunity() {
+    if (!community || !communityGrid) return;
+    try {
+      const response = await fetch("/api/games?limit=6", {
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) return;
+      const data = await response.json().catch(() => null);
+      const games = (data && data.games) || [];
+      community.hidden = false;
+      if (games.length === 0) {
+        if (communityEmpty) communityEmpty.hidden = false;
+        return;
+      }
+      if (communityEmpty) communityEmpty.hidden = true;
+      communityGrid.replaceChildren(...games.map(communityCard));
+    } catch {
+      // The community list is optional: a failure leaves the section hidden.
+    }
+  }
+
+  loadCommunity();
 })();

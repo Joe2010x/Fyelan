@@ -20,6 +20,9 @@
 
   const icons = { mastermind: "🔐", dino: "🦖", gomoku: "⚫" };
   let selectedAvatar = null;
+  const gameIcons = window.FyelanGameIcons;
+  const ownedEl = document.getElementById("profile-games-owned");
+  const adminEntry = document.getElementById("admin-entry");
 
   const t = (key) => (i18n ? i18n.translate(doc.documentElement.lang, key) : key);
 
@@ -72,6 +75,162 @@
 
   function formValues(form) {
     return Object.fromEntries(new FormData(form).entries());
+  }
+
+  /** A same-origin API call that never throws: `{ ok, status, body }` is the whole contract. */
+  async function apiRequest(path, method = "GET", payload) {
+    try {
+      const response = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        headers: payload === undefined
+          ? { accept: "application/json" }
+          : { accept: "application/json", "content-type": "application/json" },
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+      });
+      const body = response.status === 204 ? null : await response.json().catch(() => null);
+      return { ok: Boolean(response.ok), status: response.status, body };
+    } catch {
+      return { ok: false, status: 0, body: null };
+    }
+  }
+
+  function visibilityOf(listing) {
+    if (!listing) return { key: "account.gamesOwned.draft", className: "status-pill" };
+    if (listing.visibility === "public") return { key: "account.gamesOwned.public", className: "status-pill status-emerald" };
+    return { key: "account.gamesOwned.private", className: "status-pill status-indigo" };
+  }
+
+  /**
+   * Unit A: every Studio project beside its listing (a project with no listing is a draft), with the
+   * visibility actions. `/api/games/mine` carries `designId`, so a listing on an older build still
+   * finds its project; a listing without a project is shown on its own rather than dropped.
+   */
+  async function renderOwnedGames() {
+    if (!ownedEl) return;
+    const [designsResult, listingsResult] = await Promise.all([
+      apiRequest("/api/designs"),
+      apiRequest("/api/games/mine"),
+    ]);
+    if (!designsResult.ok && !listingsResult.ok) {
+      ownedEl.replaceChildren(labelled("p", "profile-empty", "account.gamesOwned.failed"));
+      return;
+    }
+    const designs = (designsResult.body && designsResult.body.designs) || [];
+    const listings = (listingsResult.body && listingsResult.body.games) || [];
+    const byDesign = new Map();
+    const orphans = [];
+    for (const listing of listings) {
+      if (listing.designId && designs.some((design) => design.id === listing.designId)) {
+        byDesign.set(listing.designId, listing);
+      } else {
+        orphans.push(listing);
+      }
+    }
+    const rows = designs
+      .map((design) => ({ design, listing: byDesign.get(design.id) || null }))
+      .concat(orphans.map((listing) => ({ design: null, listing })));
+    if (rows.length === 0) {
+      ownedEl.replaceChildren(labelled("p", "profile-empty", "account.gamesOwned.empty"));
+      return;
+    }
+    ownedEl.replaceChildren(...rows.map((row) => ownedGameRow(row.design, row.listing)));
+  }
+
+  function ownedGameRow(design, listing) {
+    const row = el("article", "owned-game");
+
+    const icon = el("span", "owned-game-icon", gameIcons ? gameIcons.glyph(listing && listing.icon ? listing.icon : design && design.mechanic) : "🎮");
+    icon.setAttribute("aria-hidden", "true");
+
+    const body = el("div", "owned-game-body");
+    body.append(el("div", "owned-game-title", (listing && listing.title) || (design && design.title) || t("studio.untitled")));
+
+    const state = visibilityOf(listing);
+    const meta = el("div", "owned-game-meta");
+    meta.append(labelled("span", state.className, state.key));
+    if (listing && listing.visibility === "private") {
+      meta.append(el("span", "", `· ${t("account.gamesOwned.onlyYou")}`));
+    }
+    if (listing && listing.visibility === "public") {
+      const link = el("a", "owned-game-link", `/g/${listing.slug}`);
+      link.href = listing.playUrl || `/g/${listing.slug}`;
+      meta.append(link);
+    }
+    body.append(meta);
+
+    const actions = el("div", "owned-game-actions");
+    if (design) {
+      const open = el("a", "btn btn-outline btn-sm", t("account.gamesOwned.open"));
+      open.href = `/account/studio?design=${encodeURIComponent(design.id)}`;
+      actions.append(open);
+    }
+    if (listing) {
+      const isPublic = listing.visibility === "public";
+      if (isPublic) {
+        const play = el("a", "btn btn-primary btn-sm", t("account.gamesOwned.play"));
+        play.href = listing.playUrl || `/g/${listing.slug}`;
+        actions.append(play);
+      }
+      const toggle = el("button", "btn btn-outline btn-sm", t(isPublic ? "account.gamesOwned.unpublish" : "account.gamesOwned.publish"));
+      toggle.type = "button";
+      toggle.addEventListener("click", () => setVisibility(listing, isPublic ? "private" : "public", toggle));
+      actions.append(toggle);
+      if (isPublic) {
+        const copy = el("button", "btn btn-outline btn-sm", t("account.gamesOwned.copy"));
+        copy.type = "button";
+        copy.addEventListener("click", () => copyLink(listing, copy));
+        actions.append(copy);
+        const remove = el("button", "btn btn-outline btn-sm btn-danger", t("account.gamesOwned.remove"));
+        remove.type = "button";
+        remove.addEventListener("click", () => unpublish(listing, remove));
+        actions.append(remove);
+      }
+    }
+
+    row.append(icon, body, actions);
+    return row;
+  }
+
+  async function setVisibility(listing, visibility, button) {
+    if (button) button.disabled = true;
+    const result = await apiRequest(`/api/games/${encodeURIComponent(listing.slug)}`, "PATCH", { visibility });
+    if (button) button.disabled = false;
+    if (!result.ok) {
+      showMessage(t("account.gamesOwned.failed"), true);
+      return;
+    }
+    await renderOwnedGames();
+  }
+
+  async function unpublish(listing, button) {
+    if (!button.dataset.armed) {
+      button.dataset.armed = "1";
+      button.textContent = t("account.gamesOwned.removeHint");
+      return;
+    }
+    button.disabled = true;
+    const result = await apiRequest(`/api/games/${encodeURIComponent(listing.slug)}`, "DELETE");
+    if (!result.ok) {
+      button.disabled = false;
+      showMessage(t("account.gamesOwned.failed"), true);
+      return;
+    }
+    await renderOwnedGames();
+  }
+
+  async function copyLink(listing, button) {
+    const url = `${window.location.origin}/g/${listing.slug}`;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(url);
+      } else {
+        window.prompt(t("account.gamesOwned.copy"), url);
+      }
+      button.textContent = t("account.gamesOwned.copied");
+    } catch {
+      showMessage(t("account.gamesOwned.failed"), true);
+    }
   }
 
   /** A relative return path from `?next=` (the Studio's gate sends one). Never an open redirect. */
@@ -149,6 +308,7 @@
     const avatar = avatarFor(user);
     paintAvatar(profileAvatar, avatar);
     renderAvatarPicker(avatar ? avatar.id : null);
+    if (adminEntry) adminEntry.hidden = user.role !== "admin";
 
     const nameDisplay = doc.getElementById("profile-name-display");
     if (nameDisplay) nameDisplay.textContent = user.name || "";
@@ -260,7 +420,7 @@
         return;
       }
       renderProfile(user);
-      const summary = await fetchSummary();
+      const [summary] = await Promise.all([fetchSummary(), renderOwnedGames()]);
       renderStats(summary);
       renderGames(summary);
       renderRecent(summary);

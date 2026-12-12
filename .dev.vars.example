@@ -16,3 +16,8 @@ PLAY_URL=http://localhost:8123
 # Reasoning is disabled by default so the model answers within the token budget. Set this to "on"
 # only if you want the slower reasoning mode (the gateway retries once if it runs out of budget).
 # EVROC_LLM_THINKING=off
+
+# Unit B: comma-separated admin emails. A matching account is promoted to role = 'admin' on its
+# first request (and on sign-in), so the better-auth admin endpoints accept it.
+# Production sets it with `npx wrangler secret put ADMIN_EMAILS`.
+# ADMIN_EMAILS=you@example.com

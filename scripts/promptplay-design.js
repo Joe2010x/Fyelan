@@ -32,7 +32,9 @@
   const codeview = win.FyelanPromptPlayCodeview;
   const knowledge = win.FyelanPromptPlayKnowledge;
   const i18n = win.FyelanI18n;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview) return;
+  // The one sandbox document (D51), shared with the public game page (`scripts/game-frame.js`).
+  const gameFrame = win.FyelanGameFrame;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview || !gameFrame) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -829,44 +831,10 @@
   }
 
   /**
-   * The sandboxed frame (D51): the only place a compiled engine runs. The frame has an opaque origin
-   * (`allow-scripts`, no same-origin), a CSP that forbids network/storage and allows only the inline
-   * runtime plus the Blob module, and the three elements the contract's `mount` expects. The page
-   * sends the source; the frame imports it and posts ready/error back. No generated code runs in the
-   * page origin.
+   * The sandboxed frame (D51) lives in `scripts/game-frame.js`, shared with the public game page:
+   * one srcdoc, one CSP. The Studio keeps its own postMessage glue because its play area also owns
+   * the publish panel and the preview status line.
    */
-  const FRAME_DOCUMENT = [
-    "<!doctype html><html><head><meta charset=\"utf-8\">",
-    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">",
-    "<style>html,body{margin:0;height:100%;font-family:system-ui,sans-serif;color:inherit;background:transparent}body{display:flex;flex-direction:column;gap:8px;padding:8px;box-sizing:border-box}#game-surface{flex:1;min-height:300px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:rgba(128,128,128,.06);overflow:auto}#game-score{font-weight:600;text-align:center}#game-restart{align-self:center;padding:.4rem .8rem;border:1px solid currentColor;border-radius:.5rem;background:transparent;color:inherit;cursor:pointer;font:inherit}</style>",
-    "</head><body>",
-    "<div id=\"game-surface\"></div><div id=\"game-score\"></div><button id=\"game-restart\" type=\"button\">Restart</button>",
-    "<script>",
-    "var handle = null; var url = null;",
-    "document.addEventListener('pointerdown', function () { try { window.focus(); } catch (error) {} });",
-    "function post(type, payload) { parent.postMessage(Object.assign({ type: type }, payload || {}), '*'); }",
-    "addEventListener('message', function (event) {",
-    "  if (event.source !== parent) return;",
-    "  var data = event.data || {};",
-    "  if (data.type === 'init') { init(data); }",
-    "  else if (data.type === 'restart') { try { if (handle && handle.restart) handle.restart(); } catch (error) { post('error', { message: String(error && error.message || error) }); } }",
-    "  else if (data.type === 'stop') { try { if (handle && handle.stop) handle.stop(); } catch (error) {} if (url) { URL.revokeObjectURL(url); url = null; } }",
-    "});",
-    "function init(data) {",
-    "  try {",
-    "    if (url) { URL.revokeObjectURL(url); url = null; }",
-    "    var restart = document.getElementById('game-restart');",
-    "    if (restart) restart.textContent = (data.labels && data.labels.restart) || 'Restart';",
-    "    url = URL.createObjectURL(new Blob([String(data.source || '')], { type: 'text/javascript' }));",
-    "    import(url).then(function (mod) {",
-    "      handle = mod.mount(document, window, data.labels || {}) || {};",
-    "      try { window.focus(); } catch (error) {}",
-    "      post('ready', { manifest: mod.manifest });",
-    "    }).catch(function (error) { post('error', { message: String(error && error.message || error) }); });",
-    "  } catch (error) { post('error', { message: String(error && error.message || error) }); }",
-    "}",
-    "</script></body></html>",
-  ].join("");
 
   function postToFrame(message) {
     const frame = playArea && doc.getElementById("generated-frame");
@@ -875,17 +843,7 @@
   }
 
   function playLabels() {
-    return {
-      tap: t("pp.play.tap"),
-      moves: t("pp.play.moves"),
-      solved: t("pp.play.solved"),
-      lines: t("pp.play.lines"),
-      over: t("pp.play.over"),
-      mistakes: t("pp.play.mistakes"),
-      sudokuSolved: t("pp.play.sudokuSolved"),
-      erase: t("pp.play.erase"),
-      restart: t("pp.play.restart"),
-    };
+    return gameFrame.labels(t);
   }
 
   function onFrameMessage(event) {
@@ -921,7 +879,7 @@
     frame.className = "generated-frame";
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("title", t("pp.play.heading"));
-    frame.setAttribute("srcdoc", FRAME_DOCUMENT);
+    frame.setAttribute("srcdoc", gameFrame.DOCUMENT);
     frame.addEventListener("load", () => {
       postToFrame({ type: "init", source: codeSource ? codeSource.source : "", labels: playLabels() });
     });
@@ -940,18 +898,19 @@
     edit.addEventListener("click", () => backToEdit());
 
     const publish = doc.createElement("button");
-    publish.id = "publish-build";
+    publish.id = "publish-game";
     publish.className = "btn btn-outline btn-sm";
     publish.setAttribute("type", "button");
     publish.textContent = t("pp.publish");
     publish.title = t("pp.publishHint");
-    publish.addEventListener("click", () => publishBuild(publish));
+    publish.addEventListener("click", openPublishPanel);
     const publishStatus = doc.createElement("span");
     publishStatus.id = "publish-status";
     publishStatus.className = "publish-status";
     publishStatus.setAttribute("aria-live", "polite");
+    const publishPanel = buildPublishPanel();
 
-    container.append(heading, hint, frame, status, publish, edit, publishStatus);
+    container.append(heading, hint, frame, status, publishPanel, publish, edit, publishStatus);
     section.append(container);
     // The Studio mounts the game in the canvas's Preview pane (D54); an older page keeps the section
     // under <main>. Either way `#generated-play` stays the one thing the tests can find.
@@ -1346,46 +1305,139 @@
   }
 
   /**
-   * Publish the current design (D48): build it (the server stores the emitted engine + a test
-   * report), require the report to pass, then publish an immutable artifact another client can
-   * read and fork. Every outcome is the server's word — the page never upgrades "built" to "tested".
+   * The publish panel (Unit A): a listing is what a player can see — name, one line and
+   * public/private — created from the compiled build id. It is inline rather than a modal so the
+   * fake DOM can drive it, and it defaults to private: publishing to everyone is a deliberate act.
    */
-  async function publishBuild(button) {
+  function buildPublishPanel() {
+    const panel = doc.createElement("div");
+    panel.id = "publish-panel";
+    panel.className = "publish-panel";
+    panel.hidden = true;
+
+    const nameLabel = doc.createElement("label");
+    nameLabel.className = "publish-field";
+    const nameText = doc.createElement("span");
+    nameText.textContent = t("pp.publish.name");
+    const nameInput = doc.createElement("input");
+    nameInput.id = "publish-title";
+    nameInput.setAttribute("type", "text");
+    nameInput.setAttribute("maxlength", "120");
+    nameLabel.append(nameText, nameInput);
+
+    const summaryLabel = doc.createElement("label");
+    summaryLabel.className = "publish-field";
+    const summaryText = doc.createElement("span");
+    summaryText.textContent = t("pp.publish.summary");
+    const summaryInput = doc.createElement("input");
+    summaryInput.id = "publish-summary";
+    summaryInput.setAttribute("type", "text");
+    summaryInput.setAttribute("maxlength", "280");
+    summaryLabel.append(summaryText, summaryInput);
+
+    const visibilityLabel = doc.createElement("label");
+    visibilityLabel.className = "publish-field";
+    const visibilityText = doc.createElement("span");
+    visibilityText.textContent = t("pp.publish.visibility");
+    const visibility = doc.createElement("select");
+    visibility.id = "publish-visibility";
+    const privateOption = doc.createElement("option");
+    privateOption.value = "private";
+    privateOption.textContent = t("pp.publish.private");
+    const publicOption = doc.createElement("option");
+    publicOption.value = "public";
+    publicOption.textContent = t("pp.publish.public");
+    visibility.append(privateOption, publicOption);
+    // A select shows its first option in a browser but not in a minimal fake DOM, so the safe
+    // default is set explicitly — private, always.
+    visibility.value = "private";
+    visibilityLabel.append(visibilityText, visibility);
+
+    const actions = doc.createElement("div");
+    actions.className = "publish-actions";
+    const submit = doc.createElement("button");
+    submit.id = "publish-submit";
+    submit.className = "btn btn-accent btn-sm";
+    submit.setAttribute("type", "button");
+    submit.textContent = t("pp.publish.submit");
+    submit.addEventListener("click", () => publishListing(submit));
+    const cancel = doc.createElement("button");
+    cancel.id = "publish-cancel";
+    cancel.className = "btn btn-outline btn-sm";
+    cancel.setAttribute("type", "button");
+    cancel.textContent = t("pp.publish.cancel");
+    cancel.addEventListener("click", () => {
+      panel.hidden = true;
+    });
+    actions.append(submit, cancel);
+
+    panel.append(nameLabel, summaryLabel, visibilityLabel, actions);
+    return panel;
+  }
+
+  /** Open the panel with the design's own name and one-line summary as the starting values. */
+  function openPublishPanel() {
+    const panel = doc.getElementById("publish-panel");
+    if (!panel) return;
+    const nameInput = doc.getElementById("publish-title");
+    if (nameInput && nameInput.value === "") {
+      nameInput.value = projectTitleValue || (session.spec && session.spec.meta && session.spec.meta.name) || "";
+    }
+    const summaryInput = doc.getElementById("publish-summary");
+    if (summaryInput && summaryInput.value === "") {
+      summaryInput.value = (session.spec && session.spec.meta && session.spec.meta.summary) || "";
+    }
+    panel.hidden = false;
+  }
+
+  /**
+   * Publish the compiled build as a listing (Unit A): the server checks that the build is the
+   * caller's and `tested`, freezes an artifact when the listing is public, and returns the slug.
+   * Every outcome is the server's word — the page never upgrades "built" to "published".
+   */
+  async function publishListing(button) {
     if (busy) return;
-    busy = true;
-    if (button) button.disabled = true;
-    renderRoadmap();
+    const buildId = codeSource && codeSource.buildId;
     const status = doc.getElementById("publish-status");
-    if (status) status.textContent = t("pp.publish.working");
-    try {
-      const buildId = codeSource && codeSource.buildId;
-      if (!buildId) {
-        if (status) status.textContent = "";
-        sayKey("pp.publish.failed");
-        return;
-      }
-      const published = await postJson("/api/artifacts", { buildId });
-      if (!published.ok || !published.artifactId) {
-        if (status) status.textContent = "";
-        if (published.httpStatus === 401) sayKey("pp.publish.signIn");
-        else sayKey("pp.publish.failed");
-        return;
-      }
-      const short = published.artifactId.slice(0, 12);
-      if (status) status.textContent = `${t("pp.publish.doneShort")} ${short}`;
-      sayKey("pp.publish.done", { id: short });
-      trace("publish", {
-        buildId,
-        artifactId: published.artifactId,
-        report: codeSource.report,
-      });
-    } catch {
+    if (!buildId) {
       if (status) status.textContent = "";
       sayKey("pp.publish.failed");
+      return;
+    }
+    const nameInput = doc.getElementById("publish-title");
+    const summaryInput = doc.getElementById("publish-summary");
+    const visibilityInput = doc.getElementById("publish-visibility");
+    const title = nameInput ? String(nameInput.value || "").trim() : "";
+    const summary = summaryInput ? String(summaryInput.value || "").trim() : "";
+
+    busy = true;
+    if (button) button.disabled = true;
+    if (status) status.textContent = t("pp.publish.working");
+    try {
+      const result = await postJson("/api/games", {
+        buildId,
+        title: title || undefined,
+        summary: summary || undefined,
+        visibility: visibilityInput ? visibilityInput.value : "private",
+      });
+      if (!result.ok || !result.game) {
+        if (status) status.textContent = result.httpStatus === 401 ? t("pp.publish.signIn") : t("pp.publish.failed");
+        sayKey(result.httpStatus === 401 ? "pp.publish.signIn" : "pp.publish.failed");
+        return;
+      }
+      const panel = doc.getElementById("publish-panel");
+      if (panel) panel.hidden = true;
+      if (result.game.visibility === "public") {
+        if (status) status.textContent = `${t("pp.publish.live")} /g/${result.game.slug}`;
+        sayKey("pp.publish.done", { id: result.game.slug });
+      } else {
+        if (status) status.textContent = t("pp.publish.savedPrivate");
+        sayKey("pp.publish.savedPrivate");
+      }
+      trace("publish-game", { buildId, slug: result.game.slug, visibility: result.game.visibility });
     } finally {
       busy = false;
       if (button) button.disabled = false;
-      renderRoadmap();
     }
   }
 

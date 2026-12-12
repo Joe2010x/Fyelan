@@ -349,6 +349,9 @@ function boot({
       }
       if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
       if (String(url) === "/api/artifacts") return respond(artifactStatus, artifactBody);
+      if (String(url) === "/api/games") {
+        return respond(200, { game: { slug: "my-game", visibility: "private", title: "My Game" } });
+      }
       return respond(404, {});
     },
   };
@@ -379,6 +382,7 @@ function boot({
   context.FyelanPromptPlayLlm = llm;
   context.FyelanPromptPlayGenerate = generate;
   context.FyelanPromptPlayCodeview = codeview;
+  context.FyelanGameFrame = require("../scripts/game-frame.js");
   context.FyelanI18n = i18n;
 
   vm.createContext(context);
@@ -813,7 +817,7 @@ test("a note on a line is saved with the draft and exported in the review report
   assert.match(refinedFrame.messages[0].source, /refined/, "the frame receives the revised source");
 });
 
-test("publishing publishes the compiled build id, not a second build", async () => {
+test("publishing creates a listing for the compiled build, not a second build", async () => {
   const page = boot();
   await flush();
   page.byId.get("user-input").value = "做一个华容道";
@@ -821,20 +825,23 @@ test("publishing publishes the compiled build id, not a second build", async () 
   await flush();
   await confirmTwice(page);
 
-  const publish = page.dom.getElementById("publish-build");
+  const publish = page.dom.getElementById("publish-game");
   assert.ok(publish, "the play area offers a publish action");
   publish.click();
+  assert.equal(page.dom.getElementById("publish-panel").hidden, false, "the panel opens");
+
+  page.dom.getElementById("publish-title").value = "My Slide Puzzle";
+  page.dom.getElementById("publish-submit").click();
   await flush();
 
   assert.equal(page.calls.some((call) => call.url === "/api/builds"), false, "the compiled build is reused");
-  const artifact = page.calls.find((call) => call.url === "/api/artifacts");
-  assert.ok(artifact, "the compiled build is published");
-  assert.equal(JSON.parse(artifact.init.body).buildId, "c".repeat(64));
-  assert.ok(
-    chatTexts(page).some((text) => /Published as aaaaaaaaaaaa/.test(text)),
-    chatTexts(page).join(" | "),
-  );
-  assert.match(page.dom.getElementById("publish-status").textContent, /Published/);
+  const listing = page.calls.find((call) => call.url === "/api/games");
+  assert.ok(listing, "the compiled build is published as a listing");
+  const sent = JSON.parse(listing.init.body);
+  assert.equal(sent.buildId, "c".repeat(64));
+  assert.equal(sent.title, "My Slide Puzzle");
+  assert.equal(sent.visibility, "private", "private is the default");
+  assert.match(page.dom.getElementById("publish-status").textContent, /privately/i);
 });
 
 test("a failed compile is not published, and a guest is told to sign in", async () => {
@@ -848,7 +855,7 @@ test("a failed compile is not published, and a guest is told to sign in", async 
   await flush();
   await confirmTwice(failed);
   assert.equal(Boolean(findById(failed.main, "generated-play")), false);
-  assert.equal(failed.calls.some((call) => call.url === "/api/artifacts"), false, "nothing is published");
+  assert.equal(failed.calls.some((call) => call.url === "/api/games"), false, "nothing is published");
 
   const guest = boot({ compileStatus: 401, compileBody: { error: "unauthenticated" } });
   await flush();
