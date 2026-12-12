@@ -12,10 +12,11 @@ a second opinion.
 
 ## 0. Starting a new task
 
-The project is complete and deployed through **M1-3**; the next unit of work is **M1-4** (§7).
+The site code is deployed through **Unit B**; the next runtime unit is **M1-5** (§7) — **M1-4** is
+built and tested (568) but not yet in the deployed image, so its image rebuild is the first step.
 The product-level sequence after the Studio — game publishing (private/public), the admin page, and
-play modes — is `docs/roadmap-admin-games-modes.md`; its M0 (operational events + admin columns) is
-built (522 tests), the next product unit is **A**, and M1-4/M1-5 stay the prerequisites for modes.
+play modes — is `docs/roadmap-admin-games-modes.md`; its M0/A/B are built and deployed, the next
+product unit is **C**, and M1-4's image deploy + M1-5 stay the prerequisites for modes.
 Run this first:
 
 ```bash
@@ -85,6 +86,8 @@ Rules of engagement:
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
+| M1-4 — room abuse guards (`MAX_ROOMS` 503 + `/healthz maxRooms`; 5 rooms / 10 min per address → 429) | **ready (tests green, 568)** | `game/guards.js`, `game/server.js`, `tests/room-guards.test.js`, `docker/compose.yaml` (§7; image deploy pending) |
+
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
 | Gomoku — browser solo (rule-based AI, end-anytime, scoreboard) + turn-based room game | **ready (tests green)** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku`, `scripts/scoreboard.js` (D20) |
 | PromptPlay Phase A — design (contract, 16 deterministic validators, spark loop, `/play` login-gated entry) | **ready (tests green)** | `git log -- promptplay/`, `tests/promptplay-*.test.js`, `scripts/promptplay-design.js` (D15–D17) |
@@ -717,33 +720,33 @@ and D5 (tier-3 code never runs in-process).
 | docs | touch §2 here and §12 of the design doc in the same commit as the step |
 | secrets | `.dev.vars` never leaves the machine; no key in browser code; no key in a container env |
 
-## 7. Next action — M1-4: abuse guards on a public link
+## 7. Next action — M1-5: identity
 
-M1-3 is done (§5): the room board is served and rendered. The next risk is the one the deployment
-has right now: `POST /rooms` is unlimited and unauthenticated, so a single loop of `curl` can create
-rooms until the 2 GB VM swaps. Half a day, no design work, and it is the same class of outage as
-P29.
+**M1-4 (abuse guards) is built** — `game/guards.js` + `game/server.js`, tests green (568). `POST /rooms`
+is no longer free: `MAX_ROOMS` answers `503 { error: "room_capacity" }` and `/healthz` reports
+`maxRooms`, while a per-address sliding window (5 rooms / 10 min) answers `429 { error: "rate_limited" }`
+with `retry-after`. `X-Forwarded-For` is only read behind `TRUST_PROXY=1` (a spoofed header cannot
+invent an identity); `docker/compose.yaml` sets it and accepts `MAX_ROOMS`. The guards are **not yet in
+the deployed image**: CI rebuilds it on push, then `scripts/vm.sh` deploys.
 
-### Build
+### M1-4 acceptance
 
-1. **`MAX_ROOMS`** (default 200). `POST /rooms` answers `503 { error: "room_capacity" }` instead of
-   creating a room; `/healthz` reports `rooms` and `maxRooms` so the ceiling is visible from outside.
-2. **Per-IP creation limit.** Caddy forwards the client address in `X-Forwarded-For`; a sliding
-   window (5 rooms / 10 min / IP is plenty) answers `429`. Only trust the header when
-   `TRUST_PROXY=1` — otherwise every request looks like the proxy's own address.
-3. **Refuse at the route, not later.** Do not grow the map and hope; no new dependency.
-4. **Tests**: the cap answers `503` and creates nothing; the limiter lets the sixth room through once
-   the window has passed; a spoofed `X-Forwarded-For` cannot escape the limiter when the proxy is not
-   trusted; `npm test` green.
-5. **Docs**: §2 and §5 here, plus a row in `promptplay-platform.md` §10 (security checklist).
+- [x] with `MAX_ROOMS=200`, the 201st `POST /rooms` is `503`, and `/healthz` still answers `ok`
+- [x] six rooms from one address inside the window: the sixth is `429`; the window reopens afterwards
+- [x] with `TRUST_PROXY` unset the limiter counts the socket address, so it works locally too
+- [x] `npm test` green (568): `tests/room-guards.test.js` plus four HTTP guard cases
+- [ ] the rebuilt image on `play.fyelan.com` reports `maxRooms` and refuses a flood (CI + deploy)
 
-### Acceptance
+### M1-5 — identity (½ day)
 
-- [ ] with `MAX_ROOMS=200`, the 201st `POST /rooms` is `503`, and `/healthz` still answers `ok`
-- [ ] six rooms from one address inside the window: the sixth is `429`, and playing in the rooms
-      already owned still works
-- [ ] with `TRUST_PROXY` unset the limiter counts the socket address, so it works locally too
-- [ ] `npm test` green, CI green, deployed to `play.fyelan.com` and flooded from the Mac to prove it
+The runtime verifies a Better Auth session through `SESSION_VERIFY_URL` (D2), so
+`match_players.user_id` starts filling and wins aggregate per account instead of per room. Without it
+a global leaderboard — and the 1v1 mode in Unit C — has nothing to attribute a result to. The column
+already exists; the contract is in `promptplay-platform.md` §3.
+
+Acceptance: a signed-in player's `match_players.user_id` is their account id and a guest's stays
+`NULL`; a wrong/expired cookie is a 401 from the verify call and the player joins as a guest; the
+existing presence and reconnect tests stay green; `npm test` green.
 
 ### Then, in order
 

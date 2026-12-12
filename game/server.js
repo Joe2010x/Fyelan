@@ -19,6 +19,7 @@ const registry = require("./registry.js");
 const room = require("./room.js");
 const { createStore } = require("./store.js");
 const { createRng } = require("./rng.js");
+const guards = require("./guards.js");
 
 /** A client frame larger than this is refused by the protocol layer. */
 const MAX_FRAME_BYTES = 2048;
@@ -133,6 +134,10 @@ function createGameServer({
   now = () => Date.now(),
   rng = createRng(Date.now()),
   store = null,
+  maxRooms = guards.DEFAULT_MAX_ROOMS,
+  createLimit = guards.DEFAULT_CREATE_LIMIT,
+  createWindowMs = guards.DEFAULT_CREATE_WINDOW_MS,
+  trustProxy = false,
 } = {}) {
   const catalogue = games ?? registry.loadCatalogue().games;
   const rooms = new Map();
@@ -140,12 +145,16 @@ function createGameServer({
   const lastSaved = new Map();
   let connectionSeq = 0;
   const startedAt = now();
+  const createLimiter = guards.createWindowLimiter({ limit: createLimit, windowMs: createWindowMs });
 
   function gameById(gameId) {
     return catalogue.find((game) => game.manifest.id === gameId) ?? null;
   }
 
   function newRoom(gameId = "mastermind") {
+    if (rooms.size >= maxRooms) {
+      return { error: { code: "room_capacity", message: `the runtime holds ${maxRooms} rooms already` } };
+    }
     const game = gameById(gameId);
     if (!game) return { error: { code: "unknown_game", message: `no game called ${gameId}` } };
 
@@ -433,7 +442,7 @@ function createGameServer({
       return json(
         res,
         200,
-        { ok: true, rooms: rooms.size, connections: connections.size, uptimeMs: now() - startedAt },
+        { ok: true, rooms: rooms.size, maxRooms, connections: connections.size, uptimeMs: now() - startedAt },
         cors,
       );
     }
@@ -446,8 +455,27 @@ function createGameServer({
       } catch {
         return json(res, 400, { error: "body must be JSON" }, cors);
       }
+
+      // M1-4: the hard ceiling first (cheap), then the per-address window. A refused creation never
+      // consumes the caller's budget, so hitting the ceiling cannot lock anyone out afterwards.
+      if (rooms.size >= maxRooms) {
+        return json(res, 503, { error: "room_capacity", maxRooms }, cors);
+      }
+      const verdict = createLimiter.check(guards.clientAddress(req, { trustProxy }), now());
+      if (!verdict.ok) {
+        return json(
+          res,
+          429,
+          { error: "rate_limited", retryAfterMs: verdict.retryAfterMs },
+          { ...cors, "retry-after": String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))) },
+        );
+      }
+
       const created = newRoom(body.gameId);
-      if (created.error) return json(res, 400, created.error, cors);
+      if (created.error) {
+        const status = created.error.code === "room_capacity" ? 503 : 400;
+        return json(res, status, created.error, cors);
+      }
       return json(res, 201, { code: created.code }, cors);
     }
 
@@ -619,7 +647,13 @@ if (require.main === module) {
   // No DATABASE_URL means play-only: rooms live in memory and vanish on restart. That is what the
   // container smoke test in CI uses, and what a plain `npm run game` gets.
   const store = process.env.DATABASE_URL ? createStore() : null;
-  const server = createGameServer({ games, store });
+  // M1-4 limits. Caddy is the only entry point, so it sets X-Forwarded-For; TRUST_PROXY=1 tells the
+  // limiter to believe it. Local `npm run game` has no proxy, so the socket address is the key.
+  const maxRooms = guards.readNonNegativeInt(process.env.MAX_ROOMS, guards.DEFAULT_MAX_ROOMS);
+  const createLimit = guards.readNonNegativeInt(process.env.ROOM_CREATE_LIMIT, guards.DEFAULT_CREATE_LIMIT);
+  const createWindowMs = guards.readNonNegativeInt(process.env.ROOM_CREATE_WINDOW_MS, guards.DEFAULT_CREATE_WINDOW_MS);
+  const trustProxy = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY === "true";
+  const server = createGameServer({ games, store, maxRooms, createLimit, createWindowMs, trustProxy });
   // Local default is 8123 — the port `.dev.vars` advertises as PLAY_URL — so `npm run game` and the
   // page agree out of the box. The container sets PORT=8080, which overrides this.
   server.listen(Number(process.env.PORT ?? 8123)).then(({ port, restored }) => {
@@ -627,6 +661,9 @@ if (require.main === module) {
     console.log(`games: ${games.map((game) => game.manifest.id).join(", ") || "none"}`);
     if (store) console.log(`persistence: ${store.path} (${restored} room(s) restored)`);
     else console.log("persistence: off (set DATABASE_URL to keep rooms across restarts)");
+    console.log(
+      `limits: maxRooms=${maxRooms} create=${createLimit}/${Math.round(createWindowMs / 1000)}s per ${trustProxy ? "forwarded" : "socket"} address`,
+    );
     console.log("POST /rooms to create a room, then connect a WebSocket to /r/<code>");
   });
 }

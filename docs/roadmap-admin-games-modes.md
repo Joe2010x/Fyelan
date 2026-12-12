@@ -382,8 +382,9 @@ the panel closes.
 
 ### 6.1 Prerequisites — do not start before these
 
-1. **M1-4 (abuse guards)** — `POST /rooms` is unlimited and unauthenticated today; a matchmaking
-   queue makes that cheaper to abuse.
+1. **M1-4 (abuse guards)** — **built** (`game/guards.js`: `MAX_ROOMS` + a per-address window; tests
+   green). The deployed image still needs a rebuild and redeploy before matchmaking multiplies room
+   creation.
 2. **M1-5 (identity)** — `SESSION_VERIFY_URL` and `match_players.user_id` (the column exists and is
    always `NULL`). Without it a "1v1 against a person" cannot be attributed to an account.
 3. **Unit A** — public listings are the games people will want to play together; modes apply to

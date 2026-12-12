@@ -94,6 +94,15 @@ async function newRoomCode(url) {
   return (await response.json()).code;
 }
 
+/** The raw creation response, for the guard tests that assert a refusal. */
+function postRoom(url, headers = {}) {
+  return fetch(`${url}/rooms`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: "{}",
+  });
+}
+
 async function joined(t, wsUrl, code, name) {
   const player = client(`${wsUrl}/r/${code}`);
   await player.next("ready");
@@ -555,5 +564,54 @@ test("a normal room still works after a hostile request", async (t) => {
       message.snapshot.match.players.some((player) => player.id === ann.playerId && player.attempts.length === 1),
   );
   assert.ok(state.snapshot.match);
+});
+
+test("the room ceiling answers 503 and creates nothing", async (t) => {
+  const { url, server } = await start(t, { maxRooms: 2 });
+
+  assert.equal((await postRoom(url)).status, 201);
+  assert.equal((await postRoom(url)).status, 201);
+
+  const refused = await postRoom(url);
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), { error: "room_capacity", maxRooms: 2 });
+
+  assert.equal(server.rooms.size, 2, "a refused creation allocates nothing");
+  const health = await (await fetch(`${url}/healthz`)).json();
+  assert.equal(health.rooms, 2);
+  assert.equal(health.maxRooms, 2, "the ceiling is visible from outside");
+});
+
+test("one address cannot create rooms past its window, and the window reopens", async (t) => {
+  let clock = 1_000_000;
+  const { url } = await start(t, { createLimit: 2, createWindowMs: 1000, now: () => clock });
+
+  assert.equal((await postRoom(url)).status, 201);
+  assert.equal((await postRoom(url)).status, 201);
+
+  const refused = await postRoom(url);
+  assert.equal(refused.status, 429);
+  const body = await refused.json();
+  assert.equal(body.error, "rate_limited");
+  assert.ok(body.retryAfterMs > 0);
+  assert.ok(Number(refused.headers.get("retry-after")) >= 1);
+
+  clock += 1001;
+  assert.equal((await postRoom(url)).status, 201, "after the window the address may create again");
+});
+
+test("a spoofed X-Forwarded-For cannot escape the limiter without a trusted proxy", async (t) => {
+  const { url } = await start(t, { createLimit: 1, createWindowMs: 60_000 });
+
+  assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.7" })).status, 201);
+  assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.8" })).status, 429);
+});
+
+test("behind a trusted proxy the forwarded address is the key", async (t) => {
+  const { url } = await start(t, { createLimit: 1, createWindowMs: 60_000, trustProxy: true });
+
+  assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.7" })).status, 201);
+  assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.8" })).status, 201);
+  assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.7, 10.0.0.1" })).status, 429);
 });
 

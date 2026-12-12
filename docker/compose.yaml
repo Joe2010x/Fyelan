@@ -37,6 +37,11 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in docker/.env}
       # Rooms and finished matches live here, so a restart (or a redeploy) no longer empties them.
       DATABASE_URL: file:/data/fyelan.db
+      # M1-4: a hard ceiling on live rooms and a per-address creation window. Caddy is the only
+      # entry point and sets X-Forwarded-For, so TRUST_PROXY=1 makes the limiter key on the client
+      # address instead of the proxy's. Cap the profile with `MAX_ROOMS=50` in docker/.env.
+      MAX_ROOMS: ${MAX_ROOMS:-200}
+      TRUST_PROXY: "1"
     # The only writable path: the root filesystem stays read-only.
     volumes:
       - fyelan-data:/data
