@@ -1,12 +1,12 @@
-# Forever Young (`fyelan.com`)
+# FYElan (`fyelan.com`)
 
-Forever Young studio website, upcoming AI product showcase, and personal homepage (`/joe`).
+FYElan is the brand behind **PromptPlay** (the AI party-game platform); **Aijo Studio** is the studio behind it. This site serves the landing page, the studio page (`/aijo`), the game room, the account, and the personal homepage (`/joe`).
 
 ## Structure
 
-- `/` (`index.html`) — Landing page with a short studio intro and the roadmap for the two upcoming ventures (**PromptPlay** → `/r`; **AnimaGift** → `/create`). Contact and utility links live in the footer.
-- `/about` (`about/index.html`) — Lightweight studio page: what "Forever Young" and élan mean, plus the founder.
-- `/create` (`create/index.html`) — Placeholder for the AnimaGift creator (`create.fyelan.com`); content lands later.
+- `/` (`index.html`) — Landing page: the PromptPlay hero and the single PromptPlay platform card. The header carries the brand and a **Login** button; the footer links to `/aijo`.
+- `/aijo` (`aijo/index.html`) — **Aijo Studio**: what the studio is, the three project ideas (PromptPlay, AnimaGift, an AI meeting-note app), and the founder. This is the old "About Us" page, now consolidated here.
+- `/about` and `/create` — redirect to `/aijo` (kept so old links keep working).
 - `/joe` (`joe/index.html`) — Personal homepage and printable resume for **Dongping Joe Sun**.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
 - `/account` (`account/index.html`) — Sign-up/sign-in and profile controls backed by Better Auth once Cloudflare bindings are configured.

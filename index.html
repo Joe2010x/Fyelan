@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Forever Young (fyelan.com) — Playful AI Games &amp; Living Digital Gifts</title>
+  <title>FYElan (fyelan.com) — PromptPlay: prompt a game, launch it, and play it with friends</title>
   <meta name="fyelan-title" content="home.title">
-  <meta name="description" content="Forever Young (fyelan.com) is an independent software studio building AI-generated multiplayer party games and interactive 2D/3D character gifts.">
+  <meta name="description" content="FYElan is the brand behind PromptPlay — tell an AI what you want to play and it builds the game, launches it in an isolated sandbox, and hands you a room link to play with friends or remix others' games.">
   <meta name="fyelan-description" content="home.description">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +15,7 @@
 <body>
   <header class="site-header">
     <div class="container nav-inner">
-      <a href="/" class="brand" aria-label="Forever Young Home">
+      <a href="/" class="brand" aria-label="FYElan Home">
         <span class="brand-mark" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v18" />
@@ -24,16 +24,10 @@
           </svg>
         </span>
         <span>
-          Forever Young
+          FYElan
           <span class="brand-sub">fyelan.com</span>
         </span>
       </a>
-
-      <nav class="nav-links" id="nav-links" aria-label="Primary Navigation">
-        <a href="/about" data-i18n="nav.about">About Us</a>
-        <a href="/play" data-i18n="nav.play">Play</a>
-        <a href="/create" data-i18n="nav.create">Create</a>
-      </nav>
 
       <div class="nav-actions">
         <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
@@ -43,8 +37,7 @@
           <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
         </div>
         <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
-        <a href="/joe" class="btn btn-primary btn-sm">fyelan.com/joe</a>
-        <button type="button" class="icon-btn mobile-toggle" id="mobile-menu-toggle" aria-label="Toggle navigation menu">☰</button>
+        <a href="/account" class="btn btn-primary btn-sm" data-i18n="nav.login">Login</a>
       </div>
     </div>
   </header>
@@ -55,17 +48,17 @@
       <div class="container">
         <span class="eyebrow">
           <span class="eyebrow-dot"></span>
-          FOREVER YOUNG &middot; FYELAN.COM
+          FYELAN &middot; PROMPTPLAY
         </span>
         <h1 data-i18n="home.hero.title" data-i18n-html>
-          Software built with <span class="hero-highlight">élan</span> — games, characters &amp; shared joy.
+          Prompt a game, <span class="hero-highlight">play</span> it, and share the room.
         </h1>
         <p>
-          <span data-i18n="home.hero.description">Forever Young is an independent software studio crafting playful AI-native experiences: instant custom multiplayer party games and living 2D/3D digital companions you can turn into songs, stories, and gifts.</span>
+          <span data-i18n="home.hero.description">PromptPlay is the game platform from FYElan. Describe what you want to play — from Gomoku, Go, and Sudoku to arcade hits or social-deduction party games — and it generates the rules, launches an isolated sandbox in one click, and gives you a room link to play together or remix shared games.</span>
         </p>
         <div class="hero-actions">
           <a href="#ventures" class="btn btn-accent" data-i18n="home.hero.explore">Explore Upcoming Ventures</a>
-          <a href="/about" class="btn btn-outline" data-i18n="home.hero.about">About the studio</a>
+          <a href="/aijo" class="btn btn-outline" data-i18n="home.hero.about">About Aijo Studio</a>
         </div>
       </div>
     </section>
@@ -74,15 +67,15 @@
     <section class="section" id="ventures">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow" data-i18n="home.roadmap.label">UPCOMING VENTURES · ROADMAP</span>
-          <h2 class="section-title" data-i18n="home.ventures.title">Two creative platforms currently in the works</h2>
+          <span class="eyebrow" data-i18n="home.roadmap.label">PROMPTPLAY · IN THE WORKS</span>
+          <h2 class="section-title" data-i18n="home.ventures.title">PromptPlay — the AI party-game platform</h2>
           <p class="section-lead" data-i18n="home.ventures.lead">
-            Both projects share one mission: lower the barrier between imagination and playable, shareable software—without losing engineering rigor.
+            One mission: lower the barrier between an idea and a playable, shareable game — without losing engineering rigor.
           </p>
         </div>
 
-        <div class="cards-2">
-          <!-- Venture 1 -->
+        <div class="cards-1">
+          <!-- PromptPlay -->
           <article class="card venture-card">
             <div class="venture-top">
               <div class="venture-icon" aria-hidden="true">🎮</div>
@@ -105,30 +98,6 @@
             </div>
             <a href="/play" class="btn btn-accent" data-i18n="home.roadmap.play">Play now &rarr;</a>
           </article>
-
-          <!-- Venture 2 -->
-          <article class="card venture-card">
-            <div class="venture-top">
-              <div class="venture-icon" aria-hidden="true">🥚</div>
-              <span class="status-pill status-indigo" data-i18n="home.idea2.status">Idea 02 · In Concept</span>
-            </div>
-            <h3 data-i18n="home.gift.title">AnimaGift — Living Characters, Songs &amp; Stories</h3>
-            <p data-i18n="home.gift.description">
-              Craft a persistent digital character—yourself, a pet, an idol, an animal, or even an egg—save it, and bring it to life with music, storytelling, and 2D/3D animation.
-            </p>
-            <ul class="feature-list">
-              <li data-i18n="home.gift.feature1">Modular character builder that saves your avatar as a reusable digital keepsake.</li>
-              <li data-i18n="home.gift.feature2">Compose custom songs and short stories tailored to your character's personality.</li>
-              <li data-i18n="home.gift.feature3">Render interactive 2D or 3D animated scenes to enjoy yourself or send as a gift link.</li>
-            </ul>
-            <div class="tag-row">
-              <span class="tag">Character Creator</span>
-              <span class="tag">2D / 3D Animation</span>
-              <span class="tag">AI Song &amp; Story</span>
-              <span class="tag">Digital Gifts</span>
-            </div>
-            <a href="/create" class="btn btn-outline" data-i18n="home.roadmap.create">Open Create &rarr;</a>
-          </article>
         </div>
       </div>
     </section>
@@ -138,14 +107,13 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-meta">
-        <span>&copy; 2026 Forever Young (fyelan.com). Built with élan in Sweden.</span>
+        <span>&copy; 2026 FYElan (fyelan.com) &middot; Aijo Studio. Built with &eacute;lan in Sweden.</span>
         <div class="footer-contact">
           <a href="mailto:info@fyelan.com">info@fyelan.com</a>
         </div>
       </div>
       <div class="footer-links">
-        <a href="/about" data-i18n="nav.about">About Us</a>
-        <a href="/account" data-i18n="nav.account">Account</a>
+        <a href="/aijo" data-i18n="nav.about">About Us</a>
         <a href="/privacy">Privacy &amp; Legal</a>
         <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
