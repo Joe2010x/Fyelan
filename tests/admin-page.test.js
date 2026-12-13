@@ -41,13 +41,14 @@ const IDS = [
   "admin-users", "admin-users-status", "admin-events", "admin-events-status",
   "admin-errors", "admin-errors-status", "admin-password", "admin-password-value",
   "admin-search", "admin-search-input",
+  "admin-details", "admin-details-title", "admin-details-status", "admin-details-body",
 ];
 
 function fakeDoc() {
   const nodes = new Map();
   for (const id of IDS) {
     const node = element("div");
-    if (id === "admin-gate" || id === "admin-workspace" || id === "admin-password") node.hidden = true;
+    if (id === "admin-gate" || id === "admin-workspace" || id === "admin-password" || id === "admin-details") node.hidden = true;
     if (id === "admin-search") node.tagName = "FORM";
     if (id === "admin-search-input") node.tagName = "INPUT";
     nodes.set(id, node);
@@ -81,7 +82,7 @@ const USERS = [
   { id: "u3", name: "Bad", email: "bad@example.com", role: "user", banned: true, createdAt: 2, designs: 0, listings: 0, publicGames: 0, lastSessionAt: null },
 ];
 
-function server({ overviewStatus = 200, users = USERS, events = [] } = {}) {
+function server({ overviewStatus = 200, users = USERS, events = [], sessions = [], games = [] } = {}) {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
     const path = String(url);
@@ -92,6 +93,8 @@ function server({ overviewStatus = 200, users = USERS, events = [] } = {}) {
     if (path === "/api/admin/overview") {
       return respond(overviewStatus, overviewStatus === 200 ? OVERVIEW : { error: "forbidden" });
     }
+    if (path === "/api/admin/sessions") return respond(200, { sessions });
+    if (path === "/api/admin/games") return respond(200, { games });
     if (/\/reset-password$/.test(path)) return respond(200, { ok: true, password: "abc123" });
     if (/\/ban$/.test(path)) return respond(200, { ok: true });
     if (/\/unban$/.test(path)) return respond(200, { ok: true });
@@ -156,6 +159,46 @@ test("a search asks the API for the query", async () => {
   await flush();
 
   assert.ok(calls.some((call) => call.url === "/api/admin/users?q=ada"), "the query reaches the API");
+});
+
+test("the cards are buttons that drill down to their details", async () => {
+  const doc = fakeDoc();
+  const { fetchImpl, calls } = server({
+    sessions: [{ id: "s1", userId: "u2", name: "Ada", email: "ada@example.com", createdAt: 1000, expiresAt: 2000, userAgent: "Firefox" }],
+    games: [{ id: "b1", status: "tested", createdAt: 5, designId: "d1", designTitle: "Slide", authorName: "Ada", authorEmail: "ada@example.com" }],
+  });
+  page.init(doc, { fetch: fetchImpl });
+  await flush();
+
+  const cards = doc.nodes.get("admin-cards").children;
+  assert.equal(cards.length, 7);
+  assert.equal(cards[0].tagName, "BUTTON", "a card is a real button, so it is keyboard reachable");
+
+  cards[2].listeners.click[0]();
+  await flush();
+  assert.ok(calls.some((call) => call.url === "/api/admin/sessions"));
+  assert.equal(doc.nodes.get("admin-details").hidden, false);
+  assert.equal(doc.nodes.get("admin-details-title").textContent, "Active sessions");
+  assert.match(doc.nodes.get("admin-details-body").children[0].children[0].textContent, /Ada/);
+  assert.match(doc.nodes.get("admin-details-body").children[0].children[1].textContent, /Firefox/);
+
+  cards[4].listeners.click[0]();
+  await flush();
+  assert.ok(calls.some((call) => call.url === "/api/admin/games"));
+  assert.equal(doc.nodes.get("admin-details-title").textContent, "Recent builds");
+  assert.match(doc.nodes.get("admin-details-body").children[0].children[0].textContent, /Slide/);
+});
+
+test("the new-users card asks for the last week", async () => {
+  const doc = fakeDoc();
+  const { fetchImpl, calls } = server();
+  page.init(doc, { fetch: fetchImpl });
+  await flush();
+
+  doc.nodes.get("admin-cards").children[1].listeners.click[0]();
+  await flush();
+
+  assert.ok(calls.some((call) => call.url === "/api/admin/users?days=7"));
 });
 
 test("ban and reset-password use the API and explain the outcome", async () => {

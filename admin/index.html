@@ -89,6 +89,14 @@
               <ol id="admin-events" class="admin-events"></ol>
             </div>
           </div>
+
+          <!-- The drill-down for a card: sessions and builds have no permanent section, so their
+               details render here; users/logins/errors scroll to the panels above. -->
+          <div class="card admin-panel" id="admin-details" hidden>
+            <h2 id="admin-details-title"></h2>
+            <p class="admin-note" id="admin-details-status" aria-live="polite"></p>
+            <ol id="admin-details-body" class="admin-events"></ol>
+          </div>
         </section>
       </div>
     </section>

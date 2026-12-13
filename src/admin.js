@@ -95,6 +95,24 @@ async function countOf(env, sql, ...args) {
   }
 }
 
+/**
+ * better-auth stores `user.createdAt` and `session.*At` as ISO text, while our own tables use epoch
+ * integers. Comparing a text timestamp with a number in SQLite is always true (text sorts after any
+ * number), so every cutoff must be bound in the column's own shape. These two helpers are that line.
+ */
+function isoAt(ms) {
+  return new Date(Number(ms)).toISOString();
+}
+
+function epoch(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 /** The runtime's own liveness, cached for 30 s so an idle admin tab cannot flood the VM. */
 async function runtimeHealth(env) {
   const base = String(env.PLAY_URL || "").replace(/\/+$/, "");
@@ -133,10 +151,10 @@ async function overview(env) {
     designs, builds, artifacts, listings, publicGames,
   ] = await Promise.all([
     countOf(env, 'SELECT COUNT(*) AS n FROM "user"'),
-    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', now - day),
-    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', now - 7 * day),
-    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', now - 30 * day),
-    countOf(env, "SELECT COUNT(*) AS n FROM session WHERE expiresAt > ?", now),
+    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', isoAt(now - day)),
+    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', isoAt(now - 7 * day)),
+    countOf(env, 'SELECT COUNT(*) AS n FROM "user" WHERE createdAt >= ?', isoAt(now - 30 * day)),
+    countOf(env, "SELECT COUNT(*) AS n FROM session WHERE expiresAt > ?", isoAt(now)),
     countOf(env, "SELECT COUNT(*) AS n FROM site_events WHERE kind = 'login' AND created_at >= ?", now - day),
     countOf(env, "SELECT COUNT(*) AS n FROM site_events WHERE kind = 'login' AND created_at >= ?", now - 7 * day),
     countOf(env, "SELECT COUNT(*) AS n FROM site_events WHERE kind = 'error' AND created_at >= ?", now - day),
@@ -150,7 +168,7 @@ async function overview(env) {
   let activeUsers = 0;
   try {
     const row = await env.DB.prepare("SELECT COUNT(DISTINCT userId) AS n FROM session WHERE expiresAt > ?")
-      .bind(now)
+      .bind(isoAt(now))
       .first();
     activeUsers = Number(row && row.n) || 0;
   } catch {
@@ -189,6 +207,10 @@ async function listUsersForAdmin(env, url) {
   const q = String(url.searchParams.get("q") || "").trim().slice(0, 80);
   const requested = Number(url.searchParams.get("page"));
   const offset = Number.isFinite(requested) && requested > 0 ? Math.trunc(requested) : 0;
+  const requestedDays = Number(url.searchParams.get("days"));
+  const days = Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365
+    ? Math.trunc(requestedDays)
+    : null;
   const limit = PAGE_SIZE + 1;
 
   const columns = `u.id, u.name, u.email, u.role, u.banned, u.createdAt AS createdAt,
@@ -197,16 +219,24 @@ async function listUsersForAdmin(env, url) {
        (SELECT COUNT(*) FROM game_listings l WHERE l.user_id = u.id AND l.visibility = 'public') AS publicGames,
        (SELECT MAX(s.createdAt) FROM session s WHERE s.userId = u.id) AS lastSessionAt`;
 
-  const { results } = q
-    ? await env.DB.prepare(
-      `SELECT ${columns} FROM "user" u
-        WHERE u.name LIKE ? OR u.email LIKE ?
-        ORDER BY u.createdAt DESC LIMIT ? OFFSET ?`,
-    ).bind(`%${q}%`, `%${q}%`, limit, offset).all()
-    : await env.DB.prepare(
-      `SELECT ${columns} FROM "user" u
-        ORDER BY u.createdAt DESC LIMIT ? OFFSET ?`,
-    ).bind(limit, offset).all();
+  const where = [];
+  const binds = [];
+  if (q) {
+    where.push("(u.name LIKE ? OR u.email LIKE ?)");
+    binds.push(`%${q}%`, `%${q}%`);
+  }
+  if (days) {
+    // `user.createdAt` is ISO text (see `isoAt`), so the filter must use the same shape.
+    where.push("u.createdAt >= ?");
+    binds.push(isoAt(Date.now() - days * 24 * 60 * 60 * 1000));
+  }
+  const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+
+  const { results } = await env.DB.prepare(
+    `SELECT ${columns} FROM "user" u
+      ${clause}
+      ORDER BY u.createdAt DESC LIMIT ? OFFSET ?`,
+  ).bind(...binds, limit, offset).all();
 
   const rows = Array.isArray(results) ? results : [];
   const users = rows.slice(0, PAGE_SIZE).map((row) => ({
@@ -215,16 +245,70 @@ async function listUsersForAdmin(env, url) {
     email: row.email ?? null,
     role: row.role || "user",
     banned: Boolean(Number(row.banned)),
-    createdAt: Number(row.createdAt) || null,
+    createdAt: epoch(row.createdAt),
     designs: Number(row.designs) || 0,
     listings: Number(row.listings) || 0,
     publicGames: Number(row.publicGames) || 0,
-    lastSessionAt: row.lastSessionAt === null || row.lastSessionAt === undefined ? null : Number(row.lastSessionAt),
+    lastSessionAt: epoch(row.lastSessionAt),
   }));
 
   return json({
     users,
     nextPage: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null,
+  });
+}
+
+/**
+ * Active sessions (the "Active sessions" card). better-auth stores the timestamps as ISO text, so the
+ * cutoff is ISO and the response normalises both to epoch milliseconds for the page.
+ */
+async function listSessions(env, url) {
+  const requested = Number(url.searchParams.get("limit"));
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(100, Math.trunc(requested)) : 50;
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.userId AS userId, s.createdAt AS createdAt, s.expiresAt AS expiresAt,
+            s.userAgent AS userAgent, u.name AS name, u.email AS email
+       FROM session s LEFT JOIN "user" u ON u.id = s.userId
+      WHERE s.expiresAt > ?
+      ORDER BY s.createdAt DESC LIMIT ?`,
+  ).bind(isoAt(Date.now()), limit).all();
+
+  return json({
+    sessions: (Array.isArray(results) ? results : []).map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      name: row.name ?? null,
+      email: row.email ?? null,
+      createdAt: epoch(row.createdAt),
+      expiresAt: epoch(row.expiresAt),
+      userAgent: typeof row.userAgent === "string" ? row.userAgent.slice(0, 160) : null,
+    })),
+  });
+}
+
+/** Recent builds (the "Games built" card): what was built, whose project, and its status. */
+async function listGames(env, url) {
+  const requested = Number(url.searchParams.get("limit"));
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(100, Math.trunc(requested)) : 50;
+  const { results } = await env.DB.prepare(
+    `SELECT b.id, b.status, b.created_at AS createdAt, b.design_id AS designId,
+            d.title AS designTitle, u.name AS authorName, u.email AS authorEmail
+       FROM builds b
+       LEFT JOIN designs d ON d.id = b.design_id
+       LEFT JOIN "user" u ON u.id = b.user_id
+      ORDER BY b.created_at DESC LIMIT ?`,
+  ).bind(limit).all();
+
+  return json({
+    games: (Array.isArray(results) ? results : []).map((row) => ({
+      id: row.id,
+      status: row.status ?? null,
+      createdAt: epoch(row.createdAt),
+      designId: row.designId ?? null,
+      designTitle: row.designTitle ?? null,
+      authorName: row.authorName ?? null,
+      authorEmail: row.authorEmail ?? null,
+    })),
   });
 }
 
@@ -391,6 +475,12 @@ export async function handleAdmin(request, env, url, ctx = null) {
     }
     if (!id && !action && section === "events" && request.method === "GET") {
       return await listEvents(env, url);
+    }
+    if (!id && !action && section === "sessions" && request.method === "GET") {
+      return await listSessions(env, url);
+    }
+    if (!id && !action && section === "games" && request.method === "GET") {
+      return await listGames(env, url);
     }
     if (section === "users" && id && action && request.method === "POST") {
       if (action === "ban") return await banUser(env, ctx, admin, request, id);

@@ -63,16 +63,19 @@
     }
   }
 
-  function statCard(doc, labelKey, value) {
-    const node = el(doc, "div", "admin-card card");
+  function statCard(doc, labelKey, value, detail, onDetail) {
+    const node = el(doc, "button", "admin-card card");
+    node.type = "button";
+    node.dataset.detail = detail;
     node.append(
       el(doc, "div", "admin-card-value", String(value === undefined || value === null ? "0" : value)),
       labelled(doc, "div", "admin-card-label", labelKey),
     );
+    if (typeof onDetail === "function") node.addEventListener("click", () => onDetail(detail));
     return node;
   }
 
-  function renderOverview(doc, data) {
+  function renderOverview(doc, data, onDetail) {
     const cards = doc.getElementById("admin-cards");
     if (!cards) return;
     const users = (data && data.users) || {};
@@ -81,13 +84,13 @@
     const games = (data && data.games) || {};
     const errors = (data && data.errors) || {};
     cards.replaceChildren(
-      statCard(doc, "admin.card.users", users.total),
-      statCard(doc, "admin.card.newUsers", users.new7d),
-      statCard(doc, "admin.card.sessions", sessions.active),
-      statCard(doc, "admin.card.logins", logins.day),
-      statCard(doc, "admin.card.games", games.designs),
-      statCard(doc, "admin.card.publicGames", games.public),
-      statCard(doc, "admin.card.errors", errors.day),
+      statCard(doc, "admin.card.users", users.total, "users", onDetail),
+      statCard(doc, "admin.card.newUsers", users.new7d, "new-users", onDetail),
+      statCard(doc, "admin.card.sessions", sessions.active, "sessions", onDetail),
+      statCard(doc, "admin.card.logins", logins.day, "logins", onDetail),
+      statCard(doc, "admin.card.games", games.designs, "games", onDetail),
+      statCard(doc, "admin.card.publicGames", games.public, "public", onDetail),
+      statCard(doc, "admin.card.errors", errors.day, "errors", onDetail),
     );
 
     const runtime = doc.getElementById("admin-runtime");
@@ -135,6 +138,37 @@
       (data && data.errors && data.errors.recent) || [],
       "admin.errors.empty",
     );
+  }
+
+  function detailRow(doc, main, meta) {
+    const row = el(doc, "li", "admin-event");
+    row.append(el(doc, "span", "admin-event-main", main));
+    row.append(el(doc, "span", "admin-event-meta", meta));
+    return row;
+  }
+
+  /** The drill-down panel: sessions and recent builds have no permanent section of their own. */
+  function renderDetails(doc, titleKey, rows, emptyKey) {
+    const panel = doc.getElementById("admin-details");
+    if (!panel) return;
+    panel.hidden = false;
+    const title = doc.getElementById("admin-details-title");
+    if (title) {
+      title.dataset.i18n = titleKey;
+      title.textContent = translate(doc, titleKey);
+    }
+    const status = doc.getElementById("admin-details-status");
+    if (status) {
+      status.textContent = "";
+      status.dataset.error = "false";
+    }
+    const body = doc.getElementById("admin-details-body");
+    if (!body) return;
+    if (!rows || rows.length === 0) {
+      body.replaceChildren(labelled(doc, "li", "profile-empty", emptyKey));
+      return;
+    }
+    body.replaceChildren(...rows.map((row) => detailRow(doc, row.main, row.meta)));
   }
 
   function userState(doc, user) {
@@ -204,15 +238,29 @@
       const usersStatus = doc.getElementById("admin-users-status");
       const eventsStatus = doc.getElementById("admin-events-status");
       const errorsStatus = doc.getElementById("admin-errors-status");
+      const detailsStatus = doc.getElementById("admin-details-status");
       const passwordBox = doc.getElementById("admin-password");
       const passwordValue = doc.getElementById("admin-password-value");
       let query = "";
+      let days = null;
 
       const say = (node, key, isError = false) => {
         if (!node) return;
         node.textContent = key ? translate(doc, key) : "";
         node.dataset.error = String(isError);
       };
+
+      function scrollTo(id) {
+        const node = doc.getElementById(id);
+        if (node && typeof node.scrollIntoView === "function") {
+          node.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+
+      function hideDetails() {
+        const panel = doc.getElementById("admin-details");
+        if (panel) panel.hidden = true;
+      }
 
       async function loadOverview() {
         const result = await request(fetchImpl, "/api/admin/overview");
@@ -223,14 +271,18 @@
         }
         if (gate) gate.hidden = true;
         if (workspace) workspace.hidden = false;
-        renderOverview(doc, result.body || {});
+        renderOverview(doc, result.body || {}, onDetail);
         renderErrors(doc, result.body || {});
         say(errorsStatus, "");
         return true;
       }
 
       async function loadUsers() {
-        const result = await request(fetchImpl, `/api/admin/users${query ? `?q=${encodeURIComponent(query)}` : ""}`);
+        const params = [];
+        if (query) params.push(`q=${encodeURIComponent(query)}`);
+        if (days) params.push(`days=${days}`);
+        const suffix = params.length > 0 ? `?${params.join("&")}` : "";
+        const result = await request(fetchImpl, `/api/admin/users${suffix}`);
         if (!result.ok) {
           say(usersStatus, "admin.note.failed", true);
           return;
@@ -286,14 +338,89 @@
         renderUsers(doc, (result.body && result.body.users) || [], handlers);
       }
 
-      async function loadEvents() {
-        const result = await request(fetchImpl, "/api/admin/events?kind=admin_action&limit=20");
+      async function loadEvents(kind = "admin_action") {
+        const result = await request(fetchImpl, `/api/admin/events?kind=${encodeURIComponent(kind)}&limit=50`);
         if (!result.ok) {
           say(eventsStatus, "admin.note.failed", true);
           return;
         }
-        say(eventsStatus, "");
+        const labelKeys = {
+          login: "admin.events.login",
+          error: "admin.events.error",
+          admin_action: "admin.events.admin",
+        };
+        eventsStatus.textContent = translate(doc, labelKeys[kind] || "admin.events.heading");
+        eventsStatus.dataset.error = "false";
         renderEvents(doc, doc.getElementById("admin-events"), (result.body && result.body.events) || [], "admin.events.empty");
+      }
+
+      async function loadSessions() {
+        const result = await request(fetchImpl, "/api/admin/sessions");
+        if (!result.ok) {
+          say(detailsStatus, "admin.note.failed", true);
+          return;
+        }
+        const rows = ((result.body && result.body.sessions) || []).map((session) => ({
+          main: session.name || session.email || session.userId || "?",
+          meta: [
+            `${translate(doc, "admin.details.created")}: ${formatDate(doc, session.createdAt) || "—"}`,
+            `${translate(doc, "admin.details.expires")}: ${formatDate(doc, session.expiresAt) || "—"}`,
+            session.userAgent ? session.userAgent : "",
+          ].filter(Boolean).join(" · "),
+        }));
+        renderDetails(doc, "admin.details.sessions", rows, "admin.details.empty");
+      }
+
+      async function loadGames() {
+        const result = await request(fetchImpl, "/api/admin/games");
+        if (!result.ok) {
+          say(detailsStatus, "admin.note.failed", true);
+          return;
+        }
+        const rows = ((result.body && result.body.games) || []).map((game) => ({
+          main: game.designTitle || game.designId || game.id || "?",
+          meta: [
+            `${translate(doc, "admin.details.owner")}: ${game.authorName || game.authorEmail || "?"}`,
+            `${translate(doc, "admin.details.status")}: ${game.status || "?"}`,
+            formatDate(doc, game.createdAt) || "—",
+          ].join(" · "),
+        }));
+        renderDetails(doc, "admin.details.games", rows, "admin.details.empty");
+      }
+
+      function onDetail(kind) {
+        if (kind === "users" || kind === "new-users") {
+          hideDetails();
+          days = kind === "new-users" ? 7 : null;
+          loadUsers();
+          scrollTo("admin-users");
+          return;
+        }
+        if (kind === "sessions") {
+          loadSessions();
+          scrollTo("admin-details");
+          return;
+        }
+        if (kind === "games") {
+          loadGames();
+          scrollTo("admin-details");
+          return;
+        }
+        if (kind === "logins") {
+          hideDetails();
+          loadEvents("login");
+          scrollTo("admin-events");
+          return;
+        }
+        if (kind === "errors") {
+          hideDetails();
+          loadEvents("error");
+          scrollTo("admin-errors");
+          return;
+        }
+        if (kind === "public" && typeof win.open === "function") {
+          win.open("/g/", "_blank", "noopener");
+        }
       }
 
       const form = doc.getElementById("admin-search");

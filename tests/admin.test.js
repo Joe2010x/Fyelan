@@ -55,29 +55,82 @@ function fakeDb({ users = [], sessions = [], events = [], designs = [], builds =
         async all() {
           if (/FROM "user" u/.test(statement)) {
             let rows = [...users];
-            if (/WHERE u\.name LIKE \? OR u\.email LIKE \?/.test(statement)) {
+            let cursor = 0;
+            if (/u\.name LIKE \?/.test(statement)) {
               const needle = String(this.args[0]).replace(/%/g, "").toLowerCase();
               rows = rows.filter((entry) => String(entry.name || "").toLowerCase().includes(needle)
                 || String(entry.email || "").toLowerCase().includes(needle));
+              cursor = 2;
+            }
+            if (/u\.createdAt >= \?/.test(statement)) {
+              const cutoff = String(this.args[cursor]);
+              rows = rows.filter((entry) => String(entry.createdAt) >= cutoff);
             }
             const limit = Number(this.args[this.args.length - 2]);
             const offset = Number(this.args[this.args.length - 1]) || 0;
             const sliced = rows
-              .sort((a, b) => b.createdAt - a.createdAt)
+              .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
               .slice(offset, offset + limit)
-              .map((entry) => ({
-                id: entry.id,
-                name: entry.name,
-                email: entry.email,
-                role: entry.role,
-                banned: entry.banned ? 1 : 0,
-                createdAt: entry.createdAt,
-                designs: designs.filter((design) => design.userId === entry.id).length,
-                listings: listings.filter((listing) => listing.userId === entry.id).length,
-                publicGames: listings.filter((listing) => listing.userId === entry.id && listing.visibility === "public").length,
-                lastSessionAt: Math.max(0, ...sessions.filter((session) => session.userId === entry.id).map((session) => session.createdAt)) || null,
-              }));
+              .map((entry) => {
+                const mine = sessions.filter((session) => session.userId === entry.id);
+                const lastSessionAt = mine.length
+                  ? mine.map((session) => session.createdAt).sort().slice(-1)[0]
+                  : null;
+                return {
+                  id: entry.id,
+                  name: entry.name,
+                  email: entry.email,
+                  role: entry.role,
+                  banned: entry.banned ? 1 : 0,
+                  createdAt: entry.createdAt,
+                  designs: designs.filter((design) => design.userId === entry.id).length,
+                  listings: listings.filter((listing) => listing.userId === entry.id).length,
+                  publicGames: listings.filter((listing) => listing.userId === entry.id && listing.visibility === "public").length,
+                  lastSessionAt,
+                };
+              });
             return { results: sliced };
+          }
+          if (/FROM session s LEFT JOIN "user" u/.test(statement)) {
+            const cutoff = String(this.args[0]);
+            const limit = Number(this.args[1]);
+            const rows = sessions
+              .filter((session) => String(session.expiresAt) > cutoff)
+              .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+              .slice(0, limit)
+              .map((session) => {
+                const owner = users.find((entry) => entry.id === session.userId) || {};
+                return {
+                  id: session.id,
+                  userId: session.userId,
+                  createdAt: session.createdAt,
+                  expiresAt: session.expiresAt,
+                  userAgent: session.userAgent ?? null,
+                  name: owner.name ?? null,
+                  email: owner.email ?? null,
+                };
+              });
+            return { results: rows };
+          }
+          if (/FROM builds b LEFT JOIN designs d/.test(statement)) {
+            const limit = Number(this.args[0]);
+            const rows = [...builds]
+              .sort((a, b) => Number(b.createdAt) - Number(a.createdAt))
+              .slice(0, limit)
+              .map((build) => {
+                const design = designs.find((entry) => entry.id === build.designId) || {};
+                const owner = users.find((entry) => entry.id === build.userId) || {};
+                return {
+                  id: build.id,
+                  status: build.status ?? null,
+                  createdAt: build.createdAt ?? null,
+                  designId: build.designId ?? null,
+                  designTitle: design.title ?? null,
+                  authorName: owner.name ?? null,
+                  authorEmail: owner.email ?? null,
+                };
+              });
+            return { results: rows };
           }
           if (/FROM site_events WHERE kind = 'error' ORDER BY created_at DESC LIMIT 20/.test(statement)) {
             const rows = events
@@ -175,10 +228,11 @@ async function bodyJson(response) {
 
 function seedUsers() {
   const now = Date.now();
+  const at = (offset) => new Date(now - offset).toISOString();
   return [
-    { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: 0, createdAt: now - 100_000 },
-    { id: "user-2", name: "Ada", email: "ada@example.com", role: "user", banned: 0, createdAt: now - 50_000 },
-    { id: "user-3", name: "Boss", email: "boss@example.com", role: "user", banned: 0, createdAt: now - 10_000 },
+    { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: 0, createdAt: at(100_000) },
+    { id: "user-2", name: "Ada", email: "ada@example.com", role: "user", banned: 0, createdAt: at(50_000) },
+    { id: "user-3", name: "Boss", email: "boss@example.com", role: "user", banned: 0, createdAt: at(10_000) },
   ];
 }
 
@@ -206,8 +260,8 @@ test("the overview counts users, sessions, logins, games and errors", async () =
   const db = fakeDb({
     users: seedUsers(),
     sessions: [
-      { userId: "admin-1", expiresAt: now + 60_000, createdAt: now - 1000 },
-      { userId: "user-2", expiresAt: now - 60_000, createdAt: now - 2000 },
+      { userId: "admin-1", expiresAt: new Date(now + 60_000).toISOString(), createdAt: new Date(now - 1000).toISOString() },
+      { userId: "user-2", expiresAt: new Date(now - 60_000).toISOString(), createdAt: new Date(now - 2000).toISOString() },
     ],
     events: [
       { id: "e1", kind: "login", userId: "user-2", createdAt: now - 1000 },
@@ -234,7 +288,7 @@ test("the overview counts users, sessions, logins, games and errors", async () =
 test("the user list searches, counts and pages", async () => {
   const db = fakeDb({
     users: seedUsers(),
-    sessions: [{ userId: "user-2", createdAt: 5000 }],
+    sessions: [{ userId: "user-2", createdAt: new Date(5000).toISOString() }],
     designs: [{ userId: "user-2" }, { userId: "user-2" }],
     listings: [{ userId: "user-2", visibility: "public" }, { userId: "user-2", visibility: "private" }],
   });
@@ -251,6 +305,66 @@ test("the user list searches, counts and pages", async () => {
   const all = await bodyJson(await call(envWith(db).env, "/api/admin/users"));
   assert.equal(all.users.length, 3);
   assert.equal(all.users[0].id, "user-3", "newest first");
+});
+
+test("the user list can be limited to recent sign-ups", async () => {
+  const now = Date.now();
+  const db = fakeDb({
+    users: [
+      { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: 0, createdAt: new Date(now - 50 * 86_400_000).toISOString() },
+      { id: "new", name: "New", email: "new@example.com", role: "user", banned: 0, createdAt: new Date(now - 1000).toISOString() },
+      { id: "old", name: "Old", email: "old@example.com", role: "user", banned: 0, createdAt: new Date(now - 40 * 86_400_000).toISOString() },
+    ],
+  });
+
+  const recent = await bodyJson(await call(envWith(db).env, "/api/admin/users?days=7"));
+  assert.deepEqual(recent.users.map((user) => user.id), ["new"]);
+
+  const all = await bodyJson(await call(envWith(db).env, "/api/admin/users"));
+  assert.equal(all.users.length, 3);
+});
+
+test("active sessions list who is signed in, with expired rows hidden", async () => {
+  const now = Date.now();
+  const db = fakeDb({
+    users: seedUsers(),
+    sessions: [
+      {
+        id: "s1", userId: "user-2",
+        createdAt: new Date(now - 5000).toISOString(),
+        expiresAt: new Date(now + 60_000).toISOString(),
+        userAgent: "x".repeat(300),
+      },
+      {
+        id: "s2", userId: "admin-1",
+        createdAt: new Date(now - 9000).toISOString(),
+        expiresAt: new Date(now - 1000).toISOString(),
+      },
+    ],
+  });
+
+  const body = await bodyJson(await call(envWith(db).env, "/api/admin/sessions"));
+  assert.equal(body.sessions.length, 1);
+  assert.equal(body.sessions[0].userId, "user-2");
+  assert.equal(body.sessions[0].email, "ada@example.com");
+  assert.equal(body.sessions[0].createdAt, now - 5000);
+  assert.equal(body.sessions[0].expiresAt, now + 60_000);
+  assert.equal(body.sessions[0].userAgent.length, 160, "the client string is bounded");
+});
+
+test("recent builds list their project and author", async () => {
+  const db = fakeDb({
+    users: seedUsers(),
+    designs: [{ id: "design-1", userId: "user-2", title: "Slide" }],
+    builds: [{ id: "build-1", userId: "user-2", designId: "design-1", status: "tested", createdAt: 10 }],
+  });
+
+  const body = await bodyJson(await call(envWith(db).env, "/api/admin/games"));
+  assert.equal(body.games.length, 1);
+  assert.equal(body.games[0].designTitle, "Slide");
+  assert.equal(body.games[0].authorEmail, "ada@example.com");
+  assert.equal(body.games[0].status, "tested");
+  assert.equal(body.games[0].createdAt, 10);
 });
 
 test("ban records the plugin call and one audit event; a self-ban is refused", async () => {
