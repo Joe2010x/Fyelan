@@ -88,7 +88,7 @@
       statCard(doc, "admin.card.newUsers", users.new7d, "new-users", onDetail),
       statCard(doc, "admin.card.sessions", sessions.active, "sessions", onDetail),
       statCard(doc, "admin.card.logins", logins.day, "logins", onDetail),
-      statCard(doc, "admin.card.games", games.designs, "games", onDetail),
+      statCard(doc, "admin.card.games", games.builds, "games", onDetail),
       statCard(doc, "admin.card.publicGames", games.public, "public", onDetail),
       statCard(doc, "admin.card.errors", errors.day, "errors", onDetail),
     );
@@ -388,6 +388,16 @@
         renderDetails(doc, "admin.details.games", rows, "admin.details.empty");
       }
 
+      async function loadErrorEvents() {
+        const result = await request(fetchImpl, "/api/admin/events?kind=error&limit=50");
+        if (!result.ok) {
+          say(errorsStatus, "admin.note.failed", true);
+          return;
+        }
+        say(errorsStatus, "");
+        renderEvents(doc, doc.getElementById("admin-errors"), (result.body && result.body.events) || [], "admin.errors.empty");
+      }
+
       function onDetail(kind) {
         if (kind === "users" || kind === "new-users") {
           hideDetails();
@@ -414,7 +424,7 @@
         }
         if (kind === "errors") {
           hideDetails();
-          loadEvents("error");
+          loadErrorEvents();
           scrollTo("admin-errors");
           return;
         }

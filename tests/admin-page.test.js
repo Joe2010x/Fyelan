@@ -187,6 +187,11 @@ test("the cards are buttons that drill down to their details", async () => {
   assert.ok(calls.some((call) => call.url === "/api/admin/games"));
   assert.equal(doc.nodes.get("admin-details-title").textContent, "Recent builds");
   assert.match(doc.nodes.get("admin-details-body").children[0].children[0].textContent, /Slide/);
+
+  cards[6].listeners.click[0]();
+  await flush();
+  assert.ok(calls.some((call) => call.url === "/api/admin/events?kind=error&limit=50"));
+  assert.equal(doc.nodes.get("admin-errors").children[0].className, "profile-empty");
 });
 
 test("the new-users card asks for the last week", async () => {
