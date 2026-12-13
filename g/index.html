@@ -90,5 +90,8 @@
   <script src="/scripts/game-icons.js"></script>
   <script src="/scripts/game-frame.js"></script>
   <script src="/scripts/game-page.js"></script>
+  <!-- The page owns the entry point: the module only exposes init(), so a missing call is a blank
+       page. `tests/game-page.test.js` asserts this line exists. -->
+  <script>window.FyelanGamePage.init(document, window);</script>
 </body>
 </html>

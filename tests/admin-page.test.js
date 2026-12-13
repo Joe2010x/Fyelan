@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const page = require("../scripts/admin.js");
 const i18n = require("../scripts/i18n.js");
@@ -195,5 +197,14 @@ test("a banned user offers unban", async () => {
   await flush();
 
   assert.ok(calls.some((call) => call.method === "POST" && call.url === "/api/admin/users/u3/unban"));
+});
+
+test("the page actually starts the module (a missing init is a blank page)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "admin/index.html"), "utf8");
+  assert.match(
+    html,
+    /FyelanAdminPage\.init\(document,\s*window\)/,
+    "admin/index.html must call FyelanAdminPage.init: the module only exposes it",
+  );
 });
 

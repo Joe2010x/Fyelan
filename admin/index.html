@@ -114,5 +114,8 @@
   <script src="/scripts/i18n.js"></script>
   <script src="/scripts/main.js"></script>
   <script src="/scripts/admin.js"></script>
+  <!-- The page owns the entry point: the module only exposes init(), so a missing call is a blank
+       page. `tests/admin-page.test.js` asserts this line exists. -->
+  <script>window.FyelanAdminPage.init(document, window);</script>
 </body>
 </html>

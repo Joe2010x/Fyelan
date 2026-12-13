@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const page = require("../scripts/game-page.js");
 const icons = require("../scripts/game-icons.js");
@@ -174,4 +176,13 @@ test("a private or missing game shows the not-found block", async () => {
   assert.equal(holder.children.length, 1);
   assert.equal(holder.children[0].className, "game-page-not-found");
   assert.equal(holder.children[0].children[1].textContent, i18n.translate("en", "g.notFound.lead"));
+});
+
+test("the page actually starts the module (a missing init is a blank page)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "g/index.html"), "utf8");
+  assert.match(
+    html,
+    /FyelanGamePage\.init\(document,\s*window\)/,
+    "g/index.html must call FyelanGamePage.init: the module only exposes it",
+  );
 });
