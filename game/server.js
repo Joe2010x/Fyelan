@@ -20,6 +20,7 @@ const room = require("./room.js");
 const { createStore } = require("./store.js");
 const { createRng } = require("./rng.js");
 const guards = require("./guards.js");
+const { createSessionVerifier } = require("./session.js");
 
 /** A client frame larger than this is refused by the protocol layer. */
 const MAX_FRAME_BYTES = 2048;
@@ -138,6 +139,7 @@ function createGameServer({
   createLimit = guards.DEFAULT_CREATE_LIMIT,
   createWindowMs = guards.DEFAULT_CREATE_WINDOW_MS,
   trustProxy = false,
+  verifySession = null,
 } = {}) {
   const catalogue = games ?? registry.loadCatalogue().games;
   const rooms = new Map();
@@ -292,6 +294,7 @@ function createGameServer({
       game: entry.game,
       name: message.name,
       connectionId: session.id,
+      userId: session.userId,
       now: now(),
       rng,
     });
@@ -312,6 +315,7 @@ function createGameServer({
       playerId: message.playerId,
       token: message.token,
       connectionId: session.id,
+      userId: session.userId,
       now: now(),
     });
     if (result.error) return sendError(session.ws, result.error.code, result.error.message);
@@ -535,6 +539,12 @@ function createGameServer({
   }
 
   http.on("upgrade", (req, socket, head) => {
+    upgrade(req, socket, head).catch(() => {
+      refuseUpgrade(socket, 500, "Internal Server Error");
+    });
+  });
+
+  async function upgrade(req, socket, head) {
     const url = safeUrl(req.url);
     if (!url) return refuseUpgrade(socket, 400, "Bad Request");
 
@@ -543,11 +553,23 @@ function createGameServer({
     if (!rooms.has(match[1])) return refuseUpgrade(socket, 404, "Not Found");
     if (!originAllowed(req.headers.origin, allowedOrigins)) return refuseUpgrade(socket, 403, "Forbidden");
 
+    // M1-5: who is this socket? One verify per connection, not per frame; any failure is a guest, so
+    // the runtime keeps working when the auth service is down.
+    let user = null;
+    if (verifySession) {
+      try {
+        user = await verifySession({ cookie: req.headers.cookie, authorization: req.headers.authorization });
+      } catch {
+        user = null;
+      }
+    }
+    if (socket.destroyed) return;
+
     const code = match[1];
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit("connection", ws, req, { code });
+      wss.emit("connection", ws, req, { code, user });
     });
-  });
+  }
 
   wss.on("connection", (ws, req, context) => {
     connectionSeq += 1;
@@ -555,6 +577,8 @@ function createGameServer({
       id: `c${connectionSeq}`,
       ws,
       roomCode: context.code,
+      // M1-5: the verified account for this socket, or null for a guest. It never reaches a snapshot.
+      userId: context.user ? context.user.id : null,
       playerId: null,
       moves: [],
     };
@@ -653,7 +677,18 @@ if (require.main === module) {
   const createLimit = guards.readNonNegativeInt(process.env.ROOM_CREATE_LIMIT, guards.DEFAULT_CREATE_LIMIT);
   const createWindowMs = guards.readNonNegativeInt(process.env.ROOM_CREATE_WINDOW_MS, guards.DEFAULT_CREATE_WINDOW_MS);
   const trustProxy = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY === "true";
-  const server = createGameServer({ games, store, maxRooms, createLimit, createWindowMs, trustProxy });
+  // M1-5: the runtime asks the site who a socket is. Without SESSION_VERIFY_URL every player is a
+  // guest, which is exactly the old behaviour.
+  const verifier = createSessionVerifier();
+  const server = createGameServer({
+    games,
+    store,
+    maxRooms,
+    createLimit,
+    createWindowMs,
+    trustProxy,
+    verifySession: verifier.verify,
+  });
   // Local default is 8123 — the port `.dev.vars` advertises as PLAY_URL — so `npm run game` and the
   // page agree out of the box. The container sets PORT=8080, which overrides this.
   server.listen(Number(process.env.PORT ?? 8123)).then(({ port, restored }) => {
@@ -664,6 +699,7 @@ if (require.main === module) {
     console.log(
       `limits: maxRooms=${maxRooms} create=${createLimit}/${Math.round(createWindowMs / 1000)}s per ${trustProxy ? "forwarded" : "socket"} address`,
     );
+    console.log(`identity: ${verifier.configured ? "verified through SESSION_VERIFY_URL" : "off (guests only)"}`);
     console.log("POST /rooms to create a room, then connect a WebSocket to /r/<code>");
   });
 }

@@ -10,6 +10,7 @@ import { handleDesignArtifacts } from "./design-artifacts.js";
 import { handleDesignRuns } from "./design-runs.js";
 import { handleGameListings } from "./game-listings.js";
 import { handleAdmin } from "./admin.js";
+import { handleSession } from "./session.js";
 import { noteResponseError, pruneEvents, recordEvent, routeName } from "./events.js";
 
 /**
@@ -36,6 +37,12 @@ async function handleRequest(request, env, ctx) {
     }
 
     return createAuth(env, ctx).handler(request);
+  }
+
+  // The runtime's session check (M1-5): a room socket is verified by forwarding its cookie here.
+  // Only `{ user: { id, name } }` or a 401 comes back; a guest still plays.
+  if (url.pathname === "/api/session") {
+    return handleSession(request, env);
   }
 
   // Player profile: aggregates per-user game records. Same bindings as auth, because reading the

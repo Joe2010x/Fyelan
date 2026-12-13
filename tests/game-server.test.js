@@ -31,8 +31,8 @@ async function start(t, options = {}) {
 }
 
 /** A tiny client: queues frames and lets a test await the next one it cares about. */
-function client(url, { origin = ORIGIN } = {}) {
-  const socket = new WebSocket(url, origin === null ? {} : { origin });
+function client(url, { origin = ORIGIN, headers } = {}) {
+  const socket = new WebSocket(url, origin === null ? {} : { origin, ...(headers ? { headers } : {}) });
   const inbox = [];
   const waiters = [];
 
@@ -613,5 +613,59 @@ test("behind a trusted proxy the forwarded address is the key", async (t) => {
   assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.7" })).status, 201);
   assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.8" })).status, 201);
   assert.equal((await postRoom(url, { "x-forwarded-for": "203.0.113.7, 10.0.0.1" })).status, 429);
+});
+
+test("a signed-in socket attributes the player to its account, and the snapshot hides it", async (t) => {
+  const { url, wsUrl, server } = await start(t, {
+    verifySession: async ({ cookie }) => (
+      cookie === "better-auth.session_token=good" ? { id: "user-1", name: "Joe" } : null
+    ),
+  });
+  const code = await newRoomCode(url);
+
+  const player = client(`${wsUrl}/r/${code}`, { headers: { cookie: "better-auth.session_token=good" } });
+  await player.next("ready");
+  player.send({ t: "join", name: "joe" });
+  await player.next("welcome");
+
+  assert.equal(server.rooms.get(code).room.players[0].userId, "user-1");
+  const snapshot = await (await fetch(`${url}/rooms/${code}`)).json();
+  assert.equal(JSON.stringify(snapshot).includes("user-1"), false, "an account id never crosses the wire");
+});
+
+test("a guest socket stays unattributed", async (t) => {
+  const { url, wsUrl, server } = await start(t, {
+    verifySession: async ({ cookie }) => (cookie ? { id: "user-1", name: "Joe" } : null),
+  });
+  const code = await newRoomCode(url);
+
+  const player = client(`${wsUrl}/r/${code}`);
+  await player.next("ready");
+  player.send({ t: "join", name: "guest" });
+  await player.next("welcome");
+
+  assert.equal(server.rooms.get(code).room.players[0].userId, null);
+});
+
+test("signing in before a reconnect attributes the resumed player", async (t) => {
+  const { url, wsUrl, server } = await start(t, {
+    verifySession: async ({ cookie }) => (
+      cookie === "better-auth.session_token=good" ? { id: "user-1", name: "Joe" } : null
+    ),
+  });
+  const code = await newRoomCode(url);
+
+  const guest = client(`${wsUrl}/r/${code}`);
+  await guest.next("ready");
+  guest.send({ t: "join", name: "joe" });
+  const welcome = await guest.next("welcome");
+  guest.close();
+
+  const resumed = client(`${wsUrl}/r/${code}`, { headers: { cookie: "better-auth.session_token=good" } });
+  await resumed.next("ready");
+  resumed.send({ t: "hello", playerId: welcome.player.id, token: welcome.player.token });
+  await resumed.next("welcome");
+
+  assert.equal(server.rooms.get(code).room.players[0].userId, "user-1");
 });
 

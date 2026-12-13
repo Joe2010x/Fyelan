@@ -68,6 +68,10 @@ The rule that makes migration a config change instead of a rewrite:
 | `DATABASE_URL` | `file:` SQLite path, or a Postgres URL | any host's disk / managed Postgres |
 | `PUBLIC_ORIGIN` | scheme+host the runtime is reachable at | any domain |
 
+The reference implementation is the Worker's `GET /api/session` (`src/session.js`): `{ user: { id, name } }`
+or a 401. Production sets a `.fyelan.com` session cookie so `play.fyelan.com` receives it; localhost and
+worker previews keep the default host-only cookie.
+
 Consequences, all deliberate:
 
 1. **No Durable Objects, KV, R2 or Queues for room state.** Rooms live in the container's
@@ -367,6 +371,8 @@ Each step ends with a reviewable diff and a command that proves it works.
 | 6a | persistence: `node:sqlite` store, room snapshots, match history, room board query | a restart keeps a room with players (tests + live VM) | **done** |
 | M1-3 | the room board end to end: `GET /rooms/<code>/board` (wins / played / win rate, `?minMatches=`, 50-row cap) and the third card on the room page | `curl https://play.fyelan.com/rooms/<code>/board` · `npm test` (234) | **done** |
 | M1-4 | abuse guards: `MAX_ROOMS` (`503 room_capacity`, `/healthz` reports `maxRooms`) and a per-address creation window (5 rooms / 10 min → `429` with `retry-after`); `X-Forwarded-For` is only read behind `TRUST_PROXY=1` | `npm test` (568, incl. `tests/room-guards.test.js` + four HTTP guard cases) · after the image deploy: `/healthz` reports `maxRooms`, a flood is refused | **ready (tests green; image deploy pending)** |
+| M1-5 | identity: the runtime forwards only the socket's `Cookie`/`Authorization` to `SESSION_VERIFY_URL` (`GET /api/session` returns `{ user: { id, name } }` or 401); the player carries `userId`, a resume fills it, and `recordMatch` writes `match_players.user_id`; a guest or a verify failure stays a guest; production uses a `.fyelan.com` cookie so `play.fyelan.com` receives it | `npm test` (579, incl. `session-verify.test.js` · `session-endpoint.test.js` + the server identity cases) · local e2e: cookie → verify → the stored room snapshot has the account id | **ready (tests green; image deploy pending)** |
+
 
 | 6b | catalogue: games from DB/git with checksums, tier-2 declarative games, tier-3 sandbox for authored engines | a second game loads without a code change | **ready (catalogue generated + wired, tests green)**: `scripts/games/catalog-build.js` builds the catalogue from each `scripts/games/<id>/` engine's `manifest` (no drift, checksum per engine, derived `href`/`i18n`); `scripts/build-catalogue.js` generates `catalog.generated.js` and `play/index.html` loads it (the hand-authored `catalog.js` is the fallback), guarded by a no-drift test. Adding a browser game = drop a package + re-run the build — no catalogue edit; a room game (mastermind) is a seed. `catalog.generated.js` is a *build*, not a hand edit: `npm run build:catalogue` regenerates it and a no-drift test + a CI step (`git diff --exit-code`) keep it immutable (6b / 3-min). DB-backed (user games) + tier-2 declarative + tier-3 sandbox remain |
 | 7a | PromptPlay Phase A — design: the `spec` contract, 16 deterministic field validators (empty / yellow / red / green), the spark loop (`GREET`…`EXIT`) and the `/play` login-gated entry | `npm test` (234, incl. `promptplay-*.test.js`) · the roadmap renders, the loop is exercised | **ready (tests green)** |

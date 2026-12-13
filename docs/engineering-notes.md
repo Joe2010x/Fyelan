@@ -12,11 +12,11 @@ a second opinion.
 
 ## 0. Starting a new task
 
-The site code is deployed through **Unit B**; the next runtime unit is **M1-5** (§7) — **M1-4** is
-built and tested (568) but not yet in the deployed image, so its image rebuild is the first step.
+The site code is deployed through **Unit B**; **M1-4** (abuse guards) and **M1-5** (identity) are
+built and tested (579) but not yet in the deployed runtime image, so its rebuild is the first step.
 The product-level sequence after the Studio — game publishing (private/public), the admin page, and
 play modes — is `docs/roadmap-admin-games-modes.md`; its M0/A/B are built and deployed, the next
-product unit is **C**, and M1-4's image deploy + M1-5 stay the prerequisites for modes.
+product unit is **C**, and M1-4/M1-5's image deploy is its only remaining gate.
 Run this first:
 
 ```bash
@@ -87,6 +87,8 @@ Rules of engagement:
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | M1-4 — room abuse guards (`MAX_ROOMS` 503 + `/healthz maxRooms`; 5 rooms / 10 min per address → 429) | **ready (tests green, 568)** | `game/guards.js`, `game/server.js`, `tests/room-guards.test.js`, `docker/compose.yaml` (§7; image deploy pending) |
+| M1-5 — identity: the runtime verifies a socket through `/api/session` and the account id rides into the player and `match_players.user_id` | **ready (tests green, 579)** | `game/session.js`, `game/room.js`, `game/server.js`, `src/session.js`, `src/auth.js` (domain cookie), `tests/session-verify.test.js`, `tests/session-endpoint.test.js` (§7; image deploy pending) |
+
 
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
 | Gomoku — browser solo (rule-based AI, end-anytime, scoreboard) + turn-based room game | **ready (tests green)** | `git log -- scripts/games/gomoku`, `git log -- games/gomoku`, `scripts/scoreboard.js` (D20) |
@@ -720,14 +722,17 @@ and D5 (tier-3 code never runs in-process).
 | docs | touch §2 here and §12 of the design doc in the same commit as the step |
 | secrets | `.dev.vars` never leaves the machine; no key in browser code; no key in a container env |
 
-## 7. Next action — M1-5: identity
+## 7. Next action — Unit C: play modes
 
-**M1-4 (abuse guards) is built** — `game/guards.js` + `game/server.js`, tests green (568). `POST /rooms`
-is no longer free: `MAX_ROOMS` answers `503 { error: "room_capacity" }` and `/healthz` reports
-`maxRooms`, while a per-address sliding window (5 rooms / 10 min) answers `429 { error: "rate_limited" }`
-with `retry-after`. `X-Forwarded-For` is only read behind `TRUST_PROXY=1` (a spoofed header cannot
-invent an identity); `docker/compose.yaml` sets it and accepts `MAX_ROOMS`. The guards are **not yet in
-the deployed image**: CI rebuilds it on push, then `scripts/vm.sh` deploys.
+**M1-4 and M1-5 are built** (tests green, 579). The runtime image still needs a rebuild and redeploy
+(CI on push, then `scripts/vm.sh`) before either is live on play.fyelan.com; the site side
+(`/api/session`, the domain cookie) ships with the Worker.
+
+**M1-4 (abuse guards)** — `game/guards.js` + `game/server.js`. `POST /rooms` is no longer free:
+`MAX_ROOMS` answers `503 { error: "room_capacity" }` and `/healthz` reports `maxRooms`, while a
+per-address sliding window (5 rooms / 10 min) answers `429 { error: "rate_limited" }` with
+`retry-after`. `X-Forwarded-For` is only read behind `TRUST_PROXY=1` (a spoofed header cannot invent
+an identity); `docker/compose.yaml` sets it and accepts `MAX_ROOMS`.
 
 ### M1-4 acceptance
 
@@ -737,16 +742,20 @@ the deployed image**: CI rebuilds it on push, then `scripts/vm.sh` deploys.
 - [x] `npm test` green (568): `tests/room-guards.test.js` plus four HTTP guard cases
 - [ ] the rebuilt image on `play.fyelan.com` reports `maxRooms` and refuses a flood (CI + deploy)
 
-### M1-5 — identity (½ day)
+### M1-5 acceptance (built)
 
-The runtime verifies a Better Auth session through `SESSION_VERIFY_URL` (D2), so
-`match_players.user_id` starts filling and wins aggregate per account instead of per room. Without it
-a global leaderboard — and the 1v1 mode in Unit C — has nothing to attribute a result to. The column
-already exists; the contract is in `promptplay-platform.md` §3.
+`game/session.js` forwards only the socket's `Cookie`/`Authorization` to `SESSION_VERIFY_URL`; the
+Worker's `GET /api/session` answers `{ user: { id, name } }` or a 401 (never the email). A verified
+socket's player carries `userId`, `connect()` fills it on a resume, and `recordMatch` already writes
+`match_players.user_id`. Production needs a `.fyelan.com` cookie (`COOKIE_DOMAIN`) so
+play.fyelan.com receives it; the helper keeps that off localhost and preview hosts.
 
-Acceptance: a signed-in player's `match_players.user_id` is their account id and a guest's stays
-`NULL`; a wrong/expired cookie is a 401 from the verify call and the player joins as a guest; the
-existing presence and reconnect tests stay green; `npm test` green.
+- [x] a signed-in player's `match_players.user_id` is their account id; a guest stays `NULL`
+- [x] `userId` never crosses the wire (the public-snapshot test)
+- [x] a wrong/expired cookie or a verify failure is a guest; play lasts
+- [x] `/api/session` returns only an id and a name
+- [x] local end-to-end: cookie → `/api/session` → room join → the stored snapshot has the account id
+- [ ] the rebuilt image on `play.fyelan.com` verifies real browsers (image + cookie domain live)
 
 ### Then, in order
 

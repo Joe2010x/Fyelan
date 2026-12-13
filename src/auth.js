@@ -23,6 +23,25 @@ async function promoteAllowListedAdmin(env, session) {
 }
 
 /**
+ * M1-5: play.fyelan.com must receive the session cookie, which needs `domain=.fyelan.com`. That
+ * must never apply to localhost or a workers.dev preview — the client would reject the cookie and
+ * sign-in would silently "succeed" with no session. So the domain is enabled only when the auth URL
+ * itself is on fyelan.com.
+ */
+function cookieDomainOptions(env) {
+  const domain = typeof env.COOKIE_DOMAIN === "string" ? env.COOKIE_DOMAIN.trim() : "";
+  if (!domain) return {};
+  let host = "";
+  try {
+    host = new URL(env.BETTER_AUTH_URL).hostname;
+  } catch {
+    host = "";
+  }
+  if (host !== "fyelan.com" && !host.endsWith(".fyelan.com")) return {};
+  return { crossSubDomainCookies: { enabled: true, domain } };
+}
+
+/**
  * The Better Auth instance, shared by every `/api` handler.
  *
  * `ctx` is the Worker's execution context when the caller has one: the database hooks below hand
@@ -82,6 +101,10 @@ export function createAuth(env, ctx = null) {
       ipAddress: {
         ipAddressHeaders: ["cf-connecting-ip"],
       },
+      // M1-5: the runtime lives on play.fyelan.com and must receive the session cookie to verify a
+      // socket. A domain cookie (".fyelan.com") is what makes that possible; the helper keeps it off
+      // localhost and preview hosts, where the client would reject the cookie.
+      ...cookieDomainOptions(env),
     },
   });
 }

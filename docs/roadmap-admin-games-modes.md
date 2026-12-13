@@ -1,9 +1,10 @@
 # Roadmap — game publishing, the admin page, and play modes
 
-**Status:** M0, Unit A and Unit B built (tests green); Unit C is not started. **Scope:** the three
-product units that follow the Game Studio (D54): A) a game's lifecycle (draft → build →
-private/public → profile → public list), B) the admin page, C) play modes (vs computer, 1v1 live,
-1vN live).
+**Status:** M0, Unit A and Unit B built and deployed; Unit C is not started. Its runtime prerequisites
+**M1-4** (room abuse guards) and **M1-5** (identity) are built (tests green) and await the image
+rebuild/deploy. **Scope:** the three product units that follow the Game Studio (D54): A) a game's
+lifecycle (draft → build → private/public → profile → public list), B) the admin page, C) play modes
+(vs computer, 1v1 live, 1vN live).
 
 Operational counterparts: `docs/promptplay-platform.md` (what we build and why; §4–§9 are the
 contracts) and `docs/engineering-notes.md` (decisions D1–D54, pitfalls, acceptance checklists).
@@ -385,8 +386,9 @@ the panel closes.
 1. **M1-4 (abuse guards)** — **built** (`game/guards.js`: `MAX_ROOMS` + a per-address window; tests
    green). The deployed image still needs a rebuild and redeploy before matchmaking multiplies room
    creation.
-2. **M1-5 (identity)** — `SESSION_VERIFY_URL` and `match_players.user_id` (the column exists and is
-   always `NULL`). Without it a "1v1 against a person" cannot be attributed to an account.
+2. **M1-5 (identity)** — **built**: the runtime verifies a socket through `SESSION_VERIFY_URL`
+   (`/api/session`) and the account id rides into `match_players.user_id`. The deployed image still
+   needs the same rebuild/redeploy as M1-4.
 3. **Unit A** — public listings are the games people will want to play together; modes apply to
    built-in games first, then to listed ones.
 

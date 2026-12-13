@@ -42,6 +42,9 @@ services:
       # address instead of the proxy's. Cap the profile with `MAX_ROOMS=50` in docker/.env.
       MAX_ROOMS: ${MAX_ROOMS:-200}
       TRUST_PROXY: "1"
+      # M1-5: who a room socket is. The runtime forwards the browser's cookie here and gets
+      # `{ user: { id, name } }` or 401; a guest joins exactly as before.
+      SESSION_VERIFY_URL: ${SESSION_VERIFY_URL:-https://fyelan.com/api/session}
     # The only writable path: the root filesystem stays read-only.
     volumes:
       - fyelan-data:/data

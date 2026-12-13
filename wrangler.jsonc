@@ -29,7 +29,9 @@
     "vars": {
       "BETTER_AUTH_URL": "https://feature-game-platform-fyelan.aijo26se.workers.dev",
       "BETTER_AUTH_TRUSTED_ORIGINS": "https://feature-game-platform-fyelan.aijo26se.workers.dev",
-      "PLAY_URL": "https://play.fyelan.com"
+      "PLAY_URL": "https://play.fyelan.com",
+      // A preview host is not *.fyelan.com, so the domain cookie stays off there.
+      "COOKIE_DOMAIN": ""
     },
     "d1_databases": [
       {
@@ -43,6 +45,9 @@
   "vars": {
     "BETTER_AUTH_URL": "https://fyelan.com",
     "BETTER_AUTH_TRUSTED_ORIGINS": "https://fyelan.com,https://www.fyelan.com",
+    // M1-5: a domain cookie, so the runtime on play.fyelan.com receives the session cookie and can
+    // verify a socket through https://fyelan.com/api/session.
+    "COOKIE_DOMAIN": ".fyelan.com",
     "PLAY_URL": "https://play.fyelan.com",
     "SANDBOX_URL": "https://play.fyelan.com/sandbox/run",
     "EVROC_CODEGEN_MODEL": "openai/gpt-oss-120b"

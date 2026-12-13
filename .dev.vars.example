@@ -21,3 +21,10 @@ PLAY_URL=http://localhost:8123
 # first request (and on sign-in), so the better-auth admin endpoints accept it.
 # Production sets it with `npx wrangler secret put ADMIN_EMAILS`.
 # ADMIN_EMAILS=you@example.com
+
+# M1-5 identity: `npm run game` verifies a room socket by calling this URL with the browser's cookie.
+# Run it as `SESSION_VERIFY_URL=http://localhost:8787/api/session npm run game` (the variable belongs
+# to the runtime process, not to wrangler). COOKIE_DOMAIN is production-only: a domain cookie
+# (".fyelan.com") lets play.fyelan.com receive the session cookie; leave it unset locally.
+# SESSION_VERIFY_URL=http://localhost:8787/api/session
+# COOKIE_DOMAIN=.fyelan.com

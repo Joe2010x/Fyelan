@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 
 const { createStore, normalisePath } = require("../game/store.js");
 
@@ -42,8 +43,8 @@ function finishedMatch(id, winnerId, overrides = {}) {
 }
 
 const PLAYERS = [
-  { id: "ABCDEp1", name: "ann", attempts: 3, solvedAt: 1900 },
-  { id: "ABCDEp2", name: "bob", attempts: 10, solvedAt: null },
+  { id: "ABCDEp1", name: "ann", userId: "user-ann", attempts: 3, solvedAt: 1900 },
+  { id: "ABCDEp2", name: "bob", userId: null, attempts: 10, solvedAt: null },
 ];
 
 test("a database path is normalised from a file url or a bare path", () => {
@@ -166,4 +167,21 @@ test("a broken migration fails loudly instead of half-applying", (t) => {
   writeFileSync(join(migrations, "0001_broken.sql"), "CREATE TABLE ok (id INTEGER); CREATE TABLE (;");
 
   assert.throws(() => createStore({ url: join(dir, "fyelan.db"), migrationsDir: migrations }), /migration 0001_broken\.sql failed/);
+});
+
+test("a finished match keeps the signed-in player's account id", (t) => {
+  const path = tempDb(t);
+  const store = createStore({ url: path });
+  t.after(() => store.close());
+
+  store.recordMatch(finishedMatch("ABCDE-1", "ABCDEp1"), PLAYERS, 2000);
+
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  const rows = db.prepare("SELECT player_id, user_id FROM match_players ORDER BY position").all();
+  assert.deepEqual(
+    rows.map((row) => [row.player_id, row.user_id]),
+    [["ABCDEp1", "user-ann"], ["ABCDEp2", null]],
+    "M1-5: a signed-in player is attributable, a guest stays NULL",
+  );
 });

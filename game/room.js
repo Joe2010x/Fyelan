@@ -112,7 +112,7 @@ function findPlayerByConnection(room, connectionId) {
  * Add a player. Returns the token once — it is the only proof of identity the client gets, and
  * it is what makes a reconnect a resume instead of a new player (D8).
  */
-function join(room, { game, name, connectionId = null, now, rng }) {
+function join(room, { game, name, connectionId = null, userId = null, now, rng }) {
   if (presentPlayers(room.players).length >= room.maxPlayers) {
     return fail("room_full", `this room already has ${room.maxPlayers} players`);
   }
@@ -132,6 +132,9 @@ function join(room, { game, name, connectionId = null, now, rng }) {
     presence: "online",
     disconnectedAt: null,
     connectionId,
+    // M1-5: the account this player signed in as, when the runtime could verify one. It is never
+    // projected by `snapshot()`; it only travels into `match_players.user_id`.
+    userId: userId ?? null,
     wins: 0,
   };
   next.players.push(player);
@@ -153,7 +156,7 @@ function join(room, { game, name, connectionId = null, now, rng }) {
  * Resume an existing player with its token. A second connection with the same token wins, and
  * the older one is handed back in `superseded` so the transport can close it.
  */
-function connect(room, { game, playerId, token, connectionId, now }) {
+function connect(room, { game, playerId, token, connectionId, userId = null, now }) {
   const player = findPlayer(room, playerId);
   if (!player) return fail("unknown_player", "there is no such player in this room");
   if (typeof token !== "string" || token !== player.token) {
@@ -173,6 +176,8 @@ function connect(room, { game, playerId, token, connectionId, now }) {
   target.presence = "online";
   target.disconnectedAt = null;
   target.connectionId = connectionId;
+  // A player who joined as a guest and signs in before resuming becomes attributable from now on.
+  if (userId) target.userId = userId;
   next.idleSince = nextIdleSince(next.idleSince, next.players, now);
 
   const events = [{ type: "player_resumed", playerId }];
