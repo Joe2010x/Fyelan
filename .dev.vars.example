@@ -13,9 +13,15 @@ PLAY_URL=http://localhost:8123
 # EVROC_LLM_API_KEY=
 # EVROC_LLM_URL=https://models.think.evroc.com
 # EVROC_LLM_MODEL=google/gemma-4-26B-A4B-it
-# Reasoning is disabled by default so the model answers within the token budget. Set this to "on"
-# only if you want the slower reasoning mode (the gateway retries once if it runs out of budget).
+# Reasoning is disabled by default for the design chat so a turn answers within the token budget.
+# Set this to "on" only if you want the slower reasoning mode (the gateway retries once if it runs
+# out of budget and falls back to thinking off before failing). Code generation thinks by default
+# (D58) so its reasoning is shown and stored with the build; EVROC_CODEGEN_THINKING=off turns that
+# off for the code model alone.
 # EVROC_LLM_THINKING=off
+# EVROC_CODEGEN_THINKING=on
+# The codegen token budget (default 8000, room for reasoning + the engine body).
+# EVROC_CODEGEN_MAX_TOKENS=8000
 
 # Unit B: comma-separated admin emails. A matching account is promoted to role = 'admin' on its
 # first request (and on sign-in), so the better-auth admin endpoints accept it.

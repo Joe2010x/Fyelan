@@ -506,20 +506,71 @@
     }
   }
 
-  function showTyping() {
-    if (typing) return;
+  // ── the thinking indicator & build stages (D58) ──────────────────────────────────────────────────
+  // Waiting used to be a static italic line, or nothing at all during a compile. Every long wait now
+  // shows a spinner and a line that names what is happening; during a compile the line follows the
+  // server's stage events (`stream: true`, NDJSON).
+
+  let typingNode = null;
+  let typingLabel = null;
+
+  /** The user-facing line for one compile stage event. */
+  function stageLabel(event, fallbackKey) {
+    const stage = event && event.stage;
+    const attempt = (event && event.attempt) || 1;
+    switch (stage) {
+      case "restating": return t("pp.think.restating");
+      case "restated": return t("pp.think.restated");
+      case "clarify": return t("pp.think.clarify");
+      case "codegen": return fill(t("pp.think.codegen"), { attempt });
+      case "codegen-done": return fill(t("pp.think.codegenDone"), { attempt });
+      case "validating": return fill(t("pp.think.validating"), { attempt });
+      case "validated": return event.ok
+        ? fill(t("pp.think.validated"), { attempt })
+        : fill(t("pp.think.repair"), { attempt });
+      case "done": return t("pp.think.done");
+      default: return fallbackKey ? t(fallbackKey) : t("pp.thinking");
+    }
+  }
+
+  function setTypingLabel(label) {
+    if (!typing || !typingLabel) return;
+    const next = label || t("pp.thinking");
+    if (typingLabel.textContent !== next) typingLabel.textContent = next;
+  }
+
+  function showTyping(label) {
+    if (typing) {
+      setTypingLabel(label);
+      return;
+    }
     typing = true;
     const node = doc.createElement("p");
     node.className = "chat-line chat-spark chat-typing";
-    node.textContent = t("pp.thinking");
+    node.setAttribute("role", "status");
+    node.setAttribute("aria-live", "polite");
+    const spinner = doc.createElement("span");
+    spinner.className = "typing-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    spinner.textContent = "✦";
+    const text = doc.createElement("span");
+    text.className = "typing-label";
+    text.textContent = label || t("pp.thinking");
+    node.append(spinner, text);
     chatLog.append(node);
     chatLog.scrollTop = chatLog.scrollHeight;
+    typingNode = node;
+    typingLabel = text;
   }
 
   function hideTyping() {
+    if (typingNode && typingNode.parentNode && typingNode.parentNode.removeChild) {
+      typingNode.parentNode.removeChild(typingNode);
+    }
+    typingNode = null;
+    typingLabel = null;
     if (!typing) return;
     typing = false;
-    renderChat();
   }
 
   /**
@@ -1619,8 +1670,13 @@
     if (restatement) {
       const goal = typeof restatement.goal === "string" ? restatement.goal : "";
       const assumed = Array.isArray(restatement.assumptions) ? restatement.assumptions : [];
+      const uncertain = (Array.isArray(restatement.uncertainties) ? restatement.uncertainties : [])
+        .map((entry) => (entry && typeof entry.text === "string" ? entry.text : ""))
+        .filter(Boolean);
       lines.push(`${t("pp.build.restatement")}: ${goal}`);
-      if (assumed.length > 0) lines.push(`${t("pp.build.unsure")}: ${assumed.join("; ")}`);
+      if (assumed.length + uncertain.length > 0) {
+        lines.push(`${t("pp.build.unsure")}: ${[...assumed, ...uncertain].join("; ")}`);
+      }
     }
     if (changes.length > 0) lines.push(`${t("pp.build.changes")}: ${changes.join("; ")}`);
     const summary = doc.createElement("p");
@@ -1750,6 +1806,68 @@
     } catch {
       return { ok: false, httpStatus: 0, error: "network" };
     }
+  }
+
+  /**
+   * A JSON POST that can also read an NDJSON stage stream (D58). The request asks for a stream; an
+   * older deployment (or a fetch double without a body stream) answers plain JSON, which is read the
+   * same way `postJson` reads it. The contract is unchanged: `{ ok, httpStatus, ...result }`.
+   */
+  async function postStream(path, body, onStage) {
+    let response;
+    try {
+      response = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+        body: JSON.stringify({ ...body, stream: true }),
+      });
+    } catch {
+      return { ok: false, httpStatus: 0, error: "network" };
+    }
+    if (!response) return { ok: false, httpStatus: 0, error: "network" };
+    const reader = response.body && typeof response.body.getReader === "function"
+      ? response.body.getReader()
+      : null;
+    if (!response.ok || !reader) {
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      return { ok: Boolean(response.ok), httpStatus: response.status, ...data };
+    }
+    const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
+    let buffer = "";
+    let result = null;
+    const handleLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let event;
+      try {
+        event = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      if (event.stage === "result") result = event;
+      else if (typeof onStage === "function") onStage(event);
+    };
+    while (!result) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder ? decoder.decode(value, { stream: true }) : String(value);
+      let index = buffer.indexOf("\n");
+      while (index !== -1) {
+        handleLine(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf("\n");
+      }
+    }
+    if (buffer.trim() !== "") handleLine(buffer);
+    if (!result) return { ok: false, httpStatus: 0, error: "stream_closed" };
+    const payload = result.body && typeof result.body === "object" ? result.body : {};
+    return { ok: result.status >= 200 && result.status < 300, httpStatus: result.status, ...payload };
   }
 
   /**
@@ -1894,7 +2012,7 @@
    * carries the current compiled source + the user's instruction/notes; the model revises it and the
    * sandbox decides again. The server is the only path; there is no local fallback.
    */
-  async function compileGame(spec, refinement = {}) {
+  async function compileGame(spec, refinement = {}, onStage = null) {
     // Flush the debounced save first (D57): the server reads the project's transcript from the
     // database, so the message that asked for this build must be there before the compiler runs.
     if (currentDesignId) {
@@ -1919,7 +2037,7 @@
     if (Array.isArray(refinement.notes) && refinement.notes.length > 0) {
       body.notes = refinement.notes.slice(0, 20);
     }
-    return postJson("/api/design/compile", body);
+    return postStream("/api/design/compile", body, onStage);
   }
 
   function compileErrorText(result) {
@@ -2008,9 +2126,14 @@
     const base = { source: codeSource.source, buildId: codeSource.buildId };
     busy = true;
     renderRoadmap();
-    sayKey("pp.refine.working");
+    showTyping(t("pp.refine.working"));
     try {
-      const result = await compileGame(session.spec, { base, instruction, notes });
+      const result = await compileGame(
+        session.spec,
+        { base, instruction, notes },
+        (event) => setTypingLabel(stageLabel(event, "pp.refine.working")),
+      );
+      hideTyping();
       if (!result || !result.ok) {
         if (result && result.httpStatus === 409 && result.error === "needs_clarification") {
           handleClarification(result);
@@ -2038,6 +2161,7 @@
         report: result.report,
       });
     } finally {
+      hideTyping();
       busy = false;
       renderRoadmap();
     }
@@ -2282,7 +2406,13 @@
       scheduleSave();
       if (currentFindings.length > 0) sayKey("pp.check.review", { count: currentFindings.length });
       sayKey("pp.confirmGenerating");
-      const compiled = await compileGame(session.spec);
+      showTyping(t("pp.think.start"));
+      let compiled;
+      try {
+        compiled = await compileGame(session.spec, {}, (event) => setTypingLabel(stageLabel(event, "pp.think.start")));
+      } finally {
+        hideTyping();
+      }
       trace("compile", {
         spec: session.spec,
         ledger: session.ledger,

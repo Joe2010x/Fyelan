@@ -192,6 +192,7 @@ function boot({
   compileStatus = 200,
   compileBody = null,
   compileTrace = null,
+  compileStream = null,
   refineStatus = 200,
   refineBody = null,
   projectApi = null,
@@ -218,6 +219,8 @@ function boot({
   const context = {
     console: { warn: (...args) => warns.push(args.join(" ")), log: (...args) => logs.push(args), error: () => {} },
     document: dom,
+    // The page decodes NDJSON chunks with TextDecoder; the fake stream already hands over strings.
+    TextDecoder: class { decode(value) { return typeof value === "string" ? value : String(value); } },
     Math,
     JSON,
     setTimeout,
@@ -339,7 +342,7 @@ function boot({
           });
         }
         if (isRefine && refineBody) return respond(refineStatus, refineBody);
-        return respond(200, compileBody || {
+        const resultBody = compileBody || {
           ok: true,
           buildId: (isRefine ? "d" : "c").repeat(64),
           status: "tested",
@@ -356,7 +359,30 @@ function boot({
           },
           hash: "h".repeat(64),
           ...(compileTrace ? { trace: compileTrace } : {}),
-        });
+        };
+        // D58: an NDJSON stage stream. The fake returns string chunks; the page's TextDecoder is a
+        // passthrough in the vm context, so the lines parse exactly as a browser would read them.
+        if (Array.isArray(compileStream)) {
+          const lines = compileStream.map((event) => `${JSON.stringify(event)}\n`);
+          lines.push(`${JSON.stringify({ stage: "result", status: 200, body: resultBody })}\n`);
+          let index = 0;
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              getReader: () => ({
+                async read() {
+                  if (index >= lines.length) return { value: undefined, done: true };
+                  const value = lines[index];
+                  index += 1;
+                  return { value, done: false };
+                },
+              }),
+            },
+            json: async () => ({}),
+          };
+        }
+        return respond(200, resultBody);
       }
       if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
       if (String(url) === "/api/artifacts") return respond(artifactStatus, artifactBody);
@@ -1914,6 +1940,68 @@ test("the chat box grows with its content and never shrinks while typing (D56)",
   input.scrollHeight = 500;
   input.listeners.input[0]({ type: "input" });
   assert.equal(input.style.height, "160px", "it is capped at the CSS max-height");
+});
+
+test("waiting for the model shows a rotating thinking bubble with a label (D58)", async () => {
+  const originalFetch = global.fetch;
+  let release = null;
+  global.fetch = async (url, init) => {
+    if (String(url) === "/api/design/llm" && init && init.method === "POST") {
+      return new Promise((resolve) => {
+        release = () => resolve({ ok: true, status: 200, json: async () => ({ updates: {}, reply: "Sure." }) });
+      });
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const page = boot({ probeBody: { available: true, reason: "ok" } });
+    await flush();
+    page.byId.get("user-input").value = "hello";
+    page.byId.get("send").click();
+    await flush();
+
+    const log = page.byId.get("chat-log");
+    const typing = findAll(log, (node) => /chat-typing/.test(node.className || ""))[0];
+    assert.ok(typing, "the waiting indicator is in the chat");
+    const spinner = findAll(typing, (node) => /typing-spinner/.test(node.className || ""))[0];
+    assert.ok(spinner, "the indicator carries a spinner (animated in CSS)");
+    const label = findAll(typing, (node) => /typing-label/.test(node.className || ""))[0];
+    assert.match(label.textContent, /thinking/i);
+
+    release();
+    await flush();
+    assert.equal(
+      findAll(page.byId.get("chat-log"), (node) => /chat-typing/.test(node.className || "")).length,
+      0,
+      "the spinner leaves when the reply lands",
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("the compile asks for a stage stream and reads its NDJSON result (D58)", async () => {
+  const page = boot({
+    compileStream: [
+      { stage: "restating" },
+      { stage: "codegen", attempt: 1 },
+      { stage: "validated", attempt: 1, ok: true, errors: [] },
+      { stage: "done" },
+    ],
+  });
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 1);
+  assert.equal(JSON.parse(compileCalls[0].init.body).stream, true, "the request asks for a stream");
+  assert.equal(compileCalls[0].init.headers.accept, "application/x-ndjson");
+  const compiledLog = page.logs.find(([label]) => label === "[promptplay] compile");
+  assert.ok(compiledLog && compiledLog[1].ok === true, "the NDJSON result built and mounted the game");
+  assert.equal(findAll(page.byId.get("chat-log"), (node) => /chat-typing/.test(node.className || "")).length, 0);
 });
 
 test("a compiled build shows its prompt and the model's thinking in the Code tab (D57/D58)", async () => {

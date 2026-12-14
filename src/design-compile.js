@@ -339,11 +339,64 @@ export async function handleDesignCompile(request, env) {
     return json({ error: "not_confirmed", reason: "the design is not complete" }, 422);
   }
 
+  // D58: `stream: true` (or an ndjson Accept) answers a stream of stage events ending in the same
+  // result object the plain JSON request gets. Older deployments ignore the flag; the response is
+  // always HTTP 200 and the client reads the status from the final `result` event.
+  const wantsStream = Boolean(body && body.stream === true) ||
+    String(request.headers.get("accept") || "").includes("application/x-ndjson");
+  if (wantsStream) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (event) => {
+          try {
+            controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+          } catch {
+            // the client went away; the compile still finishes on the server
+          }
+        };
+        send({ stage: "started" });
+        try {
+          const result = await compileDesign(env, userId, body, send);
+          send({ stage: "result", status: result.status, body: result.body });
+        } catch (error) {
+          send({ stage: "error", error: "compile_failed", reason: String((error && error.message) || error) });
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+        }
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  const result = await compileDesign(env, userId, body, () => {});
+  return json(result.body, result.status);
+}
+
+/**
+ * The compile itself (D51–D58): restate, write, validate, repair, store. `emit(event)` reports each
+ * stage so the Studio can show what the builder is doing instead of a silent wait; the plain JSON
+ * path passes a no-op emitter. Returns `{ status, body }` — the same statuses and payloads the
+ * endpoint always answered.
+ */
+async function compileDesign(env, userId, body, emit) {
+  const send = typeof emit === "function" ? emit : () => {};
+  const spec = body && body.spec;
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    return { status: 400, body: { error: "bad_spec" } };
+  }
   // A refinement carries the compiled source the user is looking at plus their instruction/notes.
   // The source is untrusted input to the model (never evaluated here); the sandbox still decides.
   const baseSource = body && body.base && typeof body.base.source === "string" ? body.base.source : null;
   if (baseSource && new TextEncoder().encode(baseSource).length > MAX_SOURCE_BYTES) {
-    return json({ error: "too_large" }, 413);
+    return { status: 413, body: { error: "too_large" } };
   }
   const instruction = body && typeof body.instruction === "string" ? body.instruction.slice(0, 4000) : "";
   const notes = body && Array.isArray(body.notes)
@@ -373,9 +426,9 @@ export async function handleDesignCompile(request, env) {
         .bind(designId, userId)
         .first();
     } catch {
-      return json({ error: "storage_failed" }, 503);
+      return { status: 503, body: { error: "storage_failed" } };
     }
-    if (!owned) return json({ error: "not_found" }, 404);
+    if (!owned) return { status: 404, body: { error: "not_found" } };
     // The conversation lives with the project (D55): the server reads it itself instead of trusting
     // the request body, so a long transcript never stretches the POST body.
     try {
@@ -408,19 +461,31 @@ export async function handleDesignCompile(request, env) {
   // The restatement gate (D55): the implementation model says what it understood first — or says it
   // does not understand and asks. A question/conflict/missing acceptance id refuses to compile (409)
   // and no build is stored; a failed or unreadable call is skipped so the compiler still runs.
+  send({ stage: "restating" });
   const restated = await restateOnce(env, {
     spec, briefText, acceptance, conversation: transcript, previousRevisions, specChanges,
   });
   if (restated.status === "clarify") {
-    return json({
-      error: "needs_clarification",
-      reason: restated.verdict.reason,
-      questions: restated.verdict.questions,
-      conflicts: restated.verdict.conflicts,
-      missing: restated.verdict.missing,
-      restatement: restated.restatement,
-      restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
-    }, 409);
+    send({ stage: "clarify", reason: restated.verdict.reason, questions: restated.verdict.questions.length });
+    return {
+      status: 409,
+      body: {
+        error: "needs_clarification",
+        reason: restated.verdict.reason,
+        questions: restated.verdict.questions,
+        conflicts: restated.verdict.conflicts,
+        missing: restated.verdict.missing,
+        restatement: restated.restatement,
+        restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
+      },
+    };
+  }
+  if (restated.status === "ok") {
+    send({
+      stage: "restated",
+      goal: restated.restatement.goal,
+      assumptions: restated.restatement.assumptions,
+    });
   }
   const understanding = restated.status === "ok" ? restated.restatement : null;
   const restatementRecord = restated.status === "ok"
@@ -436,6 +501,7 @@ export async function handleDesignCompile(request, env) {
   const traceAttempts = [];
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    send({ stage: "codegen", attempt });
     let compiled;
     try {
       compiled = await compileOnce(env, {
@@ -443,11 +509,16 @@ export async function handleDesignCompile(request, env) {
         briefText, conversation: transcript, changes, understanding, previousRevisions, specChanges,
       });
     } catch (error) {
-      return json({
-        error: "compile_unavailable",
-        reason: String((error && error.message) || error),
-      }, 503);
+      send({ stage: "failed", reason: String((error && error.message) || error) });
+      return {
+        status: 503,
+        body: {
+          error: "compile_unavailable",
+          reason: String((error && error.message) || error),
+        },
+      };
     }
+    send({ stage: "codegen-done", attempt, model: compiled.model });
 
     const extracted = contract.extractEngineBody(compiled.text);
     if (!extracted.ok) {
@@ -455,6 +526,7 @@ export async function handleDesignCompile(request, env) {
       previous = compiled.text;
       attempts.push({ attempt, model: compiled.model, error: extracted.error });
       traceAttempts.push(traceAttempt(attempt, compiled, errors));
+      send({ stage: "validated", attempt, ok: false, errors });
       continue;
     }
 
@@ -464,16 +536,22 @@ export async function handleDesignCompile(request, env) {
       previous = extracted.body;
       attempts.push({ attempt, model: compiled.model, error: errors[0] });
       traceAttempts.push(traceAttempt(attempt, compiled, errors));
+      send({ stage: "validated", attempt, ok: false, errors });
       continue;
     }
 
+    send({ stage: "validating", attempt });
     const validation = await validateInSandbox(env, { source, manifest, config });
     if (validation.unavailable) {
-      return json({
-        error: "sandbox_unavailable",
-        errors: validation.errors,
-        trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
-      }, 503);
+      send({ stage: "failed", reason: "sandbox_unavailable" });
+      return {
+        status: 503,
+        body: {
+          error: "sandbox_unavailable",
+          errors: validation.errors,
+          trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
+        },
+      };
     }
 
     attempts.push({
@@ -483,6 +561,7 @@ export async function handleDesignCompile(request, env) {
       errors: validation.errors,
     });
     traceAttempts.push(traceAttempt(attempt, compiled, validation.errors));
+    send({ stage: "validated", attempt, ok: validation.ok, errors: validation.errors });
 
     if (!validation.ok) {
       errors = validation.errors.length > 0 ? validation.errors : ["the engine did not pass the contract"];
@@ -562,31 +641,39 @@ export async function handleDesignCompile(request, env) {
         )
         .run();
     } catch {
-      return json({ error: "storage_failed" }, 503);
+      return { status: 503, body: { error: "storage_failed" } };
     }
 
-    return json({
-      ok: true,
-      buildId,
-      designId,
-      status: "tested",
-      specHash,
-      engineKind: "compiled",
-      manifest,
-      ui,
-      engineSource: source,
-      report,
-      hash: validation.hash,
-      // D57/D58: the prompt, the reasoning and the restatement travel with the build, so the page
-      // can show "how it was built" without a second request.
-      trace: { promptSystem, promptUser, ...trace },
-    });
+    send({ stage: "done", buildId, model: compiled.model });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        buildId,
+        designId,
+        status: "tested",
+        specHash,
+        engineKind: "compiled",
+        manifest,
+        ui,
+        engineSource: source,
+        report,
+        hash: validation.hash,
+        // D57/D58: the prompt, the reasoning and the restatement travel with the build, so the page
+        // can show "how it was built" without a second request.
+        trace: { promptSystem, promptUser, ...trace },
+      },
+    };
   }
 
-  return json({
-    error: "compile_failed",
-    attempts,
-    errors: errors.slice(0, 8),
-    trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
-  }, 422);
+  send({ stage: "failed", attempts: attempts.length });
+  return {
+    status: 422,
+    body: {
+      error: "compile_failed",
+      attempts,
+      errors: errors.slice(0, 8),
+      trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
+    },
+  };
 }
