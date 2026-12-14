@@ -79,4 +79,40 @@ test("the goal block is one writable object, with the values the review can reas
   assert.ok(shape.errors.some((error) => error.includes("rules.goal.perLevel")));
 });
 
+test("the design brief is optional, so a draft saved before it existed is still valid (D55)", () => {
+  const old = schema.emptyDesign();
+  delete old.brief;
+  assert.equal(schema.validateShape(old).ok, true, "an old draft must still restore");
+  // And its writable paths are the brief's leaves, never the whole brief or a parent object.
+  for (const path of ["brief.audience", "brief.experience", "brief.nonGoals", "brief.base", "brief.conventions"]) {
+    assert.ok(path in schema.WRITABLE_PATHS, `${path} is writable`);
+  }
+  assert.equal("brief" in schema.WRITABLE_PATHS, false);
+  assert.equal("brief.assumptions" in schema.WRITABLE_PATHS, false, "assumptions ride their own channel");
+});
+
+test("the brief's structural shape is checked: types, ranges, and the fields the brief needs", () => {
+  const bad = schema.emptyDesign();
+  bad.brief.audience = 42;
+  bad.brief.assumptions = [{ text: "x", confidence: 5 }];
+  bad.brief.base = { cell: { px: 9999 }, group: { cols: 0 } };
+  bad.brief.remarks = [{ text: "note", kind: "other" }];
+  const shape = schema.validateShape(bad);
+  assert.equal(shape.ok, false);
+  assert.ok(shape.errors.some((error) => error.includes("brief.audience")));
+  assert.ok(shape.errors.some((error) => error.includes("brief.assumptions.confidence")));
+  assert.ok(shape.errors.some((error) => error.includes("brief.base.cell.px")));
+  assert.ok(shape.errors.some((error) => error.includes("brief.base.group.cols")));
+  assert.ok(shape.errors.some((error) => error.includes("brief.remarks.kind")));
+
+  // The empty brief (a sparse base) is valid, and a valid full one round-trips.
+  assert.equal(schema.validateShape(schema.emptyDesign()).ok, true);
+  const good = schema.emptyDesign();
+  good.brief.audience = "Commuters";
+  good.brief.base = { cell: { px: 30 }, group: { cols: 3, rows: 3, borderPx: 2, shade: true } };
+  good.brief.assumptions = [{ text: "phone", about: "audience", confidence: 0.6, basis: "said so", confirmed: false }];
+  good.brief.remarks = [{ text: "note", source: "user", kind: "remark", patch: null, resolved: false }];
+  assert.equal(schema.validateShape(good).ok, true);
+});
+
 

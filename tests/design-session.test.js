@@ -60,9 +60,9 @@ function fakeDb() {
               createdAt, updatedAt, parentArtifactId: null,
             });
           } else if (/^UPDATE designs/.test(statement)) {
-            const [spec, ledger, phase, language, notes, title, mechanic, updatedAt, id, userId] = this.args;
+            const [spec, ledger, phase, language, notes, transcript, title, mechanic, updatedAt, id, userId] = this.args;
             const row = rows.find((entry) => entry.id === id && entry.userId === userId);
-            if (row) Object.assign(row, { spec, ledger, phase, language, notes, title, mechanic, updatedAt });
+            if (row) Object.assign(row, { spec, ledger, phase, language, notes, transcript, title, mechanic, updatedAt });
           } else if (/^DELETE FROM designs/.test(statement)) {
             const index = rows.findIndex((row) => row.id === this.args[0] && row.userId === this.args[1]);
             if (index !== -1) rows.splice(index, 1);
@@ -226,5 +226,35 @@ test("DELETE without a session is refused, and without D1 answers 503", async ()
   const dry = await handleDesignSession(request(undefined, "DELETE"), { ...envWith(), DB: null });
   assert.equal(dry.status, 503);
   assert.equal((await bodyJson(dry)).error, "no_database");
+});
+
+test("the conversation transcript round-trips with the draft, cleaned and bounded (D55)", async () => {
+  const env = envWith();
+  const body = {
+    ...DESIGN(),
+    transcript: [
+      { role: "user", text: "做个数独" },
+      { role: "spark", text: "好，做多大？" },
+      { role: "system", text: "ignored role" },
+      { role: "user", text: "" },
+      { role: "user", text: 42 },
+    ],
+  };
+  const saved = await handleDesignSession(request(body, "PUT"), env);
+  assert.equal(saved.status, 200);
+  const got = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.deepEqual(got.design.transcript, [
+    { role: "user", text: "做个数独" },
+    { role: "spark", text: "好，做多大？" },
+  ]);
+
+  // A long conversation is capped (60 entries), and a line's text is capped too.
+  const long = Array.from({ length: 80 }, (_, index) => ({ role: "user", text: `line ${index}` }));
+  long[0] = { role: "user", text: "x".repeat(5000) };
+  const capped = await handleDesignSession(request({ ...DESIGN(), transcript: long }, "PUT"), env);
+  assert.equal(capped.status, 200);
+  const after = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.equal(after.design.transcript.length, 60);
+  assert.equal(after.design.transcript[0].text.length, 2000, "one line is bounded");
 });
 

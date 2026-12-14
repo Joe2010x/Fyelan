@@ -375,6 +375,7 @@ function boot({
   context.FyelanPromptPlaySafety = safety;
   context.FyelanPromptPlayPhrases = phrases;
   context.FyelanPromptPlayKnowledge = knowledge;
+  context.FyelanPromptPlayBrief = require("../promptplay/brief.js");
   context.FyelanPromptPlayLedger = ledgerModule;
   context.FyelanPromptPlayPlanner = require("../promptplay/planner.js");
   context.FyelanPromptPlayReview = require("../promptplay/review.js");
@@ -815,6 +816,159 @@ test("a note on a line is saved with the draft and exported in the review report
   const refinedFrame = page.dom.getElementById("generated-frame");
   refinedFrame.listeners.load[0]();
   assert.match(refinedFrame.messages[0].source, /refined/, "the frame receives the revised source");
+});
+
+test("a preset carries the game's conventions into the brief, and the build receives the brief (D55)", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 1, "the confirmed design compiled");
+  const sent = JSON.parse(compileCalls[0].init.body);
+  assert.ok(Array.isArray(sent.spec.brief.conventions), "the 3×3-box convention travelled in the spec");
+  assert.ok(sent.spec.brief.conventions.some((line) => /3×3 宫/.test(line)), "in the user's language");
+  assert.equal(sent.spec.brief.quotes[sent.spec.brief.quotes.length - 1].text, "我想做数独", "the user's own words are kept");
+  assert.ok(Array.isArray(sent.transcript), "the legacy draft sends the conversation for the build");
+  const userLine = sent.transcript.find((entry) => entry.role === "user");
+  assert.equal(userLine.text, "我想做数独");
+});
+
+test("the brief's assumptions: one Confirm press reports them, the next keeps them and builds (D55)", async () => {
+  // A complete design whose gate decisions are already the user's, plus one open assumption.
+  const spec = schema.sampleDesign();
+  spec.brief.assumptions = [{
+    text: "2–4 players at a party", about: "audience", confidence: 0.6, basis: "user said party", confirmed: false,
+  }];
+  const confirmed = { state: "confirmed", source: "user" };
+  const page = boot({
+    restoreDesign: {
+      spec,
+      ledger: { fields: { concept: confirmed, mechanic: confirmed, winlose: confirmed, board: confirmed, difficulty: confirmed } },
+      phase: "wait",
+      language: "en",
+    },
+  });
+  await flush();
+
+  // A review finding names the open assumption, and nothing has been built yet.
+  assert.equal(page.byId.get("design-review").hidden, false);
+  assert.ok(nodeText(page.byId.get("design-review")).includes("assumption"));
+
+  const confirm = page.byId.get("confirm");
+  confirm.click();
+  await flush();
+  assert.ok(
+    chatTexts(page).some((text) => /design brief are still open/.test(text)),
+    `press 1 reports the brief: ${chatTexts(page).join(" | ")}`,
+  );
+  assert.ok(chatTexts(page).some((text) => /2–4 players at a party/.test(text)), "the assumption is named");
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 0, "nothing is built yet");
+
+  confirm.click();
+  await flush();
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 1, "press 2 keeps the assumption and builds");
+  const sent = JSON.parse(compileCalls[0].init.body);
+  assert.equal(sent.spec.brief.assumptions[0].confirmed, true, "the user kept it — now it is confirmed");
+  assert.equal(page.byId.get("design-review").hidden, true, "the finding is gone after the accept");
+});
+
+test("the build step's questions re-enter the design conversation, and no game is built (D55)", async () => {
+  const page = boot({
+    compileStatus: 409,
+    compileBody: {
+      error: "needs_clarification",
+      reason: "not_understood",
+      questions: [{ text: "How big should the cells be?", about: "brief.base.cell" }],
+      conflicts: [],
+      missing: [],
+    },
+  });
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const texts = chatTexts(page);
+  assert.ok(texts.some((text) => /stopped to check 1 thing/.test(text)), `the chat says the build stopped: ${texts.join(" | ")}`);
+  assert.ok(texts.some((text) => /How big should the cells be\?/.test(text)), "the question is shown");
+  assert.equal(page.logs.some(([label]) => label === "[promptplay] compiled"), false, "nothing was compiled or mounted");
+  assert.equal(page.byId.get("studio-tab-design").attributes["aria-selected"], "true", "the Design tab opens");
+
+  // The question is persisted in the brief (a remark + an open question, sourced to the build step).
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the draft was saved");
+  const saved = JSON.parse(put.init.body);
+  assert.equal(saved.spec.brief.remarks[0].source, "implementation");
+  assert.equal(saved.spec.brief.remarks[0].text, "How big should the cells be?");
+  assert.equal(saved.spec.brief.openQuestions[0].text, "How big should the cells be?");
+});
+
+test("'a bit smaller' from the user is a numeric brief.base change, and the next build carries it (D55)", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+  assert.equal(page.calls.filter((call) => call.url === "/api/design/compile").length, 1);
+
+  page.byId.get("user-input").value = "格子小一点";
+  page.byId.get("send").click();
+  await flush();
+  assert.ok(chatTexts(page).some((text) => /36px → 31px/.test(text)), "the reply names the number change");
+
+  // No proposals and no open brief items: one press builds again, with the override in the spec.
+  page.byId.get("confirm").click();
+  await flush();
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 2);
+  const sent = JSON.parse(compileCalls[1].init.body);
+  assert.equal(sent.spec.brief.base.cell.px, 31);
+  assert.equal(sent.spec.brief.base.surface.maxWidthPx, 324);
+});
+
+test("the conversation transcript is saved with the draft and restored on reload (D55)", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the draft was saved");
+  const saved = JSON.parse(put.init.body);
+  assert.ok(Array.isArray(saved.transcript) && saved.transcript.length >= 2);
+  const userEntry = saved.transcript.find((entry) => entry.role === "user");
+  assert.equal(userEntry.text, "我想做数独");
+  assert.ok(saved.transcript.some((entry) => entry.role === "spark"), "the assistant's lines are kept too");
+
+  // A reopened draft restores the conversation before the greeting.
+  const restored = boot({
+    restoreDesign: {
+      spec: schema.emptyDesign(),
+      ledger: { fields: {} },
+      phase: "wait",
+      language: "en",
+      transcript: [{ role: "user", text: "做个数独" }, { role: "spark", text: "好，做多大？" }],
+    },
+  });
+  await flush();
+  const texts = chatTexts(restored);
+  assert.ok(texts.includes("做个数独"), "the restored conversation is rendered");
+  assert.ok(texts.includes("好，做多大？"));
+  const lines = restored.byId.get("chat-log").children;
+  const userLine = lines.find((node) => node.textContent === "做个数独");
+  assert.match(userLine.className, /chat-user/, "a restored user line keeps its bubble");
 });
 
 test("publishing creates a listing for the compiled build, not a second build", async () => {

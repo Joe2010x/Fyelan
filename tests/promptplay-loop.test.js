@@ -219,3 +219,46 @@ test("a mixed utterance keeps the safe value and reframes the blocked one", () =
   assert.equal(next.turnsSinceProgress, 0);
 });
 
+test("an old draft without a brief gets a valid one before a brief write lands (D55)", () => {
+  const old = schema.emptyDesign();
+  delete old.brief;
+  const session = createSession({ spec: old });
+  assert.equal(typeof session.spec.brief.audience, "string", "the session starts with a complete brief");
+  // A brief update applied to a spec with no brief still leaves a valid design draft.
+  const raw = schema.emptyDesign();
+  delete raw.brief;
+  const updated = loop.applyUpdates(raw, { "brief.assumptions": [{ text: "phone", confidence: 0.5, confirmed: false }] });
+  assert.equal(schema.validateShape(updated).ok, true, schema.validateShape(updated).errors.join("; "));
+  assert.equal(updated.brief.assumptions.length, 1);
+  assert.equal(Array.isArray(updated.brief.quotes), true);
+});
+
+test("a brief write counts as progress, but a quote alone does not (D55)", () => {
+  let session = createSession({ spec: schema.emptyDesign() });
+  ({ session } = step(session, { type: "greet" }));
+
+  // "A bit smaller": a base override is a real decision, so it resets the stall counter.
+  const smaller = step(session, {
+    type: "utterance",
+    updates: { "brief.base": { cell: { px: 30 } } },
+    source: "user",
+  });
+  assert.equal(smaller.session.spec.brief.base.cell.px, 30);
+  assert.equal(smaller.session.turnsSinceProgress, 0, "a base override is progress");
+
+  // A quote is recorded on every message; it must not let the conversation drift forever.
+  const quoted = step(smaller.session, {
+    type: "utterance",
+    updates: { "brief.quotes": [{ text: "just chatting" }] },
+  });
+  assert.equal(quoted.session.turnsSinceProgress, 1, "a quote alone is not progress");
+
+  // An assumption is progress; confirming it later is progress too.
+  const assumed = step(quoted.session, {
+    type: "utterance",
+    updates: { "brief.assumptions": [{ text: "Played in a group", about: "audience", confidence: 0.6 }] },
+  });
+  assert.equal(assumed.session.spec.brief.assumptions.length, 1);
+  assert.equal(assumed.session.turnsSinceProgress, 0);
+});
+

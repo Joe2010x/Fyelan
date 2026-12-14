@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { handleDesignLlm } = require("../src/design-llm.js");
+const schema = require("../promptplay/schema.js");
 
 /**
  * Contract tests for `/api/design/llm` (Phase 2b). These run in node: the ESM handler is required
@@ -634,6 +635,100 @@ test("a bug report is answered without calling the model, and never claims a cod
     assert.deepEqual(body.updates, {});
     assert.equal(body.replyOnly, true);
     assert.match(body.reply, /操作、规则还是目标/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("a turn keeps assumptions and remarks in their own channels, and the prompt carries the brief rules (D55)", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({
+      updates: { "meta.summary": "聚会小游戏" },
+      assumptions: [{ text: "2–4 players at a party", about: "audience", confidence: 0.7, basis: "用户说聚会" }],
+      remarks: [{ text: "prefers calm colours" }],
+    }),
+    speech: "我猜是聚会时几个人一起玩的小游戏，对吗？",
+    onCall: (body) => calls.push(body),
+  });
+  try {
+    const response = await handleDesignLlm(
+      post({ kind: "turn", message: "做个聚会小游戏", language: "en", detected: "zh-CN", spec: schema.emptyDesign() }),
+      envWith({}),
+    );
+    assert.equal(response.status, 200);
+    const body = await bodyJson(response);
+    assert.equal(body.updates["meta.summary"], "聚会小游戏");
+    assert.equal("brief.assumptions" in body.updates, false, "an assumption never becomes an update");
+    assert.equal(body.assumptions.length, 1);
+    assert.equal(body.assumptions[0].text, "2–4 players at a party");
+    assert.equal(body.assumptions[0].about, "audience");
+    assert.equal(body.assumptions[0].confirmed, false, "the model never confirms its own assumption");
+    assert.equal(body.remarks[0].source, "assistant");
+    assert.equal(body.remarks[0].resolved, false);
+
+    // The extract prompt now carries the game's conventions (what a Sudoku / Klotski really is) and
+    // the rules that keep an assumption out of the field values.
+    const extractSystem = calls[0].messages[0].content;
+    assert.match(extractSystem, /3×3 boxes are separated by a thicker border/);
+    assert.match(extractSystem, /4×5 board with 10 pieces/);
+    assert.match(extractSystem, /record it in "assumptions"/);
+    assert.match(extractSystem, /brief\.base/);
+    assert.match(extractSystem, /brief\.audience/);
+    // The voice is told what the note-taker assumed, so it says so in its own words.
+    assert.match(calls[1].messages[0].content, /recorded 1 assumption/);
+    assert.match(calls[1].messages[0].content, /2–4 players at a party/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("a size refinement updates brief.base as a sparse override merged with the current one (D55)", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  spec.brief.base = { cell: { px: 30 } };
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({ updates: { "brief.base": { cell: { px: 24 }, surface: { maxWidthPx: 320 } } } }),
+    speech: "好，格子再小一点。",
+  });
+  try {
+    const body = await bodyJson(await handleDesignLlm(
+      post({ kind: "turn", message: "格子小一点", language: "zh-CN", detected: "zh-CN", spec }),
+      envWith({}),
+    ));
+    assert.deepEqual(body.updates["brief.base"], { surface: { maxWidthPx: 320 }, cell: { px: 24 } });
+    assert.equal(body.sources["brief.base"], "assistant");
+    // A malformed/out-of-range base is clamped, never stored raw.
+    assert.equal("surface" in body.updates["brief.base"], true);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("an unsafe assumption is dropped, and build questions reach the voice (D55)", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({
+    extract: JSON.stringify({
+      updates: {},
+      assumptions: [{ text: "kill the enemy", confidence: 0.9 }, { text: "Played on a phone", about: "audience", confidence: 0.5 }],
+    }),
+    speech: "有个细节想确认一下。",
+    onCall: (body) => calls.push(body),
+  });
+  try {
+    const body = await bodyJson(await handleDesignLlm(
+      post({
+        kind: "turn",
+        message: "继续",
+        language: "en",
+        pendingQuestions: ["How big should the cells be?"],
+        spec: schema.emptyDesign(),
+      }),
+      envWith({}),
+    ));
+    assert.equal(body.assumptions.length, 1);
+    assert.equal(body.assumptions[0].text, "Played on a phone");
+    assert.match(calls[1].messages[0].content, /How big should the cells be\?/);
   } finally {
     global.fetch = originalFetch;
   }

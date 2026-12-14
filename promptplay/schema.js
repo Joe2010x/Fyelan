@@ -64,6 +64,34 @@
   // The numbers behind the win condition (D41). Written as one object (it has no checklist field of
   // its own), so a producer can never overwrite a neighbouring answer through it.
   WRITABLE_PATHS["rules.goal"] = "object";
+  // The design brief (D55): the background a game needs to be *built as intended* — audience,
+  // experience, non-goals, the scale baseline and the game's conventions. None of it is a checklist
+  // field (the sixteen validators stay the gate); it is the briefing the generation step reads.
+  WRITABLE_PATHS["brief.audience"] = "string";
+  WRITABLE_PATHS["brief.experience"] = "string";
+  WRITABLE_PATHS["brief.nonGoals"] = "array";
+  WRITABLE_PATHS["brief.base"] = "object";
+  WRITABLE_PATHS["brief.conventions"] = "array";
+
+  /**
+   * The design brief's defaults (D55). `base` starts *sparse*: only the values a designer overrode
+   * live in the spec, and `promptplay/brief.js` derives the rest from the mechanic's knowledge
+   * entry, so a derived value can change with the catalogue without an old spec freezing it.
+   */
+  function emptyBrief() {
+    return {
+      audience: "",
+      experience: "",
+      nonGoals: [],
+      base: {},
+      conventions: [],
+      assumptions: [],
+      openQuestions: [],
+      acceptance: [],
+      quotes: [],
+      remarks: [],
+    };
+  }
 
   /**
    * A fresh, structurally valid spec with only the *structural* defaults set. Decidable fields
@@ -115,6 +143,7 @@
         restartOnRefresh: true,
       },
       feasibility: { runnableInBrowser1: true, reasons: [], needs: [] },
+      brief: emptyBrief(),
     };
   }
 
@@ -265,6 +294,97 @@
       if (!Array.isArray(feasibility.needs)) errors.push("feasibility.needs: must be an array");
     }
 
+    // The design brief (D55) is optional: a draft saved before it existed still restores, exactly as
+    // with `rules.goal` (D41). When present, its shape is checked so a malformed brief never reaches
+    // the generation prompt.
+    if (spec.brief !== undefined) {
+      const brief = spec.brief;
+      if (!isObject(brief)) errors.push("brief: not an object");
+      else {
+        for (const key of ["audience", "experience"]) {
+          if (typeof brief[key] !== "string") errors.push(`brief.${key}: must be a string`);
+        }
+        for (const key of ["nonGoals", "conventions"]) {
+          if (!Array.isArray(brief[key]) || brief[key].some((item) => typeof item !== "string")) {
+            errors.push(`brief.${key}: must be an array of strings`);
+          }
+        }
+        for (const key of ["assumptions", "openQuestions", "acceptance", "quotes", "remarks"]) {
+          if (!Array.isArray(brief[key])) {
+            errors.push(`brief.${key}: must be an array`);
+            continue;
+          }
+          for (const entry of brief[key]) {
+            if (!isObject(entry) || typeof entry.text !== "string") {
+              errors.push(`brief.${key}: entries need a text string`);
+              break;
+            }
+          }
+        }
+        if (Array.isArray(brief.assumptions)) {
+          for (const entry of brief.assumptions) {
+            if (!isObject(entry) || typeof entry.text !== "string") break;
+            if (entry.confidence !== undefined
+              && (typeof entry.confidence !== "number" || entry.confidence < 0 || entry.confidence > 1)) {
+              errors.push("brief.assumptions.confidence: must be a number 0..1");
+              break;
+            }
+            if (entry.confirmed !== undefined && typeof entry.confirmed !== "boolean") {
+              errors.push("brief.assumptions.confirmed: must be a boolean");
+              break;
+            }
+          }
+        }
+        if (Array.isArray(brief.remarks)) {
+          for (const entry of brief.remarks) {
+            if (!isObject(entry) || typeof entry.text !== "string") break;
+            if (entry.resolved !== undefined && typeof entry.resolved !== "boolean") {
+              errors.push("brief.remarks.resolved: must be a boolean");
+              break;
+            }
+            if (entry.kind !== undefined && !["remark", "patch"].includes(entry.kind)) {
+              errors.push("brief.remarks.kind: must be remark|patch");
+              break;
+            }
+          }
+        }
+        if (!isObject(brief.base)) errors.push("brief.base: not an object");
+        else {
+          const range = (value, min, max, label) => {
+            if (value === undefined) return;
+            if (!Number.isInteger(value) || value < min || value > max) {
+              errors.push(`brief.base.${label}: integer ${min}..${max}`);
+            }
+          };
+          if (brief.base.surface !== undefined && !isObject(brief.base.surface)) errors.push("brief.base.surface: not an object");
+          if (isObject(brief.base.surface)) {
+            range(brief.base.surface.maxWidthPx, 160, 1280, "surface.maxWidthPx");
+            range(brief.base.surface.maxHeightPx, 160, 1280, "surface.maxHeightPx");
+          }
+          if (brief.base.cell !== undefined && !isObject(brief.base.cell)) errors.push("brief.base.cell: not an object");
+          if (isObject(brief.base.cell)) {
+            range(brief.base.cell.px, 16, 128, "cell.px");
+            range(brief.base.cell.gapPx, 0, 24, "cell.gapPx");
+          }
+          if (brief.base.group !== undefined && !isObject(brief.base.group)) errors.push("brief.base.group: not an object");
+          if (isObject(brief.base.group)) {
+            range(brief.base.group.cols, 1, 12, "group.cols");
+            range(brief.base.group.rows, 1, 12, "group.rows");
+            range(brief.base.group.borderPx, 1, 8, "group.borderPx");
+            if (brief.base.group.shade !== undefined && typeof brief.base.group.shade !== "boolean") {
+              errors.push("brief.base.group.shade: must be a boolean");
+            }
+          }
+          range(brief.base.hitTargetMinPx, 16, 128, "hitTargetMinPx");
+          if (brief.base.type !== undefined && !isObject(brief.base.type)) errors.push("brief.base.type: not an object");
+          if (isObject(brief.base.type)) {
+            range(brief.base.type.cellPx, 8, 64, "type.cellPx");
+            range(brief.base.type.labelPx, 8, 64, "type.labelPx");
+          }
+        }
+      }
+    }
+
     return { ok: errors.length === 0, errors };
   }
 
@@ -277,6 +397,7 @@
     RUNTIME_TARGET,
     FIELD_KEYS,
     WRITABLE_PATHS,
+    emptyBrief,
     emptyDesign,
     sampleDesign,
     validateShape,

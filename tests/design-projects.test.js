@@ -64,9 +64,9 @@ function fakeDb() {
               createdAt, updatedAt, parentArtifactId: null,
             });
           } else if (/^UPDATE designs/.test(statement)) {
-            const [spec, ledger, phase, language, notes, title, mechanic, updatedAt, id, userId] = this.args;
+            const [spec, ledger, phase, language, notes, transcript, title, mechanic, updatedAt, id, userId] = this.args;
             const row = designs.find((entry) => entry.id === id && entry.userId === userId);
-            if (row) Object.assign(row, { spec, ledger, phase, language, notes, title, mechanic, updatedAt });
+            if (row) Object.assign(row, { spec, ledger, phase, language, notes, transcript, title, mechanic, updatedAt });
           } else if (/^DELETE FROM builds/.test(statement)) {
             const designId = this.args[0];
             for (let index = builds.length - 1; index >= 0; index -= 1) {

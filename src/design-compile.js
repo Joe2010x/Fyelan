@@ -15,8 +15,10 @@ import { createAuth } from "./auth.js";
 import schema from "../promptplay/schema.js";
 import generate from "../promptplay/generate.js";
 import contract from "../promptplay/contract.js";
+import brief from "../promptplay/brief.js";
 import buildModule from "../promptplay/build.js";
 import { complete } from "./design-llm.js";
+import { cleanTranscript } from "./design-draft.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 256 * 1024;
@@ -135,13 +137,19 @@ async function compileOnce(env, {
   baseSource = null,
   instruction = "",
   notes = [],
+  briefText = null,
+  conversation = [],
+  changes = [],
+  understanding = null,
 }) {
   const prompt = contract.buildCodegenPrompt({
     spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+    brief: briefText, conversation, changes, understanding,
   });
   if (typeof env.compileEngine === "function") {
     const result = await env.compileEngine({
       ...prompt, spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+      brief: briefText, conversation, changes, understanding,
     });
     if (typeof result === "string") return { text: result, model: "test" };
     return { text: result?.text ?? "", model: result?.model || "test" };
@@ -153,6 +161,48 @@ async function compileOnce(env, {
     timeoutMs: SANDBOX_TIMEOUT_MS * 5,
   });
   return { text: result.text, model: result.model };
+}
+
+/**
+ * The restatement call (D55): before writing any code the implementation model says what it
+ * understood — or says it does not understand and asks. Returns
+ * `{ status: "ok", restatement } | { status: "clarify", verdict, restatement } | { status: "skipped", reason }`.
+ * A transport/parse failure is *skipped* (the compiler still runs, as before D55); a model that
+ * answers `understood: false`, misses an acceptance id or raises a question is *clarify* — no code.
+ */
+async function restateOnce(env, { spec, briefText, acceptance, conversation }) {
+  const prompt = contract.buildRestatePrompt({ spec, brief: briefText, acceptance, conversation });
+  let text = "";
+  try {
+    if (typeof env.restateEngine === "function") {
+      const result = await env.restateEngine({ ...prompt, spec, brief: briefText, acceptance, conversation });
+      text = typeof result === "string" ? result : (result?.text ?? "");
+    } else {
+      const result = await complete(env, {
+        ...prompt,
+        temperature: 0,
+        maxTokens: 500,
+        timeoutMs: SANDBOX_TIMEOUT_MS,
+      });
+      text = result.text;
+    }
+  } catch (error) {
+    return { status: "skipped", reason: String((error && error.message) || error) };
+  }
+  const restatement = contract.parseRestatement(text);
+  if (!restatement) return { status: "skipped", reason: "unreadable restatement" };
+  const verdict = contract.checkRestatement(restatement, acceptance);
+  if (!verdict.ok) return { status: "clarify", verdict, restatement };
+  return { status: "ok", restatement };
+}
+
+/** The build's change list: bounded strings (e.g. "cell.px 44→36"), never free-form objects. */
+function cleanChanges(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === "string" ? entry.trim().slice(0, 160) : ""))
+    .filter(Boolean)
+    .slice(0, 20);
 }
 
 /** Entry point for `/api/design/compile`; `src/index.js` routes it. */
@@ -209,22 +259,58 @@ export async function handleDesignCompile(request, env) {
   const designId = body && typeof body.designId === "string" && body.designId !== ""
     ? body.designId.slice(0, 64)
     : null;
+  let transcript = [];
   if (designId) {
     let owned;
     try {
-      owned = await env.DB.prepare("SELECT id FROM designs WHERE id = ? AND user_id = ?")
+      owned = await env.DB.prepare("SELECT id, transcript FROM designs WHERE id = ? AND user_id = ?")
         .bind(designId, userId)
         .first();
     } catch {
       return json({ error: "storage_failed" }, 503);
     }
     if (!owned) return json({ error: "not_found" }, 404);
+    // The conversation lives with the project (D55): the server reads it itself instead of trusting
+    // the request body, so a long transcript never stretches the POST body.
+    try {
+      const stored = typeof owned.transcript === "string" ? JSON.parse(owned.transcript) : owned.transcript;
+      transcript = cleanTranscript(stored);
+    } catch {
+      transcript = [];
+    }
+  } else {
+    transcript = cleanTranscript(body && body.transcript);
   }
 
   const manifest = generate.buildManifest(spec);
   const config = generate.engineConfig(spec);
   const ui = generate.buildUi(spec);
   const specHash = await buildModule.sha256(JSON.stringify(spec));
+
+  // The design brief and its acceptance criteria travel to the compiler (D55); the conversation is
+  // context, the brief is the normative contract.
+  const briefText = brief.compose(spec);
+  const acceptance = brief.acceptanceFor(spec);
+  const changes = cleanChanges(body && body.changes);
+
+  // The restatement gate (D55): the implementation model says what it understood first — or says it
+  // does not understand and asks. A question/conflict/missing acceptance id refuses to compile (409)
+  // and no build is stored; a failed or unreadable call is skipped so the compiler still runs.
+  const restated = await restateOnce(env, { spec, briefText, acceptance, conversation: transcript });
+  if (restated.status === "clarify") {
+    return json({
+      error: "needs_clarification",
+      reason: restated.verdict.reason,
+      questions: restated.verdict.questions,
+      conflicts: restated.verdict.conflicts,
+      missing: restated.verdict.missing,
+      restatement: restated.restatement,
+    }, 409);
+  }
+  const understanding = restated.status === "ok" ? restated.restatement : null;
+  const restatementRecord = restated.status === "ok"
+    ? restated.restatement
+    : { skipped: true, reason: restated.reason };
 
   let previous = null;
   let errors = [];
@@ -235,6 +321,7 @@ export async function handleDesignCompile(request, env) {
     try {
       compiled = await compileOnce(env, {
         spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
+        briefText, conversation: transcript, changes, understanding,
       });
     } catch (error) {
       return json({
@@ -305,6 +392,11 @@ export async function handleDesignCompile(request, env) {
         parentBuildId,
         designId,
         baseSourceHash: baseSource ? await buildModule.sha256(baseSource) : null,
+        // D55: the restatement the compiler produced (or why it was skipped), the explicit changes
+        // it was asked to make, and the scale baseline it compiled against.
+        restatement: restatementRecord,
+        changes,
+        base: brief.baseFor(spec),
       },
       summary: validation.summary,
     };

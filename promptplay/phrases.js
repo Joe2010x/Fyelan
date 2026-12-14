@@ -102,6 +102,8 @@
       gameHowTo: "In {name}: {howToPlay}",
       askDesign: "Would you like me to design a {name} game? I'll fill the checklist and you can tweak it.",
       knownGames: "I know these classic games: {games}. Which one would you like to make?",
+      assumeParty: "Played by a small group at a casual gathering, in short rounds",
+      refined: "Adjusted the look — {change}.",
     },
     sv: {
       greet: "Välkommen — jag är Spark. Låt oss designa ett spel tillsammans. Vad vill du göra?",
@@ -125,6 +127,8 @@
       gameHowTo: "I {name}: {howToPlay}",
       askDesign: "Vill du att jag designar ett {name}-spel? Jag fyller i listan och du kan ändra.",
       knownGames: "Jag kan de här klassiska spelen: {games}. Vilket vill du göra?",
+      assumeParty: "Spelas av en liten grupp vid ett informellt tillfälle, i korta rundor",
+      refined: "Jag justerade utseendet — {change}.",
     },
     no: {
       greet: "Velkommen — jeg er Spark. La oss designe et spill sammen. Hva vil du lage?",
@@ -148,6 +152,8 @@
       gameHowTo: "I {name}: {howToPlay}",
       askDesign: "Vil du at jeg designer et {name}-spill? Jeg fyller ut listen og du kan endre.",
       knownGames: "Jeg kan disse klassiske spillene: {games}. Hvilket vil du lage?",
+      assumeParty: "Spilles av en liten gruppe i en uformell setting, i korte runder",
+      refined: "Jeg justerte utseendet — {change}.",
     },
     "zh-CN": {
       greet: "欢迎，我是 Spark。我们一起设计一个游戏吧，你想做什么？",
@@ -171,6 +177,8 @@
       gameHowTo: "{name}的玩法：{howToPlay}",
       askDesign: "要做一个{name}游戏吗？我先帮你把清单填好，你可以慢慢改。",
       knownGames: "我知道这些经典游戏：{games}。你想做哪一个？",
+      assumeParty: "聚会场合，几个人一起玩，一局时间不长",
+      refined: "外观调好了——{change}。",
     },
   };
 

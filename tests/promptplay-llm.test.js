@@ -4,6 +4,7 @@ const schema = require("../promptplay/schema.js");
 const fields = require("../promptplay/fields.js");
 const loop = require("../promptplay/loop.js");
 const llm = require("../promptplay/llm.js");
+const knowledge = require("../promptplay/knowledge.js");
 
 const { stubProvider, httpProvider, resolve, withFallback, FIELD_LABELS } = llm;
 
@@ -287,5 +288,47 @@ test("a bug report is answered, never stored as a field value", () => {
   assert.deepEqual(result.updates, {});
   assert.equal(result.replyOnly, true);
   assert.match(result.reply, /操作、规则还是目标/);
+});
+
+test("a preset carries the game's conventions (D55): a Sudoku's 3×3 boxes, a Klotski's 4×5 board", () => {
+  const sudoku = stubProvider.turn(schema.emptyDesign(), "我想做数独", { lastNudge: "name", language: "zh-CN" });
+  assert.ok(Array.isArray(sudoku.updates["brief.conventions"]));
+  assert.ok(sudoku.updates["brief.conventions"].some((line) => /3×3 宫/.test(line)));
+  const spec = loop.applyUpdates(schema.emptyDesign(), sudoku.updates);
+  assert.equal(fields.roadmap(spec).isComplete, true, "the conventions do not disturb the checklist");
+
+  const klotski = stubProvider.turn(schema.emptyDesign(), "make a klotski game", { lastNudge: "name", language: "en" });
+  assert.ok(klotski.updates["brief.conventions"].some((line) => /4×5/.test(line)));
+});
+
+test("a size refinement becomes a numeric brief.base change, not a guess (D55)", () => {
+  const spec = loop.applyUpdates(schema.emptyDesign(), knowledge.preset(knowledge.byKind("grid-deduction"), "zh-CN").updates);
+  const result = stubProvider.turn(spec, "格子小一点", { lastNudge: "name", language: "zh-CN" });
+  assert.equal(result.updates["brief.base"].cell.px, 31, "36px → ~31px, a number both agents read");
+  assert.equal(result.updates["brief.base"].surface.maxWidthPx, 324);
+  assert.equal(result.sources["brief.base"], "user", "the user asked for it");
+  assert.match(result.reply, /36px → 31px/, "the reply names the number");
+
+  // Bigger goes the other way, clamped to the base range.
+  const bigger = stubProvider.turn(spec, "太小了，大一点", { lastNudge: "name", language: "zh-CN" });
+  assert.ok(bigger.updates["brief.base"].cell.px > 36);
+  // A message that is not a refinement leaves the base alone.
+  const plain = stubProvider.turn(spec, "Hello there", { lastNudge: "name", language: "en" });
+  assert.equal("brief.base" in plain.updates, false);
+});
+
+test("a party hint becomes an explicit assumption, and a note that fits no field becomes a remark", () => {
+  const spec = schema.emptyDesign();
+  const party = stubProvider.turn(spec, "我想做一个聚会用的小游戏", { lastNudge: "concept", language: "zh-CN" });
+  assert.equal(party.assumptions.length, 1);
+  assert.equal(party.assumptions[0].about, "audience");
+  assert.equal(party.assumptions[0].confirmed, false, "an assumption is never self-confirmed");
+  // It is an assumption, not a field value.
+  assert.equal(Object.keys(party.updates).some((path) => path.startsWith("brief.assumptions")), false);
+
+  const note = stubProvider.turn(spec, "顺便说一下，我更喜欢柔和一点的配色方案", { lastNudge: null, language: "zh-CN" });
+  assert.deepEqual(note.updates, {});
+  assert.equal(note.remarks.length, 1);
+  assert.equal(note.remarks[0].source, "user");
 });
 

@@ -31,12 +31,13 @@
     typeof module !== "undefined" ? require("./safety.js") : root.FyelanPromptPlaySafety,
     typeof module !== "undefined" ? require("./ledger.js") : root.FyelanPromptPlayLedger,
     typeof module !== "undefined" ? require("./planner.js") : root.FyelanPromptPlayPlanner,
+    typeof module !== "undefined" ? require("./brief.js") : root.FyelanPromptPlayBrief,
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayLoop = api;
 })(
   typeof globalThis !== "undefined" ? globalThis : this,
-  function (schema, fields, persona, safety, ledgerOf, planner) {
+  function (schema, fields, persona, safety, ledgerOf, planner, brief) {
     const { clone } = schema;
     const { roadmap } = fields;
     const { GREET, turnBudgetForLevel } = persona;
@@ -54,9 +55,15 @@
      */
     function createSession({ spec, level = 1, turnBudget, language = "en", greeting, ledger } = {}) {
       const budget = turnBudget == null ? turnBudgetForLevel(level) : turnBudget;
+      const fresh = clone(spec);
+      // An old draft saved before the brief existed gets a complete, empty one (D55), so a later
+      // brief write never leaves a half-shaped object the draft validator would refuse.
+      if (brief && fresh && typeof fresh === "object" && !Array.isArray(fresh)) {
+        fresh.brief = brief.normalize(fresh.brief);
+      }
       return {
         phase: "greet",
-        spec: clone(spec),
+        spec: fresh,
         ledger: ledgerOf.clone(ledger),
         level,
         turnBudget: budget,
@@ -72,7 +79,13 @@
 
     /** Set dotted-path values on a spec (the extraction hook's output, applied by the skeleton). */
     function applyUpdates(spec, updates) {
-      for (const [path, value] of Object.entries(updates || {})) {
+      const entries = Object.entries(updates || {});
+      // A brief write normalises the brief first (D55): an old spec may have none, and a partial
+      // object must never reach the draft validator.
+      if (brief && entries.some(([path]) => path.startsWith("brief.")) && spec && typeof spec === "object") {
+        spec.brief = brief.normalize(spec.brief);
+      }
+      for (const [path, value] of entries) {
         const parts = path.split(".");
         let node = spec;
         for (let i = 0; i < parts.length - 1; i++) {
@@ -91,6 +104,28 @@
         after.counts.red < before.counts.red ||
         after.counts.yellow < before.counts.yellow
       );
+    }
+
+    /**
+     * A brief write counts as progress too (D55): an assumption recorded, a remark resolved, the
+     * audience/experience/base set. Quotes alone do not — every message carries its own words, and
+     * counting them would let a conversation drift without ever spending the turn budget.
+     */
+    function briefProgressed(beforeSpec, afterSpec) {
+      if (!brief) return false;
+      const a = brief.normalize(beforeSpec && beforeSpec.brief);
+      const b = brief.normalize(afterSpec && afterSpec.brief);
+      if (a.audience !== b.audience || a.experience !== b.experience) return true;
+      if (a.nonGoals.length !== b.nonGoals.length || a.conventions.length !== b.conventions.length) return true;
+      if (JSON.stringify(a.base) !== JSON.stringify(b.base)) return true;
+      if (a.assumptions.length !== b.assumptions.length) return true;
+      if (a.remarks.length !== b.remarks.length || a.openQuestions.length !== b.openQuestions.length) return true;
+      const confirmedBefore = a.assumptions.filter((entry) => entry.confirmed).length;
+      const confirmedAfter = b.assumptions.filter((entry) => entry.confirmed).length;
+      if (confirmedAfter > confirmedBefore) return true;
+      const resolvedBefore = a.remarks.filter((entry) => entry.resolved).length + a.openQuestions.filter((entry) => entry.resolved).length;
+      const resolvedAfter = b.remarks.filter((entry) => entry.resolved).length + b.openQuestions.filter((entry) => entry.resolved).length;
+      return resolvedAfter > resolvedBefore;
     }
 
     /**
@@ -123,7 +158,7 @@
       // Clone first so applying the updates never mutates the session's spec (step must be pure).
       const spec = applyUpdates(clone(session.spec), safe);
       const after = roadmap(spec);
-      const didProgress = progressed(before, after);
+      const didProgress = progressed(before, after) || briefProgressed(session.spec, spec);
       const paths = Object.keys(safe);
       // Who decided what: a value the user typed is theirs, a value the model or a preset wrote is a
       // proposal until they accept it (promptplay/ledger.js). Only the paths that were actually

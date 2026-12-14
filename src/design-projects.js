@@ -65,7 +65,7 @@ function projectFromRow(row, latest) {
   };
 }
 
-const DESIGN_COLUMNS = `id, title, mechanic, spec, ledger, phase, language, notes,
+const DESIGN_COLUMNS = `id, title, mechanic, spec, ledger, phase, language, notes, transcript,
          parent_artifact_id AS parentArtifactId, updated_at AS updatedAt`;
 
 /** The list the sidebar renders: metadata only, so a page load never downloads 50 specs. */
@@ -136,6 +136,7 @@ export async function createDesign(env, userId, { title = null } = {}) {
     phase: "wait",
     language: null,
     notes: [],
+    transcript: [],
     parentArtifactId: null,
     updatedAt: now,
     latestBuildId: null,
@@ -159,12 +160,13 @@ export async function saveDesign(env, userId, id, body) {
   const now = Date.now();
   await env.DB.prepare(
     `UPDATE designs
-        SET spec = ?, ledger = ?, phase = ?, language = ?, notes = ?, title = ?, mechanic = ?, updated_at = ?
+        SET spec = ?, ledger = ?, phase = ?, language = ?, notes = ?, transcript = ?, title = ?, mechanic = ?, updated_at = ?
       WHERE id = ? AND user_id = ?`,
   )
     .bind(
       JSON.stringify(clean.spec), JSON.stringify(clean.ledger),
-      clean.phase, clean.language, JSON.stringify(clean.notes), title, mechanic, now,
+      clean.phase, clean.language, JSON.stringify(clean.notes), JSON.stringify(clean.transcript),
+      title, mechanic, now,
       id, userId,
     )
     .run();

@@ -226,6 +226,159 @@
     },
   ];
 
+  /**
+   * The *archetypes* (D55): the scale baseline and the conventions that make a catalogue game
+   * recognisable — the background a user assumes the agent already knows. They travel with the
+   * preset (`brief.conventions`) and are derived into `brief.baseFor(spec)`, so the design agent,
+   * the generation step and the baseline engines all read the same numbers and the same rules:
+   * a Sudoku's 3×3 boxes are separated by a thicker border and alternating shade, a Klotski board
+   * is 4×5 with a 2×2 general and an exit at the bottom middle.
+   */
+  const ARCHETYPES = {
+    "falling-blocks": {
+      base: {
+        surface: { maxWidthPx: 300, maxHeightPx: 600 },
+        cell: { px: 28, gapPx: 1 },
+        type: { cellPx: 14, labelPx: 12 },
+      },
+      conventions: {
+        en: [
+          "10-column well; seven tetromino shapes, each in its own colour, and the falling piece stands out from the stack.",
+          "A full row clears and the rows above drop; a row/level counter and a next-piece preview are shown.",
+          "Left/right moves, up rotates, down soft-drops; the stack reaching the top ends the run.",
+        ],
+        "zh-CN": [
+          "10 列井；七种四格方块各自颜色不同，正在下落的方块要与已堆叠的方块有区分。",
+          "填满一整行就消除，上方方块下落；显示行数/等级和下一个方块预览。",
+          "← → 移动，↑ 旋转，↓ 加速；方块堆到顶部就结束。",
+        ],
+      },
+    },
+    "sliding-blocks": {
+      base: {
+        surface: { maxWidthPx: 360, maxHeightPx: 450 },
+        cell: { px: 72, gapPx: 4 },
+        type: { cellPx: 16, labelPx: 13 },
+        labels: { show: true, exit: "exit" },
+      },
+      conventions: {
+        en: [
+          "4×5 board with 10 pieces: one 2×2 general (the target), four 1×2 vertical soldiers, one 2×1 horizontal soldier, four 1×1 soldiers, and two empty cells.",
+          "The exit is the bottom-middle two cells and is visually marked; the 2×2 target block looks different from every other piece.",
+          "A piece slides into an adjacent empty cell only — no rotation, no jumping; drag a piece, or click an empty cell to pull in the only piece that can slide.",
+        ],
+        "zh-CN": [
+          "4×5 棋盘，10 个块：1 个 2×2 的大块（目标）、4 个 1×2 竖放的兵、1 个 2×1 横放的兵、4 个 1×1 的兵，以及 2 个空格。",
+          "出口在最下方中间的两格，要有明显标记；2×2 目标块要和其他块在视觉上区分开。",
+          "每次只能把一个块滑进相邻的空格，不能旋转、不能跳过别的块；拖动块，或点击空格把唯一能滑进去的块拉过去。",
+        ],
+      },
+    },
+    "grid-deduction": {
+      base: {
+        surface: { maxWidthPx: 360, maxHeightPx: 480 },
+        cell: { px: 36, gapPx: 2 },
+        group: { cols: 3, rows: 3, borderPx: 2, shade: true },
+        type: { cellPx: 20, labelPx: 14 },
+      },
+      conventions: {
+        en: [
+          "9×9 grid; the nine 3×3 boxes are separated by a thicker border (group.borderPx) and alternating shading (group.shade).",
+          "Given digits and player-entered digits look different; the selected cell is outlined and a wrong digit is highlighted.",
+          "A 1–9 pad and an erase key sit below the grid; difficulty switches between easy, medium and hard.",
+        ],
+        "zh-CN": [
+          "9×9 格子；9 个 3×3 宫用更粗的边框（group.borderPx）和明暗交替（group.shade）区分。",
+          "题目给出的数字和玩家填的数字要有区分；选中的格子有外框；填错要标红。",
+          "格子下方是 1–9 数字盘和擦除键；难度可切换 easy / medium / hard。",
+        ],
+      },
+    },
+    snake: {
+      base: {
+        surface: { maxWidthPx: 320, maxHeightPx: 320 },
+        cell: { px: 16, gapPx: 1 },
+        type: { cellPx: 12, labelPx: 12 },
+      },
+      conventions: {
+        en: [
+          "20×20 grid; the snake's head, its body and the food are visually distinct.",
+          "Eating food grows the snake and adds score; hitting a wall or the snake's own body ends the run.",
+        ],
+        "zh-CN": [
+          "20×20 格子；蛇头、蛇身和食物在视觉上要能区分。",
+          "吃到食物蛇变长并加分；撞墙或撞到自己的身体就结束。",
+        ],
+      },
+    },
+    "merge-tiles": {
+      base: {
+        surface: { maxWidthPx: 320, maxHeightPx: 320 },
+        cell: { px: 72, gapPx: 8 },
+        type: { cellPx: 22, labelPx: 14 },
+      },
+      conventions: {
+        en: [
+          "4×4 board of numbered tiles; each value has its own colour and the number is centred.",
+          "An arrow/swipe moves every tile; equal neighbours merge and double; a full board with no possible merge ends the run.",
+        ],
+        "zh-CN": [
+          "4×4 数字格子；每个数字有自己的颜色，数字居中显示。",
+          "方向键/滑动让所有方块一起移动，相同数字合并翻倍；棋盘填满且无法再合并就结束。",
+        ],
+      },
+    },
+    minesweeper: {
+      base: {
+        surface: { maxWidthPx: 360, maxHeightPx: 360 },
+        cell: { px: 36, gapPx: 1 },
+        type: { cellPx: 16, labelPx: 13 },
+      },
+      conventions: {
+        en: [
+          "9×9 grid; an opened square shows the number of adjacent mines, a flagged square shows a flag, and an unopened square is covered.",
+          "Opening a mine ends the run; opening every safe square wins.",
+        ],
+        "zh-CN": [
+          "9×9 格子；翻开的格子显示相邻地雷数，插旗的格子显示旗子，未翻开的格子保持盖住。",
+          "点开地雷就结束；翻开所有安全格就赢。",
+        ],
+      },
+    },
+    breakout: {
+      base: {
+        surface: { maxWidthPx: 480, maxHeightPx: 360 },
+        cell: { px: 24, gapPx: 0 },
+        type: { cellPx: 12, labelPx: 12 },
+      },
+      conventions: {
+        en: [
+          "Canvas with a paddle at the bottom, a ball and rows of bricks at the top.",
+          "The ball bounces off walls and the paddle; each brick disappears on contact; letting the ball fall past the paddle ends the run.",
+        ],
+        "zh-CN": [
+          "画布底部是挡板，上方是球和几排砖块。",
+          "球碰到墙和挡板会反弹，撞到砖块就打掉；球掉到挡板下面就结束。",
+        ],
+      },
+    },
+  };
+
+  for (const game of GAMES) {
+    const archetype = ARCHETYPES[game.kind];
+    if (!archetype) continue;
+    game.base = archetype.base;
+    game.conventions = archetype.conventions;
+  }
+
+  /** The conventions of a catalogue game in a language (English content otherwise). */
+  function conventionsFor(game, language) {
+    const table = game && game.conventions;
+    if (!table) return [];
+    const list = table[phrases.locale(language)] || table.en || [];
+    return Array.isArray(list) ? list.slice() : [];
+  }
+
   /** The checklist items a preset decides (feasibility and type settle on their own). */
   const PRESET_FIELDS = [
     "name", "concept", "mechanic", "board", "input", "rules", "winlose",
@@ -326,28 +479,33 @@
    */
   function preset(game, language) {
     const content = contentFor(game, language);
-    return {
-      updates: {
-        "meta.name": name(game, language),
-        "meta.summary": summary(game, language),
-        "rules.mechanic": content.mechanic,
-        "rules.mechanicKind": game.kind,
-        "game.board": { layout: game.board.layout, size: game.board.size },
-        "game.input": game.input,
-        "rules.howToPlay": content.howToPlay,
-        "rules.win": content.win,
-        "rules.lose": content.lose,
-        "rules.scoring": { model: game.scoringModel, rules: content.scoring },
-        "game.config.difficulty": ["easy", "medium", "hard"],
-        "limits.matchSeconds": game.matchSeconds,
-        "presentation.intro": { screen: "default", sound: "default" },
-        "presentation.outro": { screen: "default", sound: "default" },
-        "presentation.theme": "auto",
-        "game.rng.seeded": true,
-      },
-      fields: PRESET_FIELDS.slice(),
+    const updates = {
+      "meta.name": name(game, language),
+      "meta.summary": summary(game, language),
+      "rules.mechanic": content.mechanic,
+      "rules.mechanicKind": game.kind,
+      "game.board": { layout: game.board.layout, size: game.board.size },
+      "game.input": game.input,
+      "rules.howToPlay": content.howToPlay,
+      "rules.win": content.win,
+      "rules.lose": content.lose,
+      "rules.scoring": { model: game.scoringModel, rules: content.scoring },
+      "game.config.difficulty": ["easy", "medium", "hard"],
+      "limits.matchSeconds": game.matchSeconds,
+      "presentation.intro": { screen: "default", sound: "default" },
+      "presentation.outro": { screen: "default", sound: "default" },
+      "presentation.theme": "auto",
+      "game.rng.seeded": true,
     };
+    // The conventions are the game's *background* (D55): what makes a Sudoku look like a Sudoku and
+    // a Klotski board understandable. They travel with the preset so the generation step reads them.
+    const conventions = conventionsFor(game, language);
+    if (conventions.length > 0) updates["brief.conventions"] = conventions;
+    return { updates, fields: PRESET_FIELDS.slice() };
   }
 
-  return { GAMES, PRESET_FIELDS, match, byKind, name, summary, howToPlay, gamesText, designIntent, isQuestion, isAffirmative, isBugReport, preset };
+  return {
+    GAMES, PRESET_FIELDS, match, byKind, name, summary, howToPlay, conventionsFor, gamesText,
+    designIntent, isQuestion, isAffirmative, isBugReport, preset,
+  };
 });

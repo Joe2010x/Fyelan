@@ -31,10 +31,11 @@
   const phrases = win.FyelanPromptPlayPhrases;
   const codeview = win.FyelanPromptPlayCodeview;
   const knowledge = win.FyelanPromptPlayKnowledge;
+  const brief = win.FyelanPromptPlayBrief;
   const i18n = win.FyelanI18n;
   // The one sandbox document (D51), shared with the public game page (`scripts/game-frame.js`).
   const gameFrame = win.FyelanGameFrame;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview || !gameFrame) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview || !brief || !gameFrame) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -334,7 +335,10 @@
   function assessDesign(spec) {
     const base = review.assess(spec);
     const issues = persona.feasibilityIssues ? persona.feasibilityIssues(spec) : [];
-    const findings = base.findings.concat(issues.map((issue) => ({
+    // The design brief's open items join the review (D55): assumptions the agent inferred, remarks
+    // from the build step and open questions — advice like every other finding, never a blocker.
+    const briefFindings = brief && typeof brief.findings === "function" ? brief.findings(spec) : [];
+    const findings = base.findings.concat(briefFindings).concat(issues.map((issue) => ({
       id: `feasibility.${issue.code}`,
       code: issue.code,
       severity: issue.severity === "red" ? review.BLOCK : review.WARN,
@@ -661,9 +665,28 @@
    * reply — a blocked topic is never repeated by the UI.
    */
   async function applyTurn(result, message = "") {
+    const updates = Object.assign({}, (result && result.updates) || {});
+    // The brief channels (D55): assumptions the agent inferred, remarks that fit no field, and the
+    // user's own words. They are written to `spec.brief.*` — never into a checklist field, so they
+    // cannot turn a field green or skip the ledger's confirm gate; the confirm self-check asks about
+    // them instead. `brief.assumptions` / `brief.remarks` merge into the existing lists.
+    const current = (session.spec && session.spec.brief) || brief.empty();
+    const assumptions = brief.normalizeAssumptions(result && result.assumptions);
+    if (assumptions.length > 0) {
+      updates["brief.assumptions"] = brief.mergeAssumptions(current.assumptions, assumptions);
+    }
+    const remarks = brief.normalizeRemarks(result && result.remarks);
+    if (remarks.length > 0) {
+      updates["brief.remarks"] = brief.mergeRemarks(current.remarks, remarks);
+    }
+    const messageText = typeof message === "string" ? message.trim() : "";
+    if (messageText) {
+      const quotes = brief.appendQuote(current.quotes, messageText);
+      if (quotes.length > 0) updates["brief.quotes"] = quotes;
+    }
     const { session: next, response } = loop.step(session, {
       type: "utterance",
-      updates: (result && result.updates) || {},
+      updates,
       // Provenance: the endpoint says which values it filled from a catalogue preset, so the ledger
       // can keep them as proposals rather than as the user's decisions (D37). `source` is the
       // fallback for callers that wrote the values themselves (an inline edit, "Spark decides").
@@ -671,6 +694,10 @@
       source: result && result.source,
     });
     session = next;
+    // The build step's questions were handed to the voice for this answer; they are consumed now.
+    if (messageText && result && typeof result.reply === "string" && result.reply.trim() && session.pendingQuestions) {
+      session = { ...session, pendingQuestions: [] };
+    }
     // A game the user asked about but did not (yet) ask to build stays pending, so a later "yes"
     // fills its preset instead of re-asking. A preset that was applied clears it.
     if (result && result.pendingGame !== undefined) session = { ...session, pendingGame: result.pendingGame };
@@ -1450,6 +1477,9 @@
     const body = { spec };
     // The project this build belongs to (D54): reopening the project restores its newest build.
     if (currentDesignId) body.designId = currentDesignId;
+    // The conversation context (D55): a project's transcript is read from the database by the
+    // server; the legacy single draft has no project row, so the page sends it instead.
+    if (!currentDesignId) body.transcript = transcriptOf();
     if (refinement.base && typeof refinement.base.source === "string") {
       body.base = { source: refinement.base.source, buildId: refinement.base.buildId || null };
     }
@@ -1474,6 +1504,13 @@
         sayKey("pp.compileSignIn");
         return;
       }
+      // The build step refused to guess (D55): it returned its questions instead of code. Bring them
+      // back into the design conversation — they become remarks/open questions in the brief, and the
+      // design agent asks them in the user's language next turn.
+      if (result && result.httpStatus === 409 && result.error === "needs_clarification") {
+        handleClarification(result);
+        return;
+      }
       sayKey("pp.compileFailed", { reason: compileErrorText(result) });
       trace("compile-failed", {
         status: result && result.httpStatus,
@@ -1495,6 +1532,43 @@
   }
 
   /**
+   * The implementation step said "I do not understand this yet" (D55, HTTP 409
+   * `needs_clarification`). Instead of compiling anything, the questions re-enter the design
+   * conversation: they are recorded in the brief (remarks + open questions, source implementation),
+   * shown in the chat, and the Design tab opens so the user can answer. The next user turn is
+   * prefixed with `pendingQuestions`, so the design agent asks them in its own words.
+   */
+  function handleClarification(result) {
+    const questions = Array.isArray(result.questions) ? result.questions : [];
+    const conflicts = Array.isArray(result.conflicts) ? result.conflicts : [];
+    const missing = Array.isArray(result.missing) ? result.missing : [];
+    const items = [];
+    for (const entry of questions) {
+      if (entry && typeof entry.text === "string" && entry.text.trim()) items.push(entry.text.trim());
+    }
+    for (const entry of conflicts) {
+      if (entry && typeof entry.text === "string" && entry.text.trim()) items.push(entry.text.trim());
+    }
+    if (missing.length > 0) items.push(`acceptance not covered: ${missing.join(", ")}`);
+    if (items.length === 0) items.push(t("pp.compile.clarifyGeneric"));
+    const current = (session.spec && session.spec.brief) || brief.empty();
+    const updates = {
+      "brief.remarks": brief.mergeRemarks(current.remarks,
+        items.map((text) => ({ text, source: "implementation", kind: "remark" }))),
+      "brief.openQuestions": brief.mergeQuestions(current.openQuestions,
+        items.map((text) => ({ text, about: "build" }))),
+    };
+    const { session: next } = loop.step(session, { type: "utterance", updates, source: "assistant" });
+    session = { ...next, pendingQuestions: items.slice(0, 6) };
+    sayKey("pp.compile.clarify", { count: items.length });
+    for (const item of items.slice(0, 4)) sayText(item);
+    setTab("design");
+    renderRoadmap();
+    scheduleSave();
+    trace("needs-clarification", { items, spec: session.spec });
+  }
+
+  /**
    * P3: the refine loop. The compiled source + the user's report/notes go back to the model; the new
    * build is validated in the sandbox and replaces the frame. A failed refinement leaves the current
    * game running (the user can try again), unlike a failed first compile, which mounts nothing.
@@ -1508,6 +1582,10 @@
     try {
       const result = await compileGame(session.spec, { base, instruction, notes });
       if (!result || !result.ok) {
+        if (result && result.httpStatus === 409 && result.error === "needs_clarification") {
+          handleClarification(result);
+          return;
+        }
         sayKey("pp.refine.failed", { reason: compileErrorText(result) });
         trace("refine-failed", {
           parentBuildId: base.buildId,
@@ -1723,6 +1801,38 @@
         renderRoadmap();
         trace("accept", { fields: pending, spec: session.spec, ledger: session.ledger });
       }
+      // The brief's open items (D55): assumptions the agent inferred, remarks from the build step,
+      // open questions. Nothing becomes the user's by itself — the first press reports them and a
+      // second press on the same design keeps them (the same self-check as the proposals above).
+      const briefOpen = brief.unresolved(session.spec);
+      if (briefOpen.count > 0) {
+        if (!confirmReport || confirmReport.fingerprint !== designFingerprint() || !confirmReport.brief) {
+          confirmReport = { fingerprint: designFingerprint(), proposals: [], brief: true };
+          sayKey("pp.check.brief", { count: briefOpen.count });
+          const items = [
+            ...briefOpen.assumptions.map((entry) => entry.text),
+            ...briefOpen.remarks.map((entry) => entry.text),
+            ...briefOpen.questions.map((entry) => entry.text),
+          ];
+          for (const item of items.slice(0, 3)) sayText(item);
+          trace("confirm-brief", { count: briefOpen.count, spec: session.spec });
+          return;
+        }
+        const acceptedBrief = brief.acceptAll(session.spec.brief);
+        const accepted = loop.step(session, {
+          type: "utterance",
+          updates: {
+            "brief.assumptions": acceptedBrief.assumptions,
+            "brief.remarks": acceptedBrief.remarks,
+            "brief.openQuestions": acceptedBrief.openQuestions,
+          },
+          source: "user",
+        });
+        session = accepted.session;
+        confirmReport = null;
+        renderRoadmap();
+        trace("accept-brief", { spec: session.spec });
+      }
       const confirmed = loop.step(session, { type: "confirm" });
       session = confirmed.session;
       renderRoadmap();
@@ -1902,10 +2012,41 @@
       phase: session.phase,
       language: session.language || lang(),
       notes: codeNotes,
+      // The conversation (D55): the implementation step reads it as context, and a reopened page
+      // restores it so the design agent still knows what was discussed. Bounded by the server too.
+      transcript: transcriptOf(),
       // The sidebar's label (D54). A project without a user-given title borrows the design's name,
       // so "华容道" is recognisable in the list before any rename.
       title: projectTitleValue || (session.spec && session.spec.name) || null,
     };
+  }
+
+  /**
+   * The conversation as it is stored (D55): the text the user actually saw, one entry per line.
+   * Localised lines are resolved to text here (the transcript is a record, not a template).
+   */
+  function transcriptOf() {
+    return history
+      .map((entry) => {
+        if (!entry || typeof entry !== "object") return null;
+        const role = entry.role === "user" ? "user" : "spark";
+        const text = entryText(entry);
+        if (typeof text !== "string" || text.trim() === "") return null;
+        return { role, text: text.trim().slice(0, 2000) };
+      })
+      .filter(Boolean)
+      .slice(-60);
+  }
+
+  /** Put a stored transcript back into the chat (D55): a reopened project keeps its conversation. */
+  function restoreHistory(transcript) {
+    history.length = 0;
+    for (const entry of Array.isArray(transcript) ? transcript : []) {
+      if (!entry || typeof entry.text !== "string" || entry.text.trim() === "") continue;
+      const role = entry.role === "user" ? "user" : "spark";
+      history.push({ role, kind: role, text: entry.text.trim() });
+    }
+    renderChat();
   }
 
   /** Debounced save: a burst of edits becomes one request, and a failure is silent (offline-first). */
@@ -2232,10 +2373,13 @@
     });
   }
 
-  /** Put a server project into the page: spec, ledger, notes, language and the project's title. */
+  /** Put a server project into the page: spec, ledger, notes, conversation, language and its title. */
   function applyDesign(design) {
     codeNotes = cleanNotes(design.notes);
     projectTitleValue = design.title || null;
+    // The conversation is part of the project now (D55): restoring it means a reopen continues the
+    // same design discussion instead of starting from an empty chat.
+    restoreHistory(design.transcript);
     session = loop.createSession({
       spec: design.spec,
       ledger: design.ledger,

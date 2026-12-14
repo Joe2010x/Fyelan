@@ -223,3 +223,45 @@ test("falling blocks are bounded and deterministic from a seeded rng", () => {
   assert.equal(engine.isFinished(end), true, "the match ends on its own (D7)");
   assert.ok(end.endedAt <= end.maxSeconds, "a top-out or the deadline ends it, never later");
 });
+
+test("Sudoku draw: the nine 3×3 boxes are visibly grouped by a thicker border and alternating shade (D55)", () => {
+  const engine = packageFor("grid-deduction").engine;
+  const created = [];
+  const nodes = new Map();
+  for (const id of ["game-surface", "game-score", "game-restart"]) {
+    nodes.set(id, {
+      id, textContent: "", style: {}, attrs: {}, listeners: {},
+      children: [], append(...kids) { this.children.push(...kids); },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      addEventListener(type, fn) { this.listeners[type] = fn; },
+    });
+  }
+  const doc = {
+    getElementById: (id) => nodes.get(id) || null,
+    createElement: (tag) => {
+      const node = {
+        tagName: String(tag).toUpperCase(), textContent: "", style: {}, attrs: {}, listeners: {},
+        children: [], append(...kids) { this.children.push(...kids); },
+        setAttribute(key, value) { this.attrs[key] = value; },
+        addEventListener(type, fn) { this.listeners[type] = fn; },
+      };
+      created.push(node);
+      return node;
+    },
+  };
+  const win = { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} };
+  const mounted = engine.mount(doc, win, {});
+  assert.ok(mounted && typeof mounted.stop === "function");
+
+  // Node 0 is the grid container; the next 81 created nodes are the cells (row-major), so
+  // (x=2,y=0) closes the first 3×3 box.
+  const cell = (x, y) => created[1 + y * 9 + x];
+  const style = (node) => node.attrs.style || "";
+  assert.match(style(cell(2, 0)), /border-right:2px solid/, "the box edge is a heavier border");
+  assert.match(style(cell(0, 2)), /border-bottom:2px solid/);
+  assert.equal(/border-right:2px/.test(style(cell(1, 0))), false, "a cell inside a box has no heavy edge");
+  // Two adjacent boxes are shaded differently (alternating background).
+  const bg = (node) => (style(node).match(/background:([^;]+)/) || [])[1] || "";
+  assert.notEqual(bg(cell(0, 0)), bg(cell(3, 0)), "adjacent 3×3 boxes alternate their shade");
+  mounted.stop();
+});

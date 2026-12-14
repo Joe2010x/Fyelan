@@ -286,3 +286,158 @@ test("compile: a build remembers its project, and another user's project is refu
   assert.equal(denied.status, 404, "a project that is not the caller's is a 404");
 });
 
+test("compile: the brief, the conversation and the restatement reach the compiler (D55)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  spec.brief.audience = "Commuters, solo, 5 minutes";
+  spec.brief.assumptions = [{ text: "Played on a phone", about: "audience", confidence: 0.7 }];
+  spec.brief.quotes = [{ text: "做个数独，在地铁上玩" }];
+  const seen = [];
+  const restated = [];
+  const db = fakeDb();
+  // The transcript lives with the project: the server reads it itself (D55).
+  db.designs.set("d-1", {
+    id: "d-1",
+    userId: "user-1",
+    transcript: JSON.stringify([{ role: "user", text: "做个数独，在地铁上玩" }, { role: "spark", text: "好，做多大？" }]),
+  });
+  const env = envWith({
+    DB: db,
+    restateEngine: async ({ acceptance }) => {
+      restated.push(acceptance);
+      return { text: JSON.stringify({ understood: true, goal: "A calm Sudoku", acceptanceIds: acceptance.map((e) => e.id) }) };
+    },
+    compileEngine: async (ctx) => {
+      seen.push(ctx);
+      return contract.REFERENCE_ENGINE;
+    },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(
+    request(spec, { body: JSON.stringify({ spec, designId: "d-1", changes: ["cell.px 36→30"] }) }),
+    env,
+  );
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.ok, true);
+
+  // The restatement call saw the acceptance criteria and the conversation; the compiler saw the
+  // brief, the conversation, the changes and what the restatement understood.
+  assert.ok(restated[0].some((entry) => entry.id === "bounds"));
+  assert.match(seen[0].brief, /Audience: Commuters/);
+  assert.match(seen[0].brief, /3×3 boxes are separated by a thicker border/);
+  assert.match(seen[0].brief, /\[board\] Board: grid × 9/);
+  assert.equal(seen[0].conversation[0].text, "做个数独，在地铁上玩");
+  assert.deepEqual(seen[0].changes, ["cell.px 36→30"]);
+  assert.equal(seen[0].understanding.goal, "A calm Sudoku");
+  assert.match(seen[0].user, /DESIGN BRIEF/);
+  assert.match(seen[0].system, /design's base information/);
+  assert.match(seen[0].system, /config\.look/);
+  // The build report records what was understood and what scale it compiled against.
+  assert.equal(body.report.compile.restatement.understood, true);
+  assert.deepEqual(body.report.compile.changes, ["cell.px 36→30"]);
+  assert.equal(body.report.compile.base.cell.px, 36);
+  assert.equal(body.report.compile.base.group.cols, 3);
+});
+
+/** The acceptance ids a complete sample design derives — used by the fake restatements above. */
+function briefAcceptanceIds(spec) {
+  return require("../promptplay/brief.js").acceptanceFor(spec).map((entry) => entry.id);
+}
+
+test("compile: the restatement gate refuses to guess — 409 needs_clarification, no build (D55)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const spec = schema.sampleDesign();
+  let compiled = 0;
+  const asking = envWith({
+    restateEngine: async () => ({
+      text: JSON.stringify({
+        understood: false,
+        questions: [{ text: "How big should the cells be?", about: "brief.base.cell" }],
+        conflicts: [],
+      }),
+    }),
+    compileEngine: async () => { compiled += 1; return contract.REFERENCE_ENGINE; },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(spec), asking);
+  const body = await response.json();
+  assert.equal(response.status, 409);
+  assert.equal(body.error, "needs_clarification");
+  assert.equal(body.questions[0].text, "How big should the cells be?");
+  assert.equal(body.questions[0].about, "brief.base.cell");
+  assert.equal(compiled, 0, "no code is written when the compiler does not understand");
+  assert.equal(asking.DB.rows.length, 0, "and no build is stored");
+
+  // A restatement that understood but skipped an acceptance criterion is refused too.
+  const partial = envWith({
+    restateEngine: async () => ({ text: JSON.stringify({ understood: true, acceptanceIds: ["board"] }) }),
+    compileEngine: async () => { compiled += 1; return contract.REFERENCE_ENGINE; },
+    validateEngine: localValidate,
+  });
+  const missing = await handleDesignCompile(request(spec), partial);
+  const missingBody = await missing.json();
+  assert.equal(missing.status, 409);
+  assert.equal(missingBody.error, "needs_clarification");
+  assert.equal(missingBody.reason, "acceptance_missing");
+  assert.ok(missingBody.missing.includes("bounds"));
+  assert.equal(compiled, 0);
+  assert.equal(partial.DB.rows.length, 0);
+
+  // A conflict is a question too.
+  const conflicting = envWith({
+    restateEngine: async () => ({
+      text: JSON.stringify({
+        understood: true,
+        acceptanceIds: briefAcceptanceIds(spec),
+        conflicts: [{ text: "win and lose contradict", about: "winlose" }],
+      }),
+    }),
+    compileEngine: async () => { compiled += 1; return contract.REFERENCE_ENGINE; },
+    validateEngine: localValidate,
+  });
+  const conflict = await handleDesignCompile(request(spec), conflicting);
+  assert.equal(conflict.status, 409);
+  assert.equal(compiled, 0);
+});
+
+test("compile: an unavailable restatement is skipped, never fatal — the compiler still runs (D55)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    restateEngine: async () => { throw new Error("model down"); },
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.ok, true);
+  assert.equal(body.report.compile.restatement.skipped, true);
+  assert.equal(body.report.compile.restatement.reason, "model down");
+});
+
+test("contract: restatement parsing is tolerant and the verdict checks acceptance coverage (D55)", () => {
+  const parsed = contract.parseRestatement('```json\n{"understood":true,"acceptanceIds":["board"]}\n```');
+  assert.equal(parsed.understood, true);
+  assert.deepEqual(parsed.acceptanceIds, ["board"]);
+  const asking = contract.parseRestatement('Here: {"understood": false, "questions": [{"text": "how big?", "about": "brief.base"}]}');
+  assert.equal(asking.understood, false);
+  assert.equal(asking.questions[0].text, "how big?");
+  assert.equal(contract.parseRestatement("not json"), null);
+  assert.equal(contract.checkRestatement(null, []).reason, "unreadable");
+  assert.equal(contract.checkRestatement(parsed, [{ id: "board" }, { id: "bounds" }]).missing[0], "bounds");
+  assert.equal(contract.checkRestatement(parsed, [{ id: "board" }]).ok, true);
+
+  // The conversation passed to the compiler is bounded: a few entries, a character budget.
+  const bounded = contract.boundConversation(
+    Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? "user" : "spark", text: "x".repeat(900) })),
+    5,
+    1200,
+  );
+  assert.ok(bounded.length <= 5);
+  assert.ok(bounded.reduce((sum, entry) => sum + entry.text.length, 0) <= 1200);
+});
+

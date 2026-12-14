@@ -24,6 +24,11 @@ export const NOTE_FILES = new Set(["design.json", "manifest.json", "ui.json", "e
 export const MAX_NOTES = 50;
 export const MAX_NOTE_CHARS = 500;
 export const MAX_SNIPPET_CHARS = 200;
+// The conversation (D55): a bounded transcript, not an archive. User lines are kept verbatim
+// (they are the intent), assistant lines are capped; the whole list is capped by bytes.
+export const MAX_TRANSCRIPT = 60;
+export const MAX_TRANSCRIPT_CHARS = 2000;
+export const MAX_TRANSCRIPT_BYTES = 24000;
 
 export function json(data, status = 200) {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -73,6 +78,30 @@ export function cleanTitle(value) {
   return title === "" ? null : title;
 }
 
+/**
+ * The conversation, bounded (D55): an array of `{ role: "user"|"spark", text }`. Only those two
+ * roles survive, empty lines are dropped, text is capped per entry and the whole list is capped by
+ * an approximate byte budget — so a long chat cannot fill the row or the generation prompt.
+ */
+export function cleanTranscript(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  let bytes = 0;
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const role = entry.role === "user" ? "user" : entry.role === "spark" ? "spark" : null;
+    if (!role) continue;
+    const text = typeof entry.text === "string" ? entry.text.trim().slice(0, MAX_TRANSCRIPT_CHARS) : "";
+    if (text === "") continue;
+    const size = text.length * 2 + 24;
+    if (bytes + size > MAX_TRANSCRIPT_BYTES) break;
+    bytes += size;
+    out.push({ role, text });
+    if (out.length >= MAX_TRANSCRIPT) break;
+  }
+  return out;
+}
+
 /** The mechanic a list can draw an icon for, without loading the whole spec. */
 export function mechanicOf(spec) {
   const kind = spec && spec.rules && spec.rules.mechanicKind;
@@ -99,6 +128,12 @@ export function parseRow(row) {
   } catch {
     notes = [];
   }
+  let transcript = [];
+  try {
+    transcript = row.transcript ? cleanTranscript(JSON.parse(row.transcript)) : [];
+  } catch {
+    transcript = [];
+  }
   if (!spec || typeof spec !== "object" || !schema.validateShape(spec).ok) return null;
   return {
     spec,
@@ -106,6 +141,7 @@ export function parseRow(row) {
     phase: PHASES.has(row.phase) ? row.phase : "wait",
     language: typeof row.language === "string" ? row.language : null,
     notes,
+    transcript,
     parentArtifactId: typeof row.parentArtifactId === "string" ? row.parentArtifactId : null,
     updatedAt: Number(row.updatedAt) || null,
   };
@@ -125,5 +161,6 @@ export function cleanWrite(body) {
     phase: PHASES.has(body.phase) ? body.phase : "wait",
     language: typeof body.language === "string" ? body.language.slice(0, MAX_LANGUAGE) : null,
     notes: cleanNotes(body.notes),
+    transcript: cleanTranscript(body.transcript),
   };
 }

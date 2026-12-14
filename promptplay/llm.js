@@ -22,10 +22,11 @@
   const api = factory(
     typeof module !== "undefined" ? require("./phrases.js") : root.FyelanPromptPlayPhrases,
     typeof module !== "undefined" ? require("./knowledge.js") : root.FyelanPromptPlayKnowledge,
+    typeof module !== "undefined" ? require("./brief.js") : root.FyelanPromptPlayBrief,
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayLlm = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (phrases, knowledge) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (phrases, knowledge, brief) {
   /**
    * The English field labels the model prompts use (src/design-llm.js reads them from the same
    * table). The deterministic path uses the localised labels from phrases.js instead.
@@ -84,6 +85,48 @@
    */
   const DEFAULT_INTENT = /随便|你定|你选|都可以|随你|默认|surprise me|anything|you (?:decide|choose)|whatever|default/i;
 
+  /** Size/look refinement phrases (D55): "too big" / "a bit smaller" map to a numeric base change. */
+  const REFINE_BIGGER = /(太小|小了|大一点|大点|更大|放大|大一些|too small|too tiny|bigger|larger|make it bigger)/i;
+  const REFINE_SMALLER = /(太大|大了|小一点|小点|更小|缩小|小一些|too big|too large|smaller|make it smaller|shrink)/i;
+
+  /** Background hints the deterministic path turns into an explicit assumption (never a field value). */
+  const GROUP_HINT = /(聚会|朋友|家人|几个人|多人轮着|family|friends|party|kids|孩子)/i;
+
+  /**
+   * The numeric part of "too big / a bit smaller" (D55): a sparse override of the derived baseline,
+   * clamped by the brief module. The reply names the change, so the user sees the number too.
+   */
+  function refineBase(spec, message, lang) {
+    const text = String(message || "");
+    const direction = REFINE_SMALLER.test(text) ? -1 : REFINE_BIGGER.test(text) ? 1 : 0;
+    if (direction === 0 || !brief) return null;
+    const current = brief.baseFor(spec);
+    const scale = (value, min, max, factor) => Math.min(max, Math.max(min, Math.round(value * factor)));
+    const cellPx = scale(current.cell.px, 16, 128, direction < 0 ? 0.85 : 1.15);
+    const widthPx = scale(current.surface.maxWidthPx, 160, 1280, direction < 0 ? 0.9 : 1.1);
+    const heightPx = scale(current.surface.maxHeightPx, 160, 1280, direction < 0 ? 0.9 : 1.1);
+    const patch = { cell: { px: cellPx }, surface: { maxWidthPx: widthPx, maxHeightPx: heightPx } };
+    return {
+      base: brief.mergeBase(spec && spec.brief ? spec.brief.base : {}, patch),
+      change: `cell ${current.cell.px}px → ${cellPx}px, surface ${current.surface.maxWidthPx}px → ${widthPx}px`,
+      lang,
+    };
+  }
+
+  /** A group/party hint in the user's own words becomes one explicit assumption (D55). */
+  function groupAssumption(message, lang) {
+    if (!GROUP_HINT.test(String(message || ""))) return {};
+    return {
+      assumptions: [{
+        text: phrases.text(lang, "assumeParty"),
+        about: "audience",
+        confidence: 0.6,
+        basis: String(message || "").slice(0, 120),
+        confirmed: false,
+      }],
+    };
+  }
+
   /**
    * The deterministic stand-in. It proposes field updates and words responses without a model, so
    * the whole design page runs with no key and the loop is fully exercised — the honest fallback
@@ -119,7 +162,7 @@
      * answer to the current step fills that field, "you choose" applies the default, and anything
      * else is met with an honest "I did not catch a new detail". The reply is in the user's language.
      */
-    turn(_spec, message, session) {
+    turn(spec, message, session) {
       const lang = phrases.detect(message, (session && session.language) || "en");
       const text = message == null ? "" : String(message);
       const game = knowledge.match(text);
@@ -140,6 +183,19 @@
         };
       }
 
+      // A size/look refinement (D55) is a *number* change to the scale baseline, not a new field:
+      // "too big / a bit smaller" moves cell.px and the surface, and says so in the reply.
+      const refined = refineBase(spec, text, lang);
+      if (refined) {
+        return {
+          updates: { "brief.base": refined.base },
+          // The user asked for it, so the override is their decision (not a proposal).
+          sources: { "brief.base": "user" },
+          reply: phrases.text(lang, "refined", { change: refined.change }),
+          language: lang,
+        };
+      }
+
       // A named game without an explicit "make it" is a question to answer first — never a preset
       // applied on the user's behalf. The answer asks whether to design it; a later "yes" fills it.
       if (game && !intent) {
@@ -153,6 +209,7 @@
           reply: foundLine(game, preset, lang),
           pendingGame: null,
           language: lang,
+          ...groupAssumption(text, lang),
         };
       }
       // A yes to the pending question fills the game it was about; another question is answered.
@@ -164,6 +221,7 @@
           reply: foundLine(pending, preset, lang),
           pendingGame: null,
           language: lang,
+          ...groupAssumption(text, lang),
         };
       }
       if (pending && knowledge.isQuestion(text)) {
@@ -200,6 +258,7 @@
             sources: { [path]: "user" },
             reply: phrases.text(lang, "ack", { fieldKey: target }),
             language: lang,
+            ...groupAssumption(text, lang),
           };
         }
       }
@@ -214,7 +273,15 @@
           language: lang,
         };
       }
-      return { updates: {}, reply: phrases.text(lang, "unchanged"), language: lang };
+      return {
+        updates: {},
+        reply: phrases.text(lang, "unchanged"),
+        language: lang,
+        // A substantive note that maps to no field is kept as a remark instead of dropped (D55).
+        ...(text.trim().length >= 8 && !knowledge.isQuestion(text)
+          ? { remarks: [{ text: text.trim().slice(0, 500), source: "user", kind: "remark" }] }
+          : {}),
+      };
     },
     // A response object → a chat line. Returns null for a type the stub does not speak. The phrase
     // key travels with the line so the page can re-word it (not just retranslate) on a language switch.
@@ -318,11 +385,16 @@
           remaining: (session && session.remaining) || [],
           // The design review's findings (D41), so the voice can mention one instead of ignoring it.
           review: (session && session.review) || [],
+          // Questions the build step bounced back (D55), so the voice can ask them in its own words.
+          pendingQuestions: (session && session.pendingQuestions) || [],
         });
         return {
           updates: result.updates || {},
           reply: typeof result.reply === "string" ? result.reply : "",
           language: result.language,
+          // The two new channels (D55): assumptions (guesses) and remarks (notes that fit no field).
+          assumptions: Array.isArray(result.assumptions) ? result.assumptions : [],
+          remarks: Array.isArray(result.remarks) ? result.remarks : [],
         };
       },
       endpoint,

@@ -256,3 +256,27 @@ test("clear N rows is the falling-blocks target, and a lock can win the run (D44
   assert.equal(stillPlaying.won, false);
   assert.equal(stillPlaying.phase, "running", "999 rows is not a win yet");
 });
+
+test("the scale baseline travels in config.look and the UI (D55)", () => {
+  const sudoku = schema.sampleDesign();
+  sudoku.rules.mechanicKind = "grid-deduction";
+  const config = generate.engineConfig(sudoku);
+  assert.equal(config.look.cell.px, 36);
+  assert.deepEqual(config.board.groups, { cols: 3, rows: 3 }, "the 3×3 grouping is a runtime constant");
+  assert.equal(config.look.group.borderPx, 2);
+  assert.equal(config.look.group.shade, true);
+  assert.deepEqual(generate.buildUi(sudoku).look, config.look, "ui.json documents the same numbers");
+
+  // A sparse override from the brief changes the constants — "a bit smaller" is a number now.
+  sudoku.brief.base = { cell: { px: 30 }, surface: { maxWidthPx: 320 } };
+  const smaller = generate.engineConfig(sudoku);
+  assert.equal(smaller.look.cell.px, 30);
+  assert.equal(smaller.look.surface.maxWidthPx, 320);
+  assert.equal(smaller.look.surface.maxHeightPx, 480);
+
+  // A mechanic without a catalogue entry still gets a generic baseline (grid → 40px cells, 1×1).
+  const generic = tapSpec();
+  const plain = generate.engineConfig(generic);
+  assert.equal(plain.look.cell.px, 40);
+  assert.deepEqual(plain.board.groups, { cols: 1, rows: 1 });
+});

@@ -28,12 +28,13 @@
   const api = factory(
     typeof module !== "undefined" ? require("./schema.js") : root.FyelanPromptPlaySchema,
     typeof module !== "undefined" ? require("./fields.js") : root.FyelanPromptPlayFields,
+    typeof module !== "undefined" ? require("./brief.js") : root.FyelanPromptPlayBrief,
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayGenerate = api;
 })(
   typeof globalThis !== "undefined" ? globalThis : this,
-  function (schema, fields) {
+  function (schema, fields, brief) {
     /** The runtime a generated package targets (the design's explicit target, promptplay/schema.js). */
     const RUNTIME_API = "browser-1";
     const HOST = "browser";
@@ -168,6 +169,10 @@
       const difficulty = spec.game && isObject(spec.game.config) && Array.isArray(spec.game.config.difficulty)
         ? spec.game.config.difficulty.slice(0, 3)
         : [];
+      // The scale baseline (D55): derived from the mechanic + the design's overrides, carried as
+      // constants so a generated engine reads `config.look` instead of inventing 360px of its own.
+      const look = brief && typeof brief.baseFor === "function" ? brief.baseFor(spec) : null;
+      const groups = look && look.group ? { cols: look.group.cols || 1, rows: look.group.rows || 1 } : { cols: 1, rows: 1 };
       return {
         maxSeconds: matchSeconds > 0 ? matchSeconds : 60, // a match is always bounded (D7)
         scoringModel,
@@ -176,9 +181,10 @@
         // The compiled model has no global `spec`/`game`/`rules` at runtime: the design constants it
         // may need live here (a snake that reads `game.board.size` failed on attempt 1 in the D53
         // live smoke). Reference engines ignore the extra fields.
-        board: { layout: board.layout || "grid", size: board.size || 9 },
+        board: { layout: board.layout || "grid", size: board.size || 9, groups },
         input: spec.game && typeof spec.game.input === "string" ? spec.game.input : "click",
         difficulty,
+        look,
         pacing: {
           matchSeconds: matchSeconds > 0 ? matchSeconds : 60,
           rematchSeconds: Number(spec.limits && spec.limits.rematchSeconds) || 0,
@@ -1040,10 +1046,21 @@
         function styleOf(x, y) {
           const selected = state.selected && state.selected.x === x && state.selected.y === y;
           const wrong = state.wrongAt && state.wrongAt.x === x && state.wrongAt.y === y;
-          let style = "padding:0;border:1px solid rgba(0,0,0,.16);border-radius:4px;font:inherit;font-weight:600;";
-          style += state.given[y][x]
-            ? "background:rgba(0,0,0,.10);color:inherit;"
-            : "background:rgba(128,128,128,.06);color:var(--accent,#e85d3f);cursor:pointer;";
+          // The nine 3×3 boxes read as nine boxes (D55): an alternating background shade and a heavier
+          // separator between boxes — the convention the design brief states, drawn by the baseline too.
+          const shaded = (Math.floor(x / BOX) + Math.floor(y / BOX)) % 2 === 0;
+          let style = "padding:0;box-sizing:border-box;border:1px solid rgba(0,0,0,.16);border-radius:4px;font:inherit;font-weight:600;";
+          if (x % BOX === BOX - 1 && x < SIZE - 1) style += "border-right:2px solid rgba(0,0,0,.55);";
+          if (y % BOX === BOX - 1 && y < SIZE - 1) style += "border-bottom:2px solid rgba(0,0,0,.55);";
+          if (x % BOX === 0 && x > 0) style += "border-left:2px solid rgba(0,0,0,.55);";
+          if (y % BOX === 0 && y > 0) style += "border-top:2px solid rgba(0,0,0,.55);";
+          if (state.given[y][x]) {
+            style += shaded ? "background:rgba(0,0,0,.14);color:inherit;" : "background:rgba(0,0,0,.06);color:inherit;";
+          } else {
+            style += shaded
+              ? "background:rgba(128,128,128,.12);color:var(--accent,#e85d3f);cursor:pointer;"
+              : "background:rgba(128,128,128,.03);color:var(--accent,#e85d3f);cursor:pointer;";
+          }
           if (wrong) style += "background:#fee2e2;";
           else if (selected) style += "outline:2px solid var(--accent,#e85d3f);outline-offset:-2px;";
           return style;
@@ -1624,6 +1641,9 @@
         theme: typeof presentation.theme === "string" ? presentation.theme : "auto",
         intro: isObject(presentation.intro) ? presentation.intro : { screen: "default", sound: "default" },
         outro: isObject(presentation.outro) ? presentation.outro : { screen: "default", sound: "default" },
+        // The derived scale baseline (D55): the package's UI metadata carries the same numbers the
+        // engine reads, so a build's ui.json documents the intended size.
+        look: brief && typeof brief.baseFor === "function" ? brief.baseFor(spec) : null,
       };
     }
 

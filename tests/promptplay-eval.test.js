@@ -156,3 +156,76 @@ test("eval 6 — a user who jumps around is followed, not marched through the ch
   assert.notEqual(responses[2].target, "name");
   assert.equal(session.spec.meta.name, "Gem Run", "and the out-of-order answer was kept");
 });
+
+test("eval 7 — a thin utterance produces an explicit assumption, not a silent gap (D55)", () => {
+  const before = fields.roadmap(schema.emptyDesign());
+  const { session } = play([
+    {
+      updates: { "brief.assumptions": [{ text: "2–4 players at a gathering", about: "audience", confidence: 0.6, confirmed: false }] },
+      source: "assistant",
+    },
+  ]);
+  // The assumption is recorded in the brief — not as a field value, and it cannot flip a field green.
+  assert.equal(session.spec.brief.assumptions.length, 1);
+  assert.equal(session.spec.brief.assumptions[0].confirmed, false, "still the agent's guess");
+  const after = fields.roadmap(session.spec);
+  assert.equal(after.counts.green, before.counts.green, "no checklist field moved");
+  assert.equal(ledger.proposedKeys(session.ledger, after).length, 0, "and no gate field was decided");
+  // Recording the assumption is progress, so the turn budget is not spent on it.
+  assert.equal(session.turnsSinceProgress, 0);
+});
+
+test("eval 8 — a catalogue game carries its conventions and acceptance into the brief (D55)", () => {
+  const { session } = play([recordedPresetTurn("grid-deduction", "zh-CN")]);
+  const spec = session.spec;
+  assert.equal(fields.roadmap(spec).isComplete, true);
+  assert.ok(spec.brief.conventions.some((line) => /3×3 宫/.test(line)), "the 3×3 grouping travelled");
+  const acceptance = require("../promptplay/brief.js").acceptanceFor(spec);
+  assert.ok(acceptance.some((entry) => entry.id === "board" && /grid × 9/.test(entry.text)));
+  assert.ok(acceptance.some((entry) => entry.id === "bounds"));
+  // The readable brief carries the conventions and the acceptance criteria for the build step.
+  const composed = require("../promptplay/brief.js").compose(spec);
+  assert.match(composed, /3×3 宫/);
+  assert.match(composed, /Acceptance criteria/);
+
+  const klotski = play([recordedPresetTurn("sliding-blocks", "en")]).session.spec;
+  assert.ok(klotski.brief.conventions.some((line) => /4×5 board with 10 pieces/.test(line)));
+});
+
+test("eval 9 — 'a bit smaller' is a numeric decision, counted as progress, not a vague instruction (D55)", () => {
+  const preset = play([recordedPresetTurn("grid-deduction", "zh-CN")]);
+  let session = preset.session;
+  session = loop.step(session, {
+    type: "utterance",
+    updates: { "brief.base": { cell: { px: 31 }, surface: { maxWidthPx: 324 } } },
+    sources: { "brief.base": "user" },
+    source: "user",
+  }).session;
+  assert.equal(session.spec.brief.base.cell.px, 31);
+  assert.equal(session.turnsSinceProgress, 0, "a refinement is progress, not drift");
+  const base = require("../promptplay/brief.js").baseFor(session.spec);
+  assert.equal(base.cell.px, 31, "the derived base reflects the override");
+  assert.equal(base.group.cols, 3, "and keeps what was not overridden");
+  assert.match(require("../promptplay/brief.js").compose(session.spec), /cell 31 with gap 2/);
+});
+
+test("eval 10 — the build step's questions re-enter the brief as remarks and open questions (D55)", () => {
+  const { session, responses } = play([
+    {
+      updates: {
+        "brief.remarks": [{ text: "how big should the cells be?", source: "implementation" }],
+        "brief.openQuestions": [{ text: "how big should the cells be?", about: "build" }],
+      },
+      source: "assistant",
+    },
+  ]);
+  assert.equal(session.spec.brief.remarks[0].source, "implementation");
+  assert.equal(session.spec.brief.openQuestions.length, 1);
+  const brief = require("../promptplay/brief.js");
+  assert.equal(brief.unresolved(session.spec).count, 2);
+  const ids = brief.findings(session.spec).map((finding) => finding.id);
+  assert.deepEqual(ids, ["briefRemarks", "briefQuestions"]);
+  // Recording the question is progress; the next turn still guides the user.
+  assert.equal(session.turnsSinceProgress, 0);
+  assert.equal(responses[responses.length - 1].type, "nudge");
+});
