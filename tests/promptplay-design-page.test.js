@@ -377,6 +377,7 @@ function boot({
   context.FyelanPromptPlayKnowledge = knowledge;
   context.FyelanPromptPlayBrief = require("../promptplay/brief.js");
   context.FyelanPromptPlayLedger = ledgerModule;
+  context.FyelanPromptPlayDecisions = require("../promptplay/decisions.js");
   context.FyelanPromptPlayPlanner = require("../promptplay/planner.js");
   context.FyelanPromptPlayReview = require("../promptplay/review.js");
   context.FyelanPromptPlayLoop = loop;
@@ -1784,4 +1785,122 @@ test("an idea chip starts a game in an untouched project", async () => {
     0,
     "an untouched project is reused",
   );
+});
+
+test("the confirm self-check lists the pending decisions as tickable rows, and ticking one confirms just that field (D56)", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  page.byId.get("confirm").click();
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "one decision card, not a pile of prose");
+  const head = findAll(cards[0], (node) => /decide-head/.test(node.className || ""))[0];
+  assert.match(head.textContent, /to confirm/);
+  const rows = findAll(cards[0], (node) => /decide-item/.test(node.className || ""));
+  assert.equal(rows.length, 5, "all five gate proposals are rows");
+
+  const board = rows.find((row) => row.dataset.item === "proposal:board");
+  assert.ok(board, "the board proposal is one of them");
+  const spark = findAll(board, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: grid 20/, "the Spark button names its suggestion");
+  const box = findAll(board, (node) => /decide-box/.test(node.className || ""))[0];
+  assert.equal(box.attributes.role, "checkbox");
+  box.click();
+  await flush();
+
+  const traceLog = page.logs.find(([label]) => label === "[promptplay] decision");
+  assert.ok(traceLog, "the click is traced");
+  assert.equal(traceLog[1].ledger.fields.board.state, "confirmed", "only the ticked field is the user's");
+  assert.equal(traceLog[1].ledger.fields.concept.state, "proposed", "the others stay proposed");
+
+  const after = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(after.length, 1, "the card is refreshed, never duplicated");
+  const left = findAll(after[0], (node) => /decide-item/.test(node.className || ""));
+  assert.equal(left.length, 4, "the ticked row leaves the card");
+  assert.equal(left.some((row) => row.dataset.item === "proposal:board"), false);
+});
+
+test("a brief assumption is confirmed from the chat card, with Spark's suggestion on the button (D56)", async () => {
+  const spec = schema.sampleDesign();
+  spec.brief.assumptions = [{
+    text: "2–4 players at a party", about: "audience", confidence: 0.6, basis: "user said party", confirmed: false,
+  }];
+  const confirmed = { state: "confirmed", source: "user" };
+  const page = boot({
+    restoreDesign: {
+      spec,
+      ledger: { fields: { concept: confirmed, mechanic: confirmed, winlose: confirmed, board: confirmed, difficulty: confirmed } },
+      phase: "wait",
+      language: "en",
+    },
+  });
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "the restored design's open assumption is offered as a card");
+  const row = findAll(cards[0], (node) => /decide-assumption/.test(node.className || ""))[0];
+  const label = findAll(row, (node) => /decide-text/.test(node.className || ""))[0];
+  assert.match(label.textContent, /2–4 players at a party/);
+  const spark = findAll(row, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: 2–4 players at a party/);
+  spark.click();
+  await flush();
+
+  assert.equal(page.byId.get("design-review").hidden, true, "the assumption is confirmed");
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the decision was saved");
+  assert.equal(JSON.parse(put.init.body).spec.brief.assumptions[0].confirmed, true);
+  const left = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(left.length, 0, "the card leaves once nothing is pending");
+  assert.ok(chatTexts(page).some((entry) => /nothing left to decide/.test(entry)));
+});
+
+test("a review finding's repair is offered and applied from the chat card (D56)", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "the impossible goal is on the card");
+  const row = findAll(cards[0], (node) => /decide-review/.test(node.className || ""))[0];
+  assert.ok(row, "the review finding is a row");
+  const spark = findAll(row, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: Lower the target to 15/);
+  spark.click();
+  await flush();
+  assert.equal(page.byId.get("design-review").hidden, true, "the repair fixes the finding");
+
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the repair was saved");
+  assert.equal(JSON.parse(put.init.body).spec.rules.goal.target, 15);
+});
+
+test("the chat box grows with its content and never shrinks while typing (D56)", async () => {
+  const page = boot();
+  await flush();
+  const input = page.byId.get("user-input");
+  input.scrollHeight = 42;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "44px", "content + the 1px borders");
+
+  // The old bug: each keystroke measured again from the settable height and shrank by the border.
+  for (let index = 0; index < 5; index += 1) input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "44px", "the same content keeps the same height");
+
+  input.scrollHeight = 100;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "102px", "more lines make it taller");
+
+  input.scrollHeight = 500;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "160px", "it is capped at the CSS max-height");
 });

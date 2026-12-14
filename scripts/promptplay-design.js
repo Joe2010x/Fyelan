@@ -29,13 +29,14 @@
   const persona = win.FyelanPromptPlayPersona;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
+  const decisions = win.FyelanPromptPlayDecisions;
   const codeview = win.FyelanPromptPlayCodeview;
   const knowledge = win.FyelanPromptPlayKnowledge;
   const brief = win.FyelanPromptPlayBrief;
   const i18n = win.FyelanI18n;
   // The one sandbox document (D51), shared with the public game page (`scripts/game-frame.js`).
   const gameFrame = win.FyelanGameFrame;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview || !brief || !gameFrame) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !decisions || !codeview || !brief || !gameFrame) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -118,16 +119,43 @@
     return keys.map(fieldLabel).join(", ");
   }
 
+  /** The element's CSS max-height in pixels when the browser reports it, else the given fallback. */
+  function maxHeightOf(node, fallback) {
+    if (typeof win.getComputedStyle === "function") {
+      try {
+        const value = parseFloat(win.getComputedStyle(node).maxHeight);
+        if (Number.isFinite(value) && value > 0) return value;
+      } catch {
+        // a computed style that throws is not a broken textarea
+      }
+    }
+    return fallback;
+  }
+
   /**
-   * Grow a textarea to its content, up to `max` pixels (D46). A page test's fake DOM has no layout,
-   * so a missing/NaN scrollHeight is a no-op rather than a crash.
+   * Grow a textarea to its content, up to its CSS max-height (D46, D56).
+   *
+   * The box used to shrink by a couple of pixels on every keystroke: the old version read
+   * `scrollHeight` *before* resetting the height, and with `box-sizing: border-box` the measured
+   * value (content + padding, no border) was written back as the full height — so each keystroke
+   * made the box two pixels shorter and the layout flickered. The height is now reset first, the
+   * border is added, and an unchanged value is not written at all. A page test's fake DOM has no
+   * layout (no numeric scrollHeight), so that case is a no-op rather than a crash.
    */
   function autoGrow(node, max = 160) {
     if (!node || !node.style) return;
+    if (typeof node.scrollHeight !== "number") return;
+    node.style.height = "auto";
     const scroll = node.scrollHeight;
     if (!Number.isFinite(scroll)) return;
-    node.style.height = "auto";
-    node.style.height = `${Math.min(Math.max(scroll, 36), max)}px`;
+    // scrollHeight is content + padding; border-box height also includes the border (1px + 1px).
+    const border = typeof node.offsetHeight === "number" && typeof node.clientHeight === "number"
+      ? Math.max(0, node.offsetHeight - node.clientHeight)
+      : 2;
+    const limit = maxHeightOf(node, max);
+    const next = Math.min(Math.max(scroll + border, 36), limit);
+    const value = `${next}px`;
+    if (node.style.height !== value) node.style.height = value;
   }
 
   // ── the canvas shell (D54) ────────────────────────────────────────────────────────────────────
@@ -236,6 +264,7 @@
   }
 
   function buildLine(entry) {
+    if (entry && entry.kind === "decisions") return buildDecisionCard(entry);
     const node = doc.createElement("p");
     // The speaker decides the bubble (D45): an entry with no `kind` used to fall back to "spark", so
     // every user line was rendered left-aligned in Spark's colour. The role is the source of truth.
@@ -279,6 +308,195 @@
   function sayPhrase(key, params) {
     if (phrases) return say({ role: "spark", kind: "spark", source: "phrases", key, params, lang: session.language });
     return sayText(FIELD_LABELS[key] || key);
+  }
+
+  // ── pending decisions as clickable choices (D56) ────────────────────────────────────────────────
+  // The confirm self-check and the review used to arrive as prose ("2 decisions are still my
+  // suggestion", "5 design points worth a look") while the actual choices lived in the Design tab.
+  // The card renders the same deterministic facts (promptplay/decisions.js) as tickable rows: accept
+  // one, hand it to Spark (the suggestion is written on the button), edit the row, or answer in the
+  // chat. Nothing bypasses the ledger: a click is the same loop event the page already uses, with
+  // source "user", so the validators and the confirm gate stay the only authority (D37/D45).
+
+  let decisionEntry = null;
+  let deciding = false;
+
+  /** The current pending decisions: gate proposals, open brief items and the review findings. */
+  function collectPending() {
+    if (!decisions) return { items: [], counts: { confirm: 0, review: 0, total: 0 } };
+    return decisions.pending({
+      spec: session.spec,
+      ledger: session.ledger,
+      findings: currentFindings,
+      repairOf,
+    });
+  }
+
+  /** The item's main line in the page language ("Concept: …", "Assumption: …", a finding's text). */
+  function decisionText(item) {
+    if (item.kind === "proposal") return `${fieldLabel(item.field)}: ${item.text}`;
+    if (item.kind === "review") return fill(t(item.labelKey), item.labelParams || {});
+    return `${t(`pp.decide.kind.${item.kind}`)}: ${item.text}`;
+  }
+
+  /** What Spark will pick: the value / note itself, or the finding's deterministic repair. */
+  function decisionSuggestion(item) {
+    if (item.kind === "review") {
+      return item.suggestionKey ? fill(t(item.suggestionKey), item.suggestionParams || {}) : "";
+    }
+    return item.suggestion || "";
+  }
+
+  /** One row: a checkbox (accept), and one button per remaining option (Spark decides, edit, answer). */
+  function buildDecisionCard(entry) {
+    const card = doc.createElement("div");
+    card.className = "chat-line chat-decisions";
+    card.setAttribute("role", "group");
+    card.title = t("pp.decide.hint");
+
+    const head = doc.createElement("p");
+    head.className = "decide-head";
+    const counts = entry.counts || { confirm: 0, review: 0 };
+    head.textContent = fill(t("pp.decide.title"), { confirm: counts.confirm, review: counts.review });
+    card.append(head);
+
+    const list = doc.createElement("ul");
+    list.className = "decide-list";
+    for (const item of entry.items || []) {
+      const row = doc.createElement("li");
+      row.className = `decide-item decide-${item.kind}`;
+      row.dataset.item = item.id;
+      const text = decisionText(item);
+      const box = doc.createElement("button");
+      box.type = "button";
+      box.className = "decide-box";
+      box.setAttribute("role", "checkbox");
+      box.setAttribute("aria-checked", "false");
+      box.setAttribute("aria-label", fill(t("pp.decide.checkbox"), { text }));
+      box.textContent = "☐";
+      box.addEventListener("click", () => chooseDecision(item, "accept"));
+      const label = doc.createElement("span");
+      label.className = "decide-text";
+      label.textContent = text;
+      row.append(box, label);
+      const suggestion = decisionSuggestion(item);
+      for (const option of item.options || []) {
+        if (option.id === "accept") continue; // the checkbox is the accept control
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = `btn btn-outline btn-sm decide-option decide-${option.id}`;
+        button.dataset.option = option.id;
+        button.textContent = fill(t(option.labelKey), { suggestion });
+        button.addEventListener("click", () => chooseDecision(item, option.id));
+        row.append(button);
+      }
+      list.append(row);
+    }
+    card.append(list);
+
+    const actions = doc.createElement("div");
+    actions.className = "decide-actions";
+    for (const { id, key } of [
+      { id: "accept", key: "pp.decide.acceptAll" },
+      { id: "spark", key: "pp.decide.sparkAll" },
+    ]) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = `btn btn-outline btn-sm decide-all decide-all-${id}`;
+      button.textContent = t(key);
+      button.addEventListener("click", () => chooseAllDecisions(id));
+      actions.append(button);
+    }
+    card.append(actions);
+    return card;
+  }
+
+  /**
+   * Show (or refresh) the decision card. One card at a time: the same entry is reused while the
+   * pending list changes, and it leaves the chat once nothing is left to decide.
+   */
+  function showDecisions({ announce = false } = {}) {
+    const pending = collectPending();
+    if (pending.items.length === 0) {
+      if (decisionEntry) {
+        const index = history.indexOf(decisionEntry);
+        if (index !== -1) history.splice(index, 1);
+        decisionEntry = null;
+        renderChat();
+      }
+      if (announce) sayKey("pp.decide.none");
+      return;
+    }
+    if (!decisionEntry || history.indexOf(decisionEntry) === -1) {
+      decisionEntry = { role: "spark", kind: "decisions", items: pending.items, counts: pending.counts };
+      say(decisionEntry);
+      return;
+    }
+    decisionEntry.items = pending.items;
+    decisionEntry.counts = pending.counts;
+    renderChat();
+  }
+
+  /** One clicked choice. Edit/answer are page-local; everything else is the loop's own event. */
+  async function chooseDecision(item, optionId) {
+    if (busy || deciding || !item) return;
+    if (optionId === "edit") {
+      if (item.editField) openRowEditor(item.editField);
+      else setTab("design");
+      return;
+    }
+    if (optionId === "answer") {
+      if (input && input.focus) input.focus();
+      return;
+    }
+    const event = decisions.apply({ spec: session.spec, item, optionId });
+    if (!event) return;
+    deciding = true;
+    busy = true;
+    renderRoadmap();
+    try {
+      const result = loop.step(session, event);
+      session = result.session;
+      trace("decision", { item: item.id, option: optionId, spec: session.spec, ledger: session.ledger });
+      if (result.response && result.response.type === "confirm-offer") {
+        // Accepting the last proposal lands in "confirm" — say so, as the accept button always did.
+        await renderResponse(result.response);
+      }
+      renderRoadmap();
+      scheduleSave();
+      showDecisions({ announce: true });
+    } finally {
+      busy = false;
+      deciding = false;
+      renderRoadmap();
+    }
+  }
+
+  /** "Accept all" / "Let Spark decide all": apply every item that offers the option, one by one. */
+  async function chooseAllDecisions(optionId) {
+    if (busy || deciding) return;
+    deciding = true;
+    busy = true;
+    renderRoadmap();
+    try {
+      let applied = 0;
+      for (const item of collectPending().items) {
+        if (!Array.isArray(item.options) || !item.options.some((option) => option.id === optionId)) continue;
+        const event = decisions.apply({ spec: session.spec, item, optionId });
+        if (!event) continue;
+        session = loop.step(session, event).session;
+        applied += 1;
+      }
+      if (applied === 0) return;
+      trace("decision-all", { option: optionId, count: applied, spec: session.spec, ledger: session.ledger });
+      renderRoadmap();
+      scheduleSave();
+      showDecisions({ announce: true });
+    } finally {
+      busy = false;
+      deciding = false;
+      renderRoadmap();
+    }
   }
 
   function showTyping() {
@@ -412,7 +630,11 @@
     const key = currentFindings.map((finding) => finding.id).join("|");
     if (key === lastReviewKey) return;
     lastReviewKey = key;
-    if (currentFindings.length > 0) sayKey("pp.review.attention", { count: currentFindings.length });
+    if (currentFindings.length > 0) {
+      sayKey("pp.review.attention", { count: currentFindings.length });
+      // The attention line names a count; the card underneath is where the choices actually are.
+      showDecisions();
+    }
   }
 
   // The confirm self-check's memory (D45): the design it last reported, and whether that report was
@@ -486,6 +708,8 @@
     }
     currentFindings = renderReview();
     syncTitle();
+    // Keep an already-open decision card current: accepting one row changes what is still pending.
+    if (decisionEntry && history.indexOf(decisionEntry) !== -1) showDecisions();
     return rm;
   }
 
@@ -1791,6 +2015,7 @@
         if (!confirmKeepPending()) {
           confirmReport = { fingerprint: designFingerprint(), proposals: pending };
           sayKey("pp.check.proposals", { count: pending.length, fields: fieldList(pending) });
+          showDecisions();
           trace("confirm-proposals", { fields: pending, spec: session.spec, ledger: session.ledger });
           return;
         }
@@ -1815,6 +2040,7 @@
             ...briefOpen.questions.map((entry) => entry.text),
           ];
           for (const item of items.slice(0, 3)) sayText(item);
+          showDecisions();
           trace("confirm-brief", { count: briefOpen.count, spec: session.spec });
           return;
         }
@@ -1966,6 +2192,7 @@
       codeFile = "engine.js";
       confirmReport = null;
       lastReviewKey = "";
+      decisionEntry = null;
       history.length = 0;
       renderChat();
       session = loop.createSession({
@@ -2040,6 +2267,7 @@
 
   /** Put a stored transcript back into the chat (D55): a reopened project keeps its conversation. */
   function restoreHistory(transcript) {
+    decisionEntry = null;
     history.length = 0;
     for (const entry of Array.isArray(transcript) ? transcript : []) {
       if (!entry || typeof entry.text !== "string" || entry.text.trim() === "") continue;
@@ -2363,6 +2591,7 @@
     confirmReport = null;
     lastReviewKey = "";
     projectTitleValue = null;
+    decisionEntry = null;
     history.length = 0;
     renderChat();
     session = loop.createSession({

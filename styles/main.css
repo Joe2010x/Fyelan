@@ -2090,11 +2090,14 @@ img {
   display: flex;
   gap: 0.5rem;
   align-items: flex-end;
+  /* D56: the composer never shrinks inside the fixed-height Studio column — growing the textarea
+     used to squeeze the bar (and the bar the textarea) while typing. */
+  flex: none;
 }
 
 /* A wrapping, auto-growing textarea (D46): Enter sends, Shift+Enter keeps the newline. */
 .chat-bar textarea {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 2.6rem;
   max-height: 10rem;
@@ -2119,6 +2122,79 @@ img {
   gap: 0.5rem;
   margin-top: 0.75rem;
   flex-wrap: wrap;
+}
+
+/* The pending-decisions card (D56): tick what you agree with, or hand a choice to Spark. */
+.chat-decisions {
+  align-self: stretch;
+  max-width: 100%;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(17, 24, 39, 0.04));
+}
+
+.decide-head {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text, #111827);
+}
+
+.decide-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.decide-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.decide-box {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.4rem;
+  background: var(--bg-muted, #f9fafb);
+  color: var(--accent, #6d5efc);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.decide-box:hover,
+.decide-box:focus-visible {
+  border-color: var(--accent, #6d5efc);
+}
+
+.decide-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.decide-option {
+  flex: none;
+}
+
+.decide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
 }
 
 .roadmap {
@@ -2928,7 +3004,8 @@ img {
 .studio-conversation .chat-log {
   height: auto;
   flex: 1;
-  min-height: 0;
+  /* D56: a floor so a growing composer can never squeeze the conversation to nothing. */
+  min-height: 12rem;
   margin-bottom: 0.75rem;
   padding: 0.25rem 0.25rem 0 0;
 }
