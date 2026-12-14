@@ -248,13 +248,20 @@ test("the conversation transcript round-trips with the draft, cleaned and bounde
     { role: "spark", text: "好，做多大？" },
   ]);
 
-  // A long conversation is capped (60 entries), and a line's text is capped too.
-  const long = Array.from({ length: 80 }, (_, index) => ({ role: "user", text: `line ${index}` }));
-  long[0] = { role: "user", text: "x".repeat(5000) };
+  // A long conversation is capped (120 entries, newest kept), and a line's text is capped too.
+  const long = Array.from({ length: 150 }, (_, index) => ({ role: "user", text: `line ${index}` }));
   const capped = await handleDesignSession(request({ ...DESIGN(), transcript: long }, "PUT"), env);
   assert.equal(capped.status, 200);
   const after = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
-  assert.equal(after.design.transcript.length, 60);
-  assert.equal(after.design.transcript[0].text.length, 2000, "one line is bounded");
+  assert.equal(after.design.transcript.length, 120);
+  assert.equal(after.design.transcript[0].text, "line 30", "the oldest lines are the ones dropped");
+  assert.equal(after.design.transcript[119].text, "line 149", "the newest line is kept");
+
+  // One long line is capped, while the newest message still survives the cap.
+  const one = [ { role: "user", text: "x".repeat(5000) }, { role: "user", text: "the latest ask" } ];
+  await handleDesignSession(request({ ...DESIGN(), transcript: one }, "PUT"), env);
+  const bounded = await bodyJson(await handleDesignSession(request(undefined, "GET"), env));
+  assert.equal(bounded.design.transcript[0].text.length, 4000, "one line is bounded");
+  assert.equal(bounded.design.transcript[1].text, "the latest ask");
 });
 

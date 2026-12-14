@@ -246,6 +246,13 @@
   let codeSource = null;
   let codePanel = null;
 
+  // Build trace & history (D57): what each build was asked and what the model thought. The history
+  // arrives from the owner-only list endpoint; a trace the compile response already carried is
+  // reused instead of fetched again.
+  let buildHistory = [];
+  let traceByBuild = {};
+  let traceOpen = null;
+
   // ── Studio projects (D54) ─────────────────────────────────────────────────────────────────────
   // The sidebar's list, the project that is open, and whether the project API answered. When it did
   // not (an older deployment, or the page test's fake fetch), the page falls back to the single-draft
@@ -1190,9 +1197,19 @@
       buildId: result.buildId || null,
       report: result.report || null,
     };
+    // D57/D58: the compile response carries the prompt, the thinking and the restatement.
+    if (result.trace) {
+      traceByBuild[codeSource.buildId || "latest"] = {
+        promptSystem: result.trace.promptSystem || null,
+        promptUser: result.trace.promptUser || null,
+        trace: result.trace,
+      };
+    }
     ensurePlayArea();
     mountedGame = { stop() { postToFrame({ type: "stop" }); } };
     renderCodePanel();
+    // A project's build history is listed next to the code; a legacy draft has no project row.
+    if (currentDesignId) loadBuildHistory();
     // A build that just passed the sandbox opens where it can be played (D54): the canvas switches
     // to Preview, so "build it" never leaves the user looking at an empty pane.
     setTab("preview");
@@ -1481,6 +1498,75 @@
     return row;
   }
 
+  // ── how a build was made (D57/D58) ──────────────────────────────────────────────────────────────
+  // A build now keeps its prompt, the model's reasoning, what it restated and what each attempt hit.
+  // The Code tab shows the current build's trace and the project's build history, so "why is this
+  // game bad?" can be answered from the page instead of guessed.
+
+  /** Fetch the project's build history (newest first) into the Code tab; a legacy draft has none. */
+  async function loadBuildHistory() {
+    if (!currentDesignId) return;
+    try {
+      const response = await fetch(
+        `/api/builds?designId=${encodeURIComponent(currentDesignId)}&all=1`,
+        { credentials: "same-origin" },
+      );
+      if (!response || !response.ok) return;
+      const data = await response.json();
+      buildHistory = Array.isArray(data.builds) ? data.builds : [];
+    } catch {
+      // An unavailable history never takes the code panel down.
+      return;
+    }
+    if (codePanel) renderCodePanel();
+  }
+
+  /** Open (or close) one build's trace; a build older than this session is fetched on demand. */
+  async function toggleTrace(buildId) {
+    if (!buildId) return;
+    if (traceOpen === buildId) {
+      traceOpen = null;
+      renderCodePanel();
+      return;
+    }
+    traceOpen = buildId;
+    renderCodePanel();
+    if (traceByBuild[buildId]) return;
+    try {
+      const response = await fetch(`/api/builds/${encodeURIComponent(buildId)}/trace`, { credentials: "same-origin" });
+      if (response && response.ok) {
+        const data = await response.json();
+        traceByBuild[buildId] = {
+          promptSystem: data.promptSystem || null,
+          promptUser: data.promptUser || null,
+          trace: data.trace || null,
+        };
+      }
+    } catch {
+      // a missing trace leaves the panel with its "nothing recorded" line
+    }
+    if (codePanel) renderCodePanel();
+  }
+
+  /** A labelled, collapsible text block (a button toggling a read-only pre) for a trace section. */
+  function traceBlock(labelKey, text) {
+    const wrap = doc.createElement("div");
+    wrap.className = "build-trace-block";
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-outline btn-sm build-trace-toggle";
+    button.textContent = t(labelKey);
+    const pre = doc.createElement("pre");
+    pre.className = "build-trace-text";
+    pre.hidden = true;
+    pre.textContent = text;
+    button.addEventListener("click", () => {
+      pre.hidden = !pre.hidden;
+    });
+    wrap.append(button, pre);
+    return wrap;
+  }
+
   function renderCodePanel() {
     if (!codeSource) return;
     try {
@@ -1489,6 +1575,116 @@
       // A listing that cannot render must never take the generated game down with it.
       trace("code-panel-error", { message: String((error && error.message) || error) });
     }
+  }
+
+  /** The stored trace of one build: the prompt, the thinking, what it understood, what changed. */
+  function traceSectionFor(buildId) {
+    const entry = traceByBuild[buildId];
+    const wrap = doc.createElement("div");
+    wrap.className = "build-trace";
+    if (!entry) {
+      const loading = doc.createElement("p");
+      loading.className = "generated-hint";
+      loading.textContent = t("pp.build.loading");
+      wrap.append(loading);
+      return wrap;
+    }
+    const trace = entry.trace && typeof entry.trace === "object" ? entry.trace : {};
+    const attempts = Array.isArray(trace.attempts) ? trace.attempts : [];
+    const thinking = attempts
+      .map((attempt) => (typeof attempt.thinking === "string" && attempt.thinking.trim() !== ""
+        ? `#${attempt.attempt}\n${attempt.thinking.trim()}`
+        : ""))
+      .filter(Boolean)
+      .join("\n\n");
+    const prompt = [entry.promptSystem, entry.promptUser]
+      .filter((part) => typeof part === "string" && part !== "")
+      .join("\n\n");
+    const restatement = trace.restatement && trace.restatement.skipped !== true ? trace.restatement : null;
+    const changes = Array.isArray(trace.changes) ? trace.changes : [];
+    const errors = attempts
+      .map((attempt) => (Array.isArray(attempt.errors) && attempt.errors.length > 0
+        ? `#${attempt.attempt}: ${attempt.errors.join("; ")}`
+        : ""))
+      .filter(Boolean)
+      .join("\n");
+    if (!prompt && !thinking && !restatement && changes.length === 0 && !errors) {
+      const none = doc.createElement("p");
+      none.className = "generated-hint";
+      none.textContent = t("pp.build.none");
+      wrap.append(none);
+      return wrap;
+    }
+    const lines = [];
+    if (restatement) {
+      const goal = typeof restatement.goal === "string" ? restatement.goal : "";
+      const assumed = Array.isArray(restatement.assumptions) ? restatement.assumptions : [];
+      lines.push(`${t("pp.build.restatement")}: ${goal}`);
+      if (assumed.length > 0) lines.push(`${t("pp.build.unsure")}: ${assumed.join("; ")}`);
+    }
+    if (changes.length > 0) lines.push(`${t("pp.build.changes")}: ${changes.join("; ")}`);
+    const summary = doc.createElement("p");
+    summary.className = "build-trace-summary";
+    summary.textContent = lines.join(" · ");
+    wrap.append(summary);
+    if (prompt) wrap.append(traceBlock("pp.build.prompt", prompt));
+    if (thinking) wrap.append(traceBlock("pp.build.thinking", thinking));
+    if (errors) wrap.append(traceBlock("pp.build.attempts", errors));
+    return wrap;
+  }
+
+  /** "How this build was made": the trace the compile response carried for the mounted build. */
+  function buildTraceSection() {
+    const buildId = codeSource && codeSource.buildId;
+    if (!buildId || !traceByBuild[buildId]) return null;
+    const wrap = doc.createElement("div");
+    wrap.className = "build-how";
+    const heading = doc.createElement("h3");
+    heading.className = "design-sub";
+    heading.textContent = t("pp.build.how");
+    wrap.append(heading, traceSectionFor(buildId));
+    return wrap;
+  }
+
+  /** The project's build history: newest first, each row with what it was asked to change. */
+  function buildHistorySection() {
+    if (!Array.isArray(buildHistory) || buildHistory.length === 0) return null;
+    const wrap = doc.createElement("div");
+    wrap.className = "build-history";
+    const heading = doc.createElement("h3");
+    heading.className = "design-sub";
+    heading.textContent = fill(t("pp.build.history"), { count: buildHistory.length });
+    wrap.append(heading);
+    const list = doc.createElement("ul");
+    list.className = "build-history-list";
+    buildHistory.forEach((entry, index) => {
+      const item = doc.createElement("li");
+      item.className = `build-history-item${entry.buildId === (codeSource && codeSource.buildId) ? " is-current" : ""}`;
+      const label = doc.createElement("span");
+      label.className = "build-history-label";
+      const ask = typeof entry.instruction === "string" && entry.instruction.trim() !== ""
+        ? entry.instruction.trim().slice(0, 80)
+        : (Array.isArray(entry.changes) && entry.changes.length > 0
+          ? String(entry.changes[0]).slice(0, 80)
+          : (entry.status || ""));
+      label.textContent = `${fill(t("pp.build.version"), { n: buildHistory.length - index })} · ${ask}`;
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-outline btn-sm build-trace-btn";
+      button.dataset.buildId = entry.buildId;
+      button.textContent = t("pp.build.trace");
+      button.addEventListener("click", () => toggleTrace(entry.buildId));
+      item.append(label, button);
+      list.append(item);
+      if (entry.buildId === traceOpen) {
+        const detail = doc.createElement("li");
+        detail.className = "build-history-trace";
+        detail.append(traceSectionFor(entry.buildId));
+        list.append(detail);
+      }
+    });
+    wrap.append(list);
+    return wrap;
   }
 
   function renderCodePanelNow() {
@@ -1512,6 +1708,7 @@
       codeViewFor(active),
       codeNotesSection(),
       codeReportRow(),
+      ...[buildTraceSection(), buildHistorySection()].filter(Boolean),
     );
   }
 
@@ -1698,6 +1895,15 @@
    * sandbox decides again. The server is the only path; there is no local fallback.
    */
   async function compileGame(spec, refinement = {}) {
+    // Flush the debounced save first (D57): the server reads the project's transcript from the
+    // database, so the message that asked for this build must be there before the compiler runs.
+    if (currentDesignId) {
+      if (saveTimer) {
+        win.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      await saveNow();
+    }
     const body = { spec };
     // The project this build belongs to (D54): reopening the project restores its newest build.
     if (currentDesignId) body.designId = currentDesignId;
@@ -2259,10 +2465,11 @@
         const role = entry.role === "user" ? "user" : "spark";
         const text = entryText(entry);
         if (typeof text !== "string" || text.trim() === "") return null;
-        return { role, text: text.trim().slice(0, 2000) };
+        return { role, text: text.trim().slice(0, 4000) };
       })
       .filter(Boolean)
-      .slice(-60);
+      // The newest lines win (D57), matching the server's cleanTranscript.
+      .slice(-120);
   }
 
   /** Put a stored transcript back into the chat (D55): a reopened project keeps its conversation. */
@@ -2585,6 +2792,9 @@
   /** Forget the open project's in-page state, keeping the DOM shell. */
   function resetLocalSession() {
     codeSource = null;
+    buildHistory = [];
+    traceByBuild = {};
+    traceOpen = null;
     codeNotes = [];
     codeEditing = null;
     codeFile = "engine.js";

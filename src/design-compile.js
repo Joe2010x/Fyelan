@@ -24,6 +24,13 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 256 * 1024;
 const MAX_ATTEMPTS = 3;
 const SANDBOX_TIMEOUT_MS = 20_000;
+// Bounds for the stored trace (D57/D58): big enough to study a bad build, small enough that one
+// row cannot grow without limit.
+const MAX_PROMPT_SYSTEM = 24_000;
+const MAX_PROMPT_USER = 64_000;
+const MAX_TRACE_RAW = 32_000;
+const MAX_TRACE_THINKING = 8_000;
+const MAX_REVISIONS = 10;
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -126,7 +133,11 @@ async function validateInSandbox(env, { source, manifest, config }) {
   };
 }
 
-/** One model call (a test seam or the evroc code model). Returns `{ text, model }`. */
+/**
+ * One model call (a test seam or the evroc code model). Returns the answer plus what was asked and
+ * what the model thought (`{ text, model, reasoning, system, user }`) so the build can keep the
+ * trace (D57/D58).
+ */
 async function compileOnce(env, {
   spec,
   manifest,
@@ -141,26 +152,112 @@ async function compileOnce(env, {
   conversation = [],
   changes = [],
   understanding = null,
+  previousRevisions = [],
+  specChanges = [],
 }) {
   const prompt = contract.buildCodegenPrompt({
     spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-    brief: briefText, conversation, changes, understanding,
+    brief: briefText, conversation, changes, understanding, previousRevisions, specChanges,
   });
   if (typeof env.compileEngine === "function") {
     const result = await env.compileEngine({
       ...prompt, spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-      brief: briefText, conversation, changes, understanding,
+      brief: briefText, conversation, changes, understanding, previousRevisions, specChanges,
     });
-    if (typeof result === "string") return { text: result, model: "test" };
-    return { text: result?.text ?? "", model: result?.model || "test" };
+    if (typeof result === "string") {
+      return { text: result, model: "test", reasoning: null, system: prompt.system, user: prompt.user };
+    }
+    return {
+      text: result?.text ?? "",
+      model: result?.model || "test",
+      reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
+      system: prompt.system,
+      user: prompt.user,
+    };
   }
   const result = await complete(env, {
     ...prompt,
     temperature: 0.2,
-    maxTokens: Number(env.EVROC_CODEGEN_MAX_TOKENS) || 6000,
+    // Thinking is on for code generation by default (D58), so the default budget includes room for
+    // the reasoning trace as well as the engine body.
+    maxTokens: Number(env.EVROC_CODEGEN_MAX_TOKENS) || 8000,
     timeoutMs: SANDBOX_TIMEOUT_MS * 5,
   });
-  return { text: result.text, model: result.model };
+  return {
+    text: result.text,
+    model: result.model,
+    reasoning: typeof result.reasoning === "string" ? result.reasoning : null,
+    system: prompt.system,
+    user: prompt.user,
+  };
+}
+
+/**
+ * Walk the refinement chain from `parentBuildId` (newest parent first, bounded). Each step is the
+ * stored build of this user — another user's id answers nothing, exactly as a missing row does.
+ */
+async function loadBuildChain(env, userId, parentBuildId) {
+  const chain = [];
+  let cursor = typeof parentBuildId === "string" && parentBuildId !== "" ? parentBuildId : null;
+  for (let depth = 0; depth < MAX_REVISIONS && cursor; depth += 1) {
+    let row;
+    try {
+      row = await env.DB.prepare(
+        "SELECT id, spec, test_report AS testReport FROM builds WHERE id = ? AND user_id = ?",
+      ).bind(cursor, userId).first();
+    } catch {
+      break;
+    }
+    if (!row) break;
+    let report = null;
+    try {
+      report = typeof row.testReport === "string" ? JSON.parse(row.testReport) : row.testReport;
+    } catch {
+      report = null;
+    }
+    chain.push({ id: row.id, spec: row.spec, report });
+    const compile = report && report.compile ? report.compile : null;
+    cursor = compile && typeof compile.parentBuildId === "string" ? compile.parentBuildId : null;
+  }
+  return chain;
+}
+
+/** The chain's refinement asks, oldest first, as the codegen prompt's `previousRevisions`. */
+function revisionsFromChain(chain) {
+  return (Array.isArray(chain) ? chain : [])
+    .slice()
+    .reverse()
+    .map((entry) => {
+      const compile = entry.report && entry.report.compile ? entry.report.compile : {};
+      return {
+        instruction: typeof compile.instruction === "string" ? compile.instruction.slice(0, 500) : "",
+        notes: Array.isArray(compile.notes) ? compile.notes.slice(0, 10) : [],
+        changes: Array.isArray(compile.changes) ? compile.changes.slice(0, 20) : [],
+      };
+    })
+    .filter((entry) => entry.instruction !== "" || entry.changes.length > 0 || entry.notes.length > 0);
+}
+
+/** The spec diff between the parent build and this design, so a refinement is told what changed. */
+function specChangesFromChain(chain, spec) {
+  if (!Array.isArray(chain) || chain.length === 0) return [];
+  try {
+    const parentSpec = typeof chain[0].spec === "string" ? JSON.parse(chain[0].spec) : chain[0].spec;
+    return contract.diffSpec(parentSpec, spec);
+  } catch {
+    return [];
+  }
+}
+
+/** One attempt as it is stored in the trace: bounded raw answer, bounded reasoning, the errors. */
+function traceAttempt(attempt, compiled, errors) {
+  return {
+    attempt,
+    model: compiled && compiled.model ? compiled.model : null,
+    raw: typeof compiled?.text === "string" ? compiled.text.slice(0, MAX_TRACE_RAW) : "",
+    thinking: typeof compiled?.reasoning === "string" ? compiled.reasoning.slice(0, MAX_TRACE_THINKING) : null,
+    errors: Array.isArray(errors) ? errors.slice(0, 12) : [],
+  };
 }
 
 /**
@@ -170,21 +267,30 @@ async function compileOnce(env, {
  * A transport/parse failure is *skipped* (the compiler still runs, as before D55); a model that
  * answers `understood: false`, misses an acceptance id or raises a question is *clarify* — no code.
  */
-async function restateOnce(env, { spec, briefText, acceptance, conversation }) {
-  const prompt = contract.buildRestatePrompt({ spec, brief: briefText, acceptance, conversation });
+async function restateOnce(env, { spec, briefText, acceptance, conversation, previousRevisions = [], specChanges = [] }) {
+  const prompt = contract.buildRestatePrompt({
+    spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
+  });
   let text = "";
+  let reasoning = null;
   try {
     if (typeof env.restateEngine === "function") {
-      const result = await env.restateEngine({ ...prompt, spec, brief: briefText, acceptance, conversation });
+      const result = await env.restateEngine({
+        ...prompt, spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
+      });
       text = typeof result === "string" ? result : (result?.text ?? "");
+      reasoning = typeof result?.reasoning === "string" ? result.reasoning : null;
     } else {
       const result = await complete(env, {
         ...prompt,
         temperature: 0,
-        maxTokens: 500,
+        maxTokens: 700,
         timeoutMs: SANDBOX_TIMEOUT_MS,
+        // The restatement is a short JSON verdict — thinking off keeps it inside its time box.
+        thinking: false,
       });
       text = result.text;
+      reasoning = result.reasoning || null;
     }
   } catch (error) {
     return { status: "skipped", reason: String((error && error.message) || error) };
@@ -192,8 +298,8 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation }) {
   const restatement = contract.parseRestatement(text);
   if (!restatement) return { status: "skipped", reason: "unreadable restatement" };
   const verdict = contract.checkRestatement(restatement, acceptance);
-  if (!verdict.ok) return { status: "clarify", verdict, restatement };
-  return { status: "ok", restatement };
+  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning };
+  return { status: "ok", restatement, reasoning };
 }
 
 /** The build's change list: bounded strings (e.g. "cell.px 44→36"), never free-form objects. */
@@ -291,12 +397,20 @@ export async function handleDesignCompile(request, env) {
   // context, the brief is the normative contract.
   const briefText = brief.compose(spec);
   const acceptance = brief.acceptanceFor(spec);
-  const changes = cleanChanges(body && body.changes);
+  // The full history travels with every build (D57): the earlier refinement asks come from the
+  // stored parent chain, and the spec diff is derived here instead of trusting the page (which
+  // never sent `changes` at all).
+  const chain = parentBuildId ? await loadBuildChain(env, userId, parentBuildId) : [];
+  const previousRevisions = revisionsFromChain(chain);
+  const specChanges = specChangesFromChain(chain, spec);
+  const changes = [...new Set([...cleanChanges(body && body.changes), ...specChanges])].slice(0, 20);
 
   // The restatement gate (D55): the implementation model says what it understood first — or says it
   // does not understand and asks. A question/conflict/missing acceptance id refuses to compile (409)
   // and no build is stored; a failed or unreadable call is skipped so the compiler still runs.
-  const restated = await restateOnce(env, { spec, briefText, acceptance, conversation: transcript });
+  const restated = await restateOnce(env, {
+    spec, briefText, acceptance, conversation: transcript, previousRevisions, specChanges,
+  });
   if (restated.status === "clarify") {
     return json({
       error: "needs_clarification",
@@ -305,23 +419,28 @@ export async function handleDesignCompile(request, env) {
       conflicts: restated.verdict.conflicts,
       missing: restated.verdict.missing,
       restatement: restated.restatement,
+      restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
     }, 409);
   }
   const understanding = restated.status === "ok" ? restated.restatement : null;
   const restatementRecord = restated.status === "ok"
     ? restated.restatement
     : { skipped: true, reason: restated.reason };
+  const restateThinking = typeof restated.reasoning === "string"
+    ? restated.reasoning.slice(0, MAX_TRACE_THINKING)
+    : null;
 
   let previous = null;
   let errors = [];
   const attempts = [];
+  const traceAttempts = [];
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     let compiled;
     try {
       compiled = await compileOnce(env, {
         spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-        briefText, conversation: transcript, changes, understanding,
+        briefText, conversation: transcript, changes, understanding, previousRevisions, specChanges,
       });
     } catch (error) {
       return json({
@@ -335,6 +454,7 @@ export async function handleDesignCompile(request, env) {
       errors = [extracted.error];
       previous = compiled.text;
       attempts.push({ attempt, model: compiled.model, error: extracted.error });
+      traceAttempts.push(traceAttempt(attempt, compiled, errors));
       continue;
     }
 
@@ -343,12 +463,17 @@ export async function handleDesignCompile(request, env) {
       errors = ["engine source is too large"];
       previous = extracted.body;
       attempts.push({ attempt, model: compiled.model, error: errors[0] });
+      traceAttempts.push(traceAttempt(attempt, compiled, errors));
       continue;
     }
 
     const validation = await validateInSandbox(env, { source, manifest, config });
     if (validation.unavailable) {
-      return json({ error: "sandbox_unavailable", errors: validation.errors }, 503);
+      return json({
+        error: "sandbox_unavailable",
+        errors: validation.errors,
+        trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
+      }, 503);
     }
 
     attempts.push({
@@ -357,6 +482,7 @@ export async function handleDesignCompile(request, env) {
       sourceHash: await buildModule.sha256(source),
       errors: validation.errors,
     });
+    traceAttempts.push(traceAttempt(attempt, compiled, validation.errors));
 
     if (!validation.ok) {
       errors = validation.errors.length > 0 ? validation.errors : ["the engine did not pass the contract"];
@@ -373,6 +499,21 @@ export async function handleDesignCompile(request, env) {
       ? `${specHash}:${sourceHash}:${generatorVersion}:${designId}`
       : `${specHash}:${sourceHash}:${generatorVersion}`;
     const buildId = await buildModule.sha256(buildMaterial);
+    const trace = {
+      contractVersion: contract.CONTRACT_VERSION,
+      restatement: restatementRecord,
+      restateThinking,
+      // D57: everything the refinement prompt needs from this build, and everything a later
+      // "why is this game bad?" question needs to read back.
+      instruction,
+      notes,
+      changes,
+      specChanges,
+      previousRevisions,
+      attempts: traceAttempts,
+    };
+    const promptSystem = typeof compiled.system === "string" ? compiled.system.slice(0, MAX_PROMPT_SYSTEM) : null;
+    const promptUser = typeof compiled.user === "string" ? compiled.user.slice(0, MAX_PROMPT_USER) : null;
     const report = {
       ok: true,
       engineKind: "compiled",
@@ -396,6 +537,10 @@ export async function handleDesignCompile(request, env) {
         // it was asked to make, and the scale baseline it compiled against.
         restatement: restatementRecord,
         changes,
+        specChanges,
+        // D57: what this build was asked for — the next refinement's chain reads it back.
+        instruction,
+        notes,
         base: brief.baseFor(spec),
       },
       summary: validation.summary,
@@ -404,8 +549,8 @@ export async function handleDesignCompile(request, env) {
     try {
       await env.DB.prepare(
         `INSERT OR IGNORE INTO builds
-           (id, user_id, spec, spec_hash, manifest, ui, engine_source, test_report, generator_version, status, created_at, design_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, user_id, spec, spec_hash, manifest, ui, engine_source, test_report, generator_version, status, created_at, design_id, prompt_system, prompt_user, trace)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           buildId, userId,
@@ -413,6 +558,7 @@ export async function handleDesignCompile(request, env) {
           JSON.stringify(manifest), JSON.stringify(ui),
           source, JSON.stringify(report),
           generatorVersion, "tested", Date.now(), designId,
+          promptSystem, promptUser, JSON.stringify(trace),
         )
         .run();
     } catch {
@@ -431,6 +577,9 @@ export async function handleDesignCompile(request, env) {
       engineSource: source,
       report,
       hash: validation.hash,
+      // D57/D58: the prompt, the reasoning and the restatement travel with the build, so the page
+      // can show "how it was built" without a second request.
+      trace: { promptSystem, promptUser, ...trace },
     });
   }
 
@@ -438,5 +587,6 @@ export async function handleDesignCompile(request, env) {
     error: "compile_failed",
     attempts,
     errors: errors.slice(0, 8),
+    trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
   }, 422);
 }

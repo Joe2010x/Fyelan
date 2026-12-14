@@ -191,6 +191,7 @@ function boot({
   artifactBody = { artifactId: "a".repeat(64), buildId: "b".repeat(64) },
   compileStatus = 200,
   compileBody = null,
+  compileTrace = null,
   refineStatus = 200,
   refineBody = null,
   projectApi = null,
@@ -286,9 +287,18 @@ function boot({
         return respond(200, { design: projectApi.projects[index] });
       }
       if (String(url).startsWith("/api/builds?designId=")) {
+        // The build history (D57): `&all=1` lists every build of the project.
+        if (/[?&]all=1/.test(String(url))) {
+          return respond(200, { builds: (projectApi && projectApi.history) || [] });
+        }
         const designId = String(url).split("designId=")[1];
         const build = projectApi && projectApi.builds ? projectApi.builds[designId] : null;
         return build ? respond(200, build) : respond(404, { error: "not_found" });
+      }
+      if (/^\/api\/builds\/[^/?]+\/trace$/.test(String(url))) {
+        const buildId = String(url).split("/")[3];
+        const trace = projectApi && projectApi.traces ? projectApi.traces[buildId] : null;
+        return trace ? respond(200, trace) : respond(404, { error: "not_found" });
       }
       if (String(url) === "/api/design/llm") return respond(probeStatus, probeBody);
       if (String(url) === "/api/design/session") {
@@ -345,6 +355,7 @@ function boot({
             compile: { parentBuildId: isRefine && parsed.base ? parsed.base.buildId : null },
           },
           hash: "h".repeat(64),
+          ...(compileTrace ? { trace: compileTrace } : {}),
         });
       }
       if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
@@ -1903,4 +1914,86 @@ test("the chat box grows with its content and never shrinks while typing (D56)",
   input.scrollHeight = 500;
   input.listeners.input[0]({ type: "input" });
   assert.equal(input.style.height, "160px", "it is capped at the CSS max-height");
+});
+
+test("a compiled build shows its prompt and the model's thinking in the Code tab (D57/D58)", async () => {
+  const trace = {
+    promptSystem: "You are a senior browser-game engineer.",
+    promptUser: JSON.stringify({ instruction: "make the cells bigger" }),
+    instruction: "make the cells bigger",
+    changes: ["brief.base.cell.px: 36 → 40"],
+    restatement: { goal: "Fill a 9×9 grid so each row, column and box holds 1–9 once.", assumptions: [] },
+    attempts: [{ attempt: 1, thinking: "First I lay out the 9×9 grid and the 3×3 boxes.", errors: [] }],
+  };
+  const page = boot({ compileTrace: trace });
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const codeBody = page.byId.get("studio-code-body");
+  const text = nodeText(codeBody);
+  assert.match(text, /How this build was made/, "the Code tab explains how the build was made");
+  assert.match(text, /What it understood: Fill a 9×9 grid/, "the restatement is shown");
+  assert.match(text, /brief\.base\.cell\.px: 36 → 40/, "the changes are listed");
+
+  const toggles = findAll(codeBody, (node) => /build-trace-toggle/.test(node.className || ""));
+  assert.ok(toggles.length >= 2, "the prompt and the thinking each have a toggle");
+  const thinkingToggle = toggles.find((node) => /What the model thought/.test(node.textContent));
+  assert.ok(thinkingToggle, "there is a thinking toggle");
+  const pre = findAll(thinkingToggle.parentNode, (node) => /build-trace-text/.test(node.className || ""))[0];
+  assert.equal(pre.hidden, true, "the thinking starts collapsed");
+  assert.match(pre.textContent, /First I lay out the 9×9 grid/);
+  thinkingToggle.click();
+  assert.equal(pre.hidden, false, "clicking reveals the thinking");
+});
+
+test("a project lists its build history and opens an older build's trace (D57)", async () => {
+  const spec = schema.sampleDesign();
+  spec.name = "数独";
+  const projectApi = {
+    projects: [projectRecord("p1", "数独", spec, { latestBuildId: "b2", latestBuildStatus: "tested" })],
+    builds: {
+      p1: {
+        buildId: "b2",
+        status: "tested",
+        engineSource: COMPILED_SOURCE,
+        manifest: { name: "Compiled fixture" },
+        ui: {},
+        report: { ok: true },
+      },
+    },
+    history: [
+      { buildId: "b2", status: "tested", instruction: "make the cells bigger", changes: [] },
+      { buildId: "b1", status: "tested", instruction: "", changes: ["brief.base.cell.px: 36 → 30"] },
+    ],
+    traces: {
+      b1: {
+        buildId: "b1",
+        promptSystem: "SYSTEM PROMPT",
+        promptUser: "{\"spec\":{}}",
+        trace: {
+          changes: ["brief.base.cell.px: 36 → 30"],
+          restatement: { goal: "Fill the grid.", assumptions: [] },
+          attempts: [{ attempt: 1, thinking: "Older build: I used a static grid.", errors: [] }],
+        },
+      },
+    },
+  };
+  const page = boot({ projectApi });
+  await flush();
+
+  const codeBody = page.byId.get("studio-code-body");
+  assert.match(nodeText(codeBody), /Build history \(2\)/, "the project's builds are listed");
+  const traceButtons = findAll(codeBody, (node) => /build-trace-btn/.test(node.className || ""));
+  assert.equal(traceButtons.length, 2);
+  const older = traceButtons.find((node) => node.dataset.buildId === "b1");
+  assert.ok(older, "the older build has a trace button");
+  older.click();
+  await flush();
+
+  const text = nodeText(page.byId.get("studio-code-body"));
+  assert.match(text, /Older build: I used a static grid/, "the fetched trace is shown");
+  assert.match(text, /What it understood: Fill the grid\./);
 });
