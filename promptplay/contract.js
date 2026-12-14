@@ -15,7 +15,7 @@
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayContract = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (generate) {
-  const CONTRACT_VERSION = "engine-contract-3";
+  const CONTRACT_VERSION = "engine-contract-4";
 
   const REQUIRED_EXPORTS = [
     "createState",
@@ -63,20 +63,32 @@ function mount(doc, win, labels) {
   let raf = null;
   let last = null;
   let stopped = false;
-  function render() {
+  // Build the nodes ONCE and keep references: the frame loop below only updates their text.
+  // Re-creating the grid every frame throws away clicks and focus and makes the game flicker.
+  const cells = [];
+  const grid = doc.createElement("div");
+  grid.setAttribute("style", "display:grid;grid-template-columns:repeat(3,1fr);gap:4px;width:100%;max-width:300px;aspect-ratio:1");
+  for (let y = 0; y < 3; y += 1) {
+    for (let x = 0; x < 3; x += 1) {
+      const cell = doc.createElement("button");
+      cell.setAttribute("type", "button");
+      cell.setAttribute("style", "padding:0;border:1px solid rgba(0,0,0,.18);border-radius:.4rem;font:inherit;cursor:pointer;background:transparent;color:inherit;");
+      cell.addEventListener("click", () => { state = tap(state, x, y); paint(); });
+      grid.append(cell);
+      cells.push(cell);
+    }
+  }
+  if (surface) {
     surface.textContent = "";
-    const grid = doc.createElement("div");
-    grid.setAttribute("style", "display:grid;grid-template-columns:repeat(3,1fr);gap:4px;width:100%;max-width:300px;aspect-ratio:1");
+    surface.append(grid);
+  }
+  function paint() {
     for (let y = 0; y < 3; y += 1) {
       for (let x = 0; x < 3; x += 1) {
-        const cell = doc.createElement("button");
-        cell.setAttribute("type", "button");
-        cell.textContent = String(state.board[y * 3 + x]);
-        cell.addEventListener("click", () => { state = tap(state, x, y); render(); });
-        grid.append(cell);
+        const value = state.board[y * 3 + x];
+        cells[y * 3 + x].textContent = value ? String(value) : "";
       }
     }
-    surface.append(grid);
     if (scoreEl) scoreEl.textContent = "Score: " + score(state);
   }
   function loop(time) {
@@ -85,7 +97,7 @@ function mount(doc, win, labels) {
     const dt = (time - last) / 1000;
     last = time;
     state = step(state, dt);
-    render();
+    paint();
     if (!isFinished(state)) raf = win.requestAnimationFrame(loop);
   }
   if (restartBtn) {
@@ -93,14 +105,15 @@ function mount(doc, win, labels) {
       state = start(createState());
       last = null;
       if (raf) win.cancelAnimationFrame(raf);
+      paint();
       raf = win.requestAnimationFrame(loop);
     });
   }
-  render();
+  paint();
   raf = win.requestAnimationFrame(loop);
   return {
     getState: () => state,
-    restart: () => { state = start(createState()); render(); },
+    restart: () => { state = start(createState()); paint(); },
     stop: () => { stopped = true; if (raf) win.cancelAnimationFrame(raf); },
   };
 }
@@ -112,7 +125,7 @@ function mount(doc, win, labels) {
     "There is NO global `spec`, `game`, `rules` or `limits` at runtime. `config` carries the design constants: maxSeconds, scoringModel, seeded, goal, board {layout, size, groups}, input, difficulty, look and pacing {matchSeconds, rematchSeconds, restartOnRefresh}. Use config.board.size / config.input / config.difficulty instead of undefined globals.",
     "Scale baseline: `config.look` is the design's base information — surface {maxWidthPx,maxHeightPx}, cell {px,gapPx}, group {cols,rows,borderPx,shade}, hitTargetMinPx, type {cellPx,labelPx}, colors and labels. Render with these numbers instead of inventing your own, and make grouped boards visibly grouped: when config.board.groups is larger than 1×1, separate the groups with a border of config.look.group.borderPx and alternate shading when config.look.group.shade is true.",
     "Output ONLY JavaScript: no markdown fences, no prose, no import statements and no export statements.",
-    "Define exactly these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels).",
+    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The canonical replay calls tap, then place/erase/withDifficulty when they exist.",
     "Purity: createState/start/tap/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame.",
     "tap(state, x, y): x and y are INTEGER BOARD CELL coordinates (x = column, y = row), not pixels. It must be pure and must work even if mount has never run. The real pointer/keyboard input lives in mount, which maps it to cell coordinates before calling tap.",
     "Phase: createState returns phase 'ready'; start returns phase 'running'; step sets phase 'over' at the deadline; isFinished is true only for 'over'.",
@@ -120,12 +133,13 @@ function mount(doc, win, labels) {
     "score(state) returns a number; summary(state) returns an OBJECT such as { gameId: state.gameId, score: score(state), won: false, durationMs: Math.round(state.elapsed * 1000) }.",
     "mount(doc, win, labels): start the game immediately (state = start(createState())) and begin the frame loop; render into doc.getElementById('game-surface'), update doc.getElementById('game-score'), wire doc.getElementById('game-restart') if present, and return { getState, restart, stop }. It must work inside a sandboxed iframe with only those elements.",
     "Rendering: inline styles, text and simple shapes only. No external images, fonts, audio, network requests or fetch. Do not rely on any page globals.",
+    "DOM: build the nodes ONCE inside mount() (keep the node references) and let the frame loop ONLY update textContent, style or attributes of those nodes. Never clear and re-create the grid or buttons inside requestAnimationFrame — the sandbox mounts your engine, pumps frames and REJECTS a mount whose rendered nodes are replaced between frames.",
     "Bounds: no infinite loops, no unbounded allocations, no eval/Function. A full match must end at state.maxSeconds even if the player does nothing.",
     "Design: follow the spec's board, input, win, lose, scoring, difficulty and pacing. The spec is the intent; implement the closest playable game. Do not invent a different genre.",
     "Brief and conversation: `brief` is the readable, NORMATIVE contract (audience, experience, non-goals, the game's conventions, the scale baseline, acceptance criteria, assumptions, remarks, the user's own words). `conversation` is background context for intent and tone, not a second contract. When `changes` is present, apply exactly those changes. Every acceptance criterion must hold in the engine; assumptions are guesses — do not contradict them and do not present them as facts.",
-    "Keep it under about 300 lines. Output only the function definitions.",
+    "Keep it under about 450 lines. Output only the function definitions.",
     "",
-    "REFERENCE SHAPE (do not copy this game):",
+    "REFERENCE SHAPE (do not copy this game; notice the DOM is built once and the frame loop only updates text):",
     REFERENCE_ENGINE,
   ].join("\n");
 
@@ -146,6 +160,8 @@ function mount(doc, win, labels) {
     understanding = null,
     previousRevisions = [],
     specChanges = [],
+    buildNotes = null,
+    plan = null,
   }) {
     const system = [
       "You are a senior browser-game engineer. You compile a confirmed game design into a small, safe, deterministic engine module body.",
@@ -165,6 +181,8 @@ function mount(doc, win, labels) {
       changes: Array.isArray(changes) ? changes.slice(0, 20) : [],
       specChanges: Array.isArray(specChanges) ? specChanges.slice(0, 30) : [],
       previousRevisions: Array.isArray(previousRevisions) ? previousRevisions.slice(0, 10) : [],
+      buildNotes: typeof buildNotes === "string" && buildNotes.trim() !== "" ? buildNotes.slice(0, 2400) : null,
+      plan: plan && typeof plan === "object" ? plan : null,
       manifest,
       config,
       instruction: typeof instruction === "string" ? instruction.slice(0, 4000) : "",
@@ -335,6 +353,118 @@ function mount(doc, win, labels) {
     return { ok: true, reason: "", questions: [], conflicts: [], missing: [] };
   }
 
+  /** Tolerant JSON object parse (fences, a leading sentence, trailing prose); null on junk. */
+  function parseLooseJson(text) {
+    let value = String(text || "").trim();
+    if (!value) return null;
+    const fenced = value.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) value = fenced[1].trim();
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      // fall through to the balanced-object scan
+    }
+    const start = value.indexOf("{");
+    const end = value.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    try {
+      const parsed = JSON.parse(value.slice(start, end + 1));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Bounded string helper for the plan/review JSON. */
+  function shortText(value, max = 400) {
+    return typeof value === "string" ? value.trim().slice(0, max) : "";
+  }
+
+  /**
+   * The plan call (D60): before writing code the builder states a short implementation plan — the
+   * DOM it will build once, the state the pure verbs need, which verb each input calls and how it
+   * will satisfy every acceptance criterion. It is shown to the user and fed to the codegen call.
+   */
+  function buildPlanPrompt({ spec, brief = null, acceptance = [], understanding = null, conversation = [], buildNotes = null }) {
+    const system = [
+      "You are about to implement a browser game engine from a confirmed design brief. Before writing any code, produce a SHORT implementation plan as JSON only (no prose, no markdown).",
+      'Output EXACTLY: {"layout": "<the DOM built once in mount()>", "state": "<the state fields the pure verbs need>", "interactions": "<which verb each input calls>", "rendering": "<what render() updates on the existing nodes>", "acceptancePlan": [{"id": "<acceptance id>", "how": "<how the engine will satisfy it>"}], "risks": ["<the riskiest part>"]}',
+      "Do not write code. Keep the whole plan under about 200 words of JSON. Every acceptance id given in the input must appear in acceptancePlan.",
+    ].join("\n");
+    const user = JSON.stringify({
+      spec,
+      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
+      understanding: understanding && typeof understanding === "object" ? understanding : null,
+      conversation: boundConversation(conversation),
+      buildNotes: typeof buildNotes === "string" && buildNotes.trim() !== "" ? buildNotes.slice(0, 2400) : null,
+    });
+    return { system, user };
+  }
+
+  function parsePlan(text) {
+    const parsed = parseLooseJson(text);
+    if (!parsed) return null;
+    const plan = {
+      layout: shortText(parsed.layout, 400),
+      state: shortText(parsed.state, 400),
+      interactions: shortText(parsed.interactions, 400),
+      rendering: shortText(parsed.rendering, 400),
+      acceptancePlan: Array.isArray(parsed.acceptancePlan)
+        ? parsed.acceptancePlan
+          .filter((entry) => entry && typeof entry === "object")
+          .map((entry) => ({ id: shortText(entry.id, 60), how: shortText(entry.how, 300) }))
+          .filter((entry) => entry.id || entry.how)
+          .slice(0, 16)
+        : [],
+      risks: Array.isArray(parsed.risks) ? parsed.risks.map((entry) => shortText(entry, 200)).filter(Boolean).slice(0, 6) : [],
+    };
+    const hasAny = plan.layout || plan.state || plan.interactions || plan.rendering || plan.acceptancePlan.length > 0;
+    return hasAny ? plan : null;
+  }
+
+  /**
+   * The review call (D60): the engine is checked against the brief before it is accepted, the same
+   * way a person would review a generated game. A `pass: false` review with block findings sends
+   * the engine back to the repair loop with concrete issues; a passing review (or one with only
+   * warnings) is accepted and shown with the build.
+   */
+  function buildReviewPrompt({ spec, brief = null, acceptance = [], source = "", plan = null, understanding = null }) {
+    const system = [
+      "You review a generated browser-game engine against its confirmed design brief before it is accepted.",
+      'Answer JSON only: {"pass": true|false, "findings": [{"severity": "block"|"warn", "acceptanceId": "<id or empty>", "issue": "<what is wrong>", "fix": "<one concrete change>"}]}',
+      "Set pass:false only when an acceptance criterion is broken or the game is not playable as designed. Cosmetic wishes are pass:true with severity warn. Be concrete and brief; an empty findings list is a valid pass.",
+    ].join("\n");
+    const user = JSON.stringify({
+      spec,
+      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
+      plan: plan && typeof plan === "object" ? plan : null,
+      understanding: understanding && typeof understanding === "object" ? understanding : null,
+      source: String(source || "").slice(0, 30000),
+    });
+    return { system, user };
+  }
+
+  function parseReview(text) {
+    const parsed = parseLooseJson(text);
+    if (!parsed) return null;
+    const findings = Array.isArray(parsed.findings)
+      ? parsed.findings
+        .filter((entry) => entry && typeof entry === "object")
+        .map((entry) => ({
+          severity: entry.severity === "warn" ? "warn" : "block",
+          acceptanceId: shortText(entry.acceptanceId, 60),
+          issue: shortText(entry.issue, 300),
+          fix: shortText(entry.fix, 300),
+        }))
+        .filter((entry) => entry.issue)
+        .slice(0, 8)
+      : [];
+    return { pass: parsed.pass !== false, findings };
+  }
+
   /** Strip fences/prose and refuse an output that is not a module body with the required verbs. */
   function extractEngineBody(text) {
     let value = String(text || "").trim();
@@ -383,6 +513,16 @@ function mount(doc, win, labels) {
     state = engine.tap(state, 0, 0);
     state = engine.tap(state, 1, 0);
     state = engine.tap(state, 0, 1);
+    // Cell games (D59): when the engine defines place/erase/withDifficulty, the replay exercises
+    // them too, so a Sudoku's core move is tested instead of living untested inside mount. Engines
+    // without those verbs replay exactly as before.
+    if (typeof engine.place === "function") {
+      state = engine.place(state, 1);
+      if (typeof engine.erase === "function") state = engine.erase(state);
+      if (typeof engine.withDifficulty === "function") state = engine.withDifficulty(state, "medium");
+      state = engine.tap(state, 1, 1);
+      state = engine.place(state, 2);
+    }
     for (let index = 0; index < 100; index += 1) state = engine.step(state, 0.05, rng);
     return { state, frames: 103 };
   }
@@ -396,6 +536,10 @@ function mount(doc, win, labels) {
     buildRestatePrompt,
     parseRestatement,
     checkRestatement,
+    buildPlanPrompt,
+    parsePlan,
+    buildReviewPrompt,
+    parseReview,
     boundConversation,
     diffSpec,
     extractEngineBody,

@@ -8,6 +8,8 @@ const schema = require("../promptplay/schema.js");
 const generate = require("../promptplay/generate.js");
 const contract = require("../promptplay/contract.js");
 const buildModule = require("../promptplay/build.js");
+const mountSmoke = require("../promptplay/mountsmoke.js");
+const recipes = require("../promptplay/recipes.js");
 const compileModule = import("../src/design-compile.js");
 
 /** A D1-ish recorder: enough for INSERT OR IGNORE + bind().run() and an owned-project lookup. */
@@ -62,6 +64,9 @@ async function localValidate({ source, manifest }) {
     const mod = await import(`${pathToFileURL(file).href}?v=${Date.now()}`);
     const check = generate.validatePackage({ manifest: mod.manifest, engine: mod });
     if (!check.ok) return { ok: false, errors: check.errors };
+    // Mirror the sandbox's mount smoke (D59): a per-frame DOM rebuild is rejected just as there.
+    const smoke = mountSmoke.run(mod, mod.manifest);
+    if (!smoke.ok) return { ok: false, errors: smoke.errors };
     const played = contract.replayCompiled(mod);
     return {
       ok: true,
@@ -507,6 +512,66 @@ test("compile: a streamed request reports each stage and ends with the same resu
   assert.equal(result.body.ok, true);
   assert.match(result.body.engineSource, /Compiled by Fyelan/);
   assert.equal(env.DB.rows.length, 1, "the streamed compile still stores the build");
+});
+
+test("compile: the build loop plans, writes, self-reviews and repairs a failing review (D60)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const seen = [];
+  let reviews = 0;
+  const env = envWith({
+    compileEngine: async (ctx) => { seen.push(ctx); return contract.REFERENCE_ENGINE; },
+    planEngine: async () => JSON.stringify({
+      layout: "one static 3×3 grid",
+      state: "board",
+      interactions: "tap",
+      rendering: "text only",
+      acceptancePlan: [],
+      risks: [],
+    }),
+    reviewEngine: async () => {
+      reviews += 1;
+      if (reviews === 1) {
+        return JSON.stringify({
+          pass: false,
+          findings: [{ severity: "block", acceptanceId: "board", issue: "the clock never paints", fix: "paint the score each frame" }],
+        });
+      }
+      return JSON.stringify({ pass: true, findings: [] });
+    },
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(seen.length, 2, "the failing review sent the engine back to the writer");
+  assert.match(seen[0].plan.layout, /static 3×3 grid/);
+  assert.match(seen[0].buildNotes, /place\(state, digit\)/, "the Sudoku build notes travelled with the prompt");
+  assert.ok(seen[1].errors.some((line) => /self-review \(board\): the clock never paints/.test(line)));
+  assert.equal(reviews, 2);
+  assert.equal(body.report.compile.review.pass, true);
+  assert.equal(body.report.compile.plan.layout, "one static 3×3 grid");
+  assert.equal(body.trace.review.pass, true);
+});
+
+test("compile: EVROC_CODEGEN_LOOP=off keeps the original restate → write → validate loop (D60)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  let planned = 0;
+  let reviewed = 0;
+  const env = envWith({
+    EVROC_CODEGEN_LOOP: "off",
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    planEngine: async () => { planned += 1; return "{}"; },
+    reviewEngine: async () => { reviewed += 1; return "{}"; },
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(planned, 0, "no plan call");
+  assert.equal(reviewed, 0, "no review call");
+  assert.equal(body.report.compile.plan, null);
+  assert.equal(body.report.compile.review, null);
 });
 
 test("compile: the build keeps the prompt, the model's thinking and the restatement trace (D57/D58)", async () => {

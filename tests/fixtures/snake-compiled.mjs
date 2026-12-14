@@ -175,31 +175,41 @@ function mount(doc, win, labels) {
     return rngSeed / 4294967296;
   }
 
-  function render() {
-    if (!surface) return;
+  // Build the grid ONCE and keep references: the frame loop only paints the cells (D59).
+  const size = config.board.size;
+  const cells = [];
+  if (surface) {
     surface.textContent = "";
-    const size = config.board.size;
     const grid = doc.createElement("div");
     grid.setAttribute(
       "style",
       `display:grid;grid-template-columns:repeat(${size},1fr);gap:1px;width:100%;max-width:600px;aspect-ratio:${size}/${size};`
     );
-    const snakeSet = new Set(state.snake.map(p => p.x + "," + p.y));
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const cell = doc.createElement("div");
+        cell.setAttribute("style", "background:#eee;width:100%;padding-top:100%;position:relative;");
+        grid.appendChild(cell);
+        cells.push(cell);
+      }
+    }
+    surface.appendChild(grid);
+  }
+
+  function render() {
+    if (!surface) return;
+    const snakeSet = new Set(state.snake.map(p => p.x + "," + p.y));
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const cell = cells[y * size + x];
+        if (!cell) continue;
         const key = x + "," + y;
         let bg = "#eee";
         if (snakeSet.has(key)) bg = "#4caf50";
         if (state.food && state.food.x === x && state.food.y === y) bg = "#f44336";
-        cell.setAttribute(
-          "style",
-          `background:${bg};width:100%;padding-top:100%;position:relative;`
-        );
-        grid.appendChild(cell);
+        cell.setAttribute("style", `background:${bg};width:100%;padding-top:100%;position:relative;`);
       }
     }
-    surface.appendChild(grid);
     if (scoreEl) scoreEl.textContent = "Score: " + score(state);
   }
 

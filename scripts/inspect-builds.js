@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+/**
+ * Pull generated builds (spec, engine source, prompt, trace) out of D1 for study (D59).
+ *
+ * The question "why is this simple Sudoku game badly designed?" cannot be answered from the page
+ * alone: the engine source is there, but the prompt, the model's thinking and the failed attempts
+ * live in `builds.prompt_system` / `prompt_user` / `trace` (migration 0013 onward). This script is
+ * read-only: it runs a SELECT through `wrangler d1 execute --json` and writes one JSON file with the
+ * builds plus a small static analysis of each engine source.
+ *
+ *   npm run inspect:builds -- --latest grid-deduction
+ *   npm run inspect:builds -- --design <design-id>
+ *   npm run inspect:builds -- --build <build-id>
+ *   npm run inspect:builds -- --local --latest grid-deduction     # the local D1 instead of remote
+ *   npm run inspect:builds -- --file /tmp/fyelan-builds.json      # re-analyse a saved dump
+ *
+ * Options: --out <path> (default /tmp/fyelan-builds.json), --limit <n> (default 5).
+ * A build stored before migration 0013 has no prompt/trace; the analysis still runs on its source.
+ */
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+
+const SAFE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * The static analysis of one engine source: cheap, deterministic signals for the defects the
+ * mount smoke (promptplay/mountsmoke.js) now rejects. Exported so a test can pin them.
+ */
+function analyze(source) {
+  const text = typeof source === "string" ? source : "";
+  const lines = text.split("\n").length;
+  const usesFrameLoop = /requestAnimationFrame/.test(text);
+  // The old reference shape cleared the surface inside a render() called from the frame loop.
+  const clearsContent = /textContent\s*=\s*["']{2}/.test(text) || /replaceChildren\s*\(/.test(text);
+  const createsInRender = /function\s+(?:render|paint|draw|loop)[^{]*\{[\s\S]{0,800}?createElement\s*\(/.test(text);
+  return {
+    lines,
+    usesFrameLoop,
+    clearsContent,
+    createsInRender,
+    suggestsPerFrameRebuild: usesFrameLoop && (clearsContent || createsInRender),
+    hasPlace: /function\s+place\s*\(/.test(text),
+    hasErase: /function\s+erase\s*\(/.test(text),
+    hasWithDifficulty: /function\s+withDifficulty\s*\(/.test(text),
+    usesLook: /config\.look/.test(text),
+    usesGroups: /config\.board\.groups/.test(text),
+  };
+}
+
+function sqlFor({ design, build, latest }, limit) {
+  const columns = "id, created_at, spec, engine_source, test_report, prompt_system, prompt_user, trace";
+  if (build) return `SELECT ${columns} FROM builds WHERE id = '${build}' LIMIT 1`;
+  if (design) return `SELECT ${columns} FROM builds WHERE design_id = '${design}' ORDER BY created_at DESC LIMIT ${limit}`;
+  if (latest) {
+    return `SELECT ${columns} FROM builds WHERE json_extract(spec, '$.rules.mechanicKind') = '${latest}' ORDER BY created_at DESC LIMIT ${limit}`;
+  }
+  return null;
+}
+
+function query(sql, local) {
+  const args = ["wrangler", "d1", "execute", "fyelan-auth", "--json", "--command", sql, local ? "--local" : "--remote"];
+  const out = execFileSync("npx", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+  const parsed = JSON.parse(out);
+  return Array.isArray(parsed) && parsed[0] && Array.isArray(parsed[0].results) ? parsed[0].results : [];
+}
+
+function safeJson(value) {
+  if (typeof value !== "string") return value || null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+/** One D1 row → the dump entry (spec, report and trace parsed; source analysed). */
+function entryOf(row) {
+  const spec = safeJson(row.spec) || {};
+  return {
+    buildId: row.id,
+    createdAt: row.created_at,
+    name: spec.meta && spec.meta.name,
+    mechanic: spec.rules && spec.rules.mechanicKind,
+    spec,
+    engineSource: row.engine_source,
+    report: safeJson(row.test_report),
+    promptSystem: row.prompt_system || null,
+    promptUser: row.prompt_user || null,
+    trace: safeJson(row.trace),
+    analysis: analyze(row.engine_source),
+  };
+}
+
+function parseArgs(argv) {
+  const args = { local: false, limit: 5, out: "/tmp/fyelan-builds.json" };
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (flag === "--local") args.local = true;
+    else if (flag === "--design") args.design = argv[index += 1];
+    else if (flag === "--build") args.build = argv[index += 1];
+    else if (flag === "--latest") args.latest = argv[index += 1];
+    else if (flag === "--out") args.out = argv[index += 1];
+    else if (flag === "--file") args.file = argv[index += 1];
+    else if (flag === "--limit") args.limit = Number(argv[index += 1]) || 5;
+  }
+  return args;
+}
+
+function main(argv) {
+  const args = parseArgs(argv);
+  if (args.file) {
+    // Re-analyse a saved dump: patches each entry's analysis from its engineSource.
+    const dump = JSON.parse(fs.readFileSync(args.file, "utf8"));
+    const entries = (dump.builds || dump).map((entry) => ({ ...entry, analysis: analyze(entry.engineSource) }));
+    if (dump.builds) fs.writeFileSync(args.file, JSON.stringify({ ...dump, builds: entries }, null, 2));
+    else process.stdout.write(`${JSON.stringify({ builds: entries }, null, 2)}\n`);
+    return;
+  }
+  for (const name of ["design", "build", "latest"]) {
+    if (args[name] && !SAFE.test(args[name])) {
+      process.stderr.write(`inspect-builds: --${name} must be letters, digits, - or _\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+  const sql = sqlFor(args, args.limit);
+  if (!sql) {
+    process.stderr.write("inspect-builds: give --design <id>, --build <id> or --latest <mechanic> (or --file <dump>)\n");
+    process.exitCode = 2;
+    return;
+  }
+  let rows;
+  try {
+    rows = query(sql, args.local);
+  } catch (error) {
+    process.stderr.write(`inspect-builds: wrangler d1 execute failed (run \`npx wrangler login\`?): ${String(error.message || error).slice(0, 400)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const builds = rows.map(entryOf);
+  fs.writeFileSync(args.out, JSON.stringify({ sql, builds }, null, 2));
+  // One readable line per build; the details are in the JSON file.
+  for (const entry of builds) {
+    const a = entry.analysis;
+    process.stdout.write(
+      `${entry.buildId.slice(0, 12)}  ${entry.mechanic || "?"}  ${a.lines} lines  ` +
+        `place=${a.hasPlace ? "yes" : "no"}  look=${a.usesLook ? "yes" : "no"}  ` +
+        `perFrameRebuild=${a.suggestsPerFrameRebuild ? "LIKELY" : "no"}  trace=${entry.trace ? "yes" : "no"}\n`,
+    );
+  }
+  process.stdout.write(`wrote ${builds.length} build(s) to ${args.out}\n`);
+}
+
+if (require.main === module) main(process.argv.slice(2));
+
+module.exports = { analyze, sqlFor, entryOf, parseArgs };

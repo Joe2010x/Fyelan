@@ -522,6 +522,10 @@
       case "restating": return t("pp.think.restating");
       case "restated": return t("pp.think.restated");
       case "clarify": return t("pp.think.clarify");
+      case "planning": return t("pp.think.planning");
+      case "planned": return t("pp.think.planned");
+      case "reviewing": return t("pp.think.reviewing");
+      case "reviewed": return t("pp.think.reviewed");
       case "codegen": return fill(t("pp.think.codegen"), { attempt });
       case "codegen-done": return fill(t("pp.think.codegenDone"), { attempt });
       case "validating": return fill(t("pp.think.validating"), { attempt });
@@ -1652,6 +1656,8 @@
       .filter((part) => typeof part === "string" && part !== "")
       .join("\n\n");
     const restatement = trace.restatement && trace.restatement.skipped !== true ? trace.restatement : null;
+    const plan = trace.plan && typeof trace.plan === "object" ? trace.plan : null;
+    const review = trace.review && typeof trace.review === "object" ? trace.review : null;
     const changes = Array.isArray(trace.changes) ? trace.changes : [];
     const errors = attempts
       .map((attempt) => (Array.isArray(attempt.errors) && attempt.errors.length > 0
@@ -1659,7 +1665,7 @@
         : ""))
       .filter(Boolean)
       .join("\n");
-    if (!prompt && !thinking && !restatement && changes.length === 0 && !errors) {
+    if (!prompt && !thinking && !restatement && !plan && !review && changes.length === 0 && !errors) {
       const none = doc.createElement("p");
       none.className = "generated-hint";
       none.textContent = t("pp.build.none");
@@ -1677,6 +1683,19 @@
       if (assumed.length + uncertain.length > 0) {
         lines.push(`${t("pp.build.unsure")}: ${[...assumed, ...uncertain].join("; ")}`);
       }
+    }
+    if (plan) {
+      const planText = [plan.layout, plan.interactions, plan.rendering].filter(Boolean).join(" · ");
+      if (planText) lines.push(`${t("pp.build.plan")}: ${planText.slice(0, 300)}`);
+    }
+    if (review) {
+      const findings = Array.isArray(review.findings) ? review.findings : [];
+      const reviewText = review.pass === true
+        ? t("pp.build.reviewPass")
+        : findings
+          .map((finding) => `${finding.issue}${finding.fix ? ` → ${finding.fix}` : ""}`)
+          .join("; ");
+      lines.push(`${t("pp.build.review")}: ${reviewText || t("pp.build.reviewPass")}`);
     }
     if (changes.length > 0) lines.push(`${t("pp.build.changes")}: ${changes.join("; ")}`);
     const summary = doc.createElement("p");

@@ -1,0 +1,113 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const mountSmoke = require("../promptplay/mountsmoke.js");
+const contract = require("../promptplay/contract.js");
+
+/**
+ * The mount smoke (D59): mount an engine in a tiny fake DOM, pump frames and reject the defects the
+ * pure-verb replay cannot see — a per-frame DOM rebuild, a mount that returns nothing, a stop()
+ * that does not stop the frame loop.
+ */
+
+/** A small engine that builds its DOM once and only updates a node's text on interaction. */
+function staticEngine() {
+  return {
+    mount(doc, win) {
+      const surface = doc.getElementById("game-surface");
+      const cell = doc.createElement("button");
+      let count = 0;
+      cell.addEventListener("click", () => {
+        count += 1;
+        cell.textContent = String(count);
+      });
+      surface.append(cell);
+      let raf = win.requestAnimationFrame(function loop() {
+        raf = win.requestAnimationFrame(loop);
+      });
+      return {
+        getState: () => ({ count }),
+        restart: () => { count = 0; cell.textContent = ""; },
+        stop: () => { win.cancelAnimationFrame(raf); },
+      };
+    },
+  };
+}
+
+/** The old reference shape: clear the surface and re-create the nodes on every frame. */
+function rebuildingEngine() {
+  return {
+    mount(doc, win) {
+      const surface = doc.getElementById("game-surface");
+      let raf = null;
+      function render() {
+        surface.replaceChildren();
+        const cell = doc.createElement("button");
+        cell.textContent = "x";
+        surface.append(cell);
+      }
+      function loop() {
+        render();
+        raf = win.requestAnimationFrame(loop);
+      }
+      render();
+      raf = win.requestAnimationFrame(loop);
+      return { getState: () => ({}), restart: () => {}, stop: () => { win.cancelAnimationFrame(raf); } };
+    },
+  };
+}
+
+test("the mount smoke accepts an engine that builds its DOM once and stops its loop", () => {
+  const result = mountSmoke.run(staticEngine(), {});
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.equal(result.stats.stopped, true);
+  assert.equal(result.stats.interactive, true, "a click changed the DOM");
+  assert.ok(result.stats.nodes > 0);
+});
+
+test("the mount smoke rejects the per-frame DOM rebuild the old reference shape taught", () => {
+  const result = mountSmoke.run(rebuildingEngine(), {});
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((line) => /replaced between frames|re-creating/.test(line)),
+    result.errors.join("; "),
+  );
+});
+
+test("the mount smoke rejects a mount that returns nothing or has no mount", () => {
+  const nothing = mountSmoke.run({ mount: () => undefined }, {});
+  assert.equal(nothing.ok, false);
+  assert.match(nothing.errors[0], /must return/);
+  const none = mountSmoke.run({}, {});
+  assert.equal(none.ok, false);
+  assert.match(none.errors[0], /not a function/);
+});
+
+test("the mount smoke rejects a stop() that leaves the frame loop running", () => {
+  const engine = {
+    mount(doc, win) {
+      let raf = win.requestAnimationFrame(function loop() {
+        raf = win.requestAnimationFrame(loop);
+      });
+      return { getState: () => ({}), restart: () => {}, stop: () => {} };
+    },
+  };
+  const result = mountSmoke.run(engine, {});
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((line) => /did not stop the frame loop/.test(line)), result.errors.join("; "));
+});
+
+test("the reference shape passes the mount smoke and the contract version moved to v4", () => {
+  assert.equal(contract.CONTRACT_VERSION, "engine-contract-4");
+  assert.match(contract.CONTRACT_TEXT, /build the nodes ONCE inside mount\(\)/);
+  assert.match(contract.CONTRACT_TEXT, /place\(state, value\)/);
+  // The reference engine is a module body (no exports); evaluate it with the two constants the
+  // server prepends in the real build and take its mount.
+  const factory = new Function(
+    "config",
+    "manifest",
+    `${contract.REFERENCE_ENGINE}\nreturn { mount, createState, start, tap, step, isFinished, score, summary };`,
+  );
+  const engine = factory({ maxSeconds: 60 }, { id: "ref-game" });
+  const result = mountSmoke.run(engine, { name: "ref" });
+  assert.equal(result.ok, true, result.errors.join("; "));
+});

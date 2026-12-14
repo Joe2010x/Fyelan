@@ -130,6 +130,39 @@ test("the sandbox refuses a compiled engine whose mount is not a function", asyn
   assert.ok(result.result.errors.some((line) => /engine\.mount/.test(line)), result.result.errors.join("; "));
 });
 
+test("the sandbox rejects a compiled engine that rebuilds its DOM every frame (D59)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    "function tap(state, x, y) { return state; }",
+    "function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }",
+    'function isFinished(state) { return state.phase === "over"; }',
+    "function score(state) { return 0; }",
+    "function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }",
+    "function mount(doc, win) {",
+    '  const surface = doc.getElementById("game-surface");',
+    "  let raf = null;",
+    "  function render() { surface.replaceChildren(); const cell = doc.createElement(\"div\"); cell.textContent = \"x\"; surface.append(cell); }",
+    "  function loop() { render(); raf = win.requestAnimationFrame(loop); }",
+    "  render();",
+    "  raf = win.requestAnimationFrame(loop);",
+    "  return { getState: () => createState(), restart: () => {}, stop: () => { win.cancelAnimationFrame(raf); } };",
+    "}",
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false, "the mount smoke rejects a per-frame rebuild");
+  assert.ok(
+    result.result.errors.some((line) => /replaced between frames|re-creating/.test(line)),
+    result.result.errors.join("; "),
+  );
+});
+
 test("the sandbox refuses a non-deterministic compiled engine", async () => {
   const spec = schema.sampleDesign();
   const manifest = generate.buildManifest(spec);
