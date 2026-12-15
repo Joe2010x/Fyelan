@@ -38,7 +38,8 @@ function loadContract() {
     try {
       const contract = require(`${base}contract.js`);
       const generate = require(`${base}generate.js`);
-      return { contract, generate };
+      const mountSmoke = require(`${base}mountsmoke.js`);
+      return { contract, generate, mountSmoke };
     } catch (error) {
       lastError = error;
     }
@@ -55,7 +56,7 @@ const mod = await import(pathToFileURL(engineFile).href);
 if (request.mode === "validate") {
   let check;
   try {
-    const { contract, generate } = loadContract();
+    const { contract, generate, mountSmoke } = loadContract();
     check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
     let played = null;
     let hash = null;
@@ -67,6 +68,18 @@ if (request.mode === "validate") {
     } catch (error) {
       check = { ok: false, errors: [...(check.errors || []), `replay: ${String((error && error.message) || error)}`] };
     }
+    // The mount smoke (D59): mount the engine in a tiny fake DOM, pump frames and check that the
+    // rendered nodes survive (no per-frame rebuild) and that stop() ends the loop. The pure replay
+    // never runs mount, so this is the check that catches a UI-shaped bad build.
+    let smoke = null;
+    if (check.ok && mod && typeof mod.mount === "function" && mountSmoke && typeof mountSmoke.run === "function") {
+      try {
+        smoke = mountSmoke.run(mod, request.manifest || mod.manifest || null);
+      } catch (error) {
+        smoke = { ok: false, errors: [`mount smoke: ${String((error && error.message) || error)}`], stats: null };
+      }
+      if (!smoke.ok) check = { ok: false, errors: [...(check.errors || []), ...smoke.errors] };
+    }
     console.log(JSON.stringify({
       ok: check.ok === true,
       errors: check.errors || [],
@@ -74,6 +87,7 @@ if (request.mode === "validate") {
       summary,
       frames: played ? played.frames : 0,
       mechanic: "compiled",
+      mount: smoke ? smoke.stats : null,
     }));
   } catch (error) {
     console.log(JSON.stringify({

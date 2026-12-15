@@ -22,6 +22,9 @@ PLAY_URL=http://localhost:8123
 # EVROC_CODEGEN_THINKING=on
 # The codegen token budget (default 8000, room for reasoning + the engine body).
 # EVROC_CODEGEN_MAX_TOKENS=8000
+# The codegen loop (D60): plan → write → validate → self-review → repair. Set to "off" to fall back
+# to the one-shot restate → write → validate loop.
+# EVROC_CODEGEN_LOOP=on
 
 # Unit B: comma-separated admin emails. A matching account is promoted to role = 'admin' on its
 # first request (and on sign-in), so the better-auth admin endpoints accept it.

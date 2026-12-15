@@ -1,0 +1,114 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const contract = require("../promptplay/contract.js");
+const recipes = require("../promptplay/recipes.js");
+const schema = require("../promptplay/schema.js");
+
+/**
+ * The codegen quality unit (D59/D60): per-mechanic build notes, the cell-game verbs in the canonical
+ * replay, and the plan / review prompt shapes that make the builder a small loop.
+ */
+
+test("a cell game's canonical replay exercises place, erase and withDifficulty when defined", () => {
+  const calls = [];
+  const engine = {
+    createState: () => ({ phase: "ready", elapsed: 0, maxSeconds: 60, selected: null }),
+    start: (state) => ({ ...state, phase: "running" }),
+    tap: (state, x, y) => { calls.push(["tap", x, y]); return { ...state, selected: { x, y } }; },
+    place: (state, value) => { calls.push(["place", value]); return { ...state, placed: value }; },
+    erase: (state) => { calls.push(["erase"]); return { ...state, placed: 0 }; },
+    withDifficulty: (state, level) => { calls.push(["withDifficulty", level]); return { ...state, difficulty: level }; },
+    step: (state, dt) => ({ ...state, elapsed: state.elapsed + Math.min(dt, 0.05) }),
+  };
+  const played = contract.replayCompiled(engine);
+  assert.ok(calls.some(([name]) => name === "place"), "place ran in the replay");
+  assert.ok(calls.some(([name]) => name === "erase"));
+  assert.ok(calls.some(([name]) => name === "withDifficulty"));
+  assert.equal(played.state.difficulty, "medium", "the replay switched difficulty");
+  assert.equal(played.frames, 103);
+
+  // An engine without the cell verbs replays exactly as before.
+  const plainCalls = [];
+  const plain = {
+    createState: () => ({ phase: "ready", elapsed: 0, maxSeconds: 60 }),
+    start: (state) => ({ ...state, phase: "running" }),
+    tap: (state, x, y) => { plainCalls.push(["tap", x, y]); return state; },
+    step: (state, dt) => ({ ...state, elapsed: state.elapsed + Math.min(dt, 0.05) }),
+  };
+  contract.replayCompiled(plain);
+  assert.equal(plainCalls.length, 3, "tap-only engines keep the three-tap replay");
+});
+
+test("the build inspector flags the old per-frame rebuild and reports the Sudoku verbs (D59)", () => {
+  const inspect = require("../scripts/inspect-builds.js");
+  const old = `
+function mount(doc, win) {
+  function render() { surface.textContent = ""; const cell = doc.createElement("button"); surface.append(cell); }
+  function loop() { render(); raf = win.requestAnimationFrame(loop); }
+}`;
+  const analysis = inspect.analyze(old);
+  assert.equal(analysis.usesFrameLoop, true);
+  assert.equal(analysis.clearsContent, true);
+  assert.equal(analysis.suggestsPerFrameRebuild, true);
+  assert.equal(analysis.hasPlace, false);
+  assert.equal(analysis.usesLook, false);
+
+  const modern = `
+function place(state, digit) { return state; }
+function erase(state) { return state; }
+function withDifficulty(state, level) { return state; }
+function mount(doc, win) {
+  const cell = doc.createElement("button");
+  const style = "width:" + config.look.cell.px + "px";
+  function loop() { cell.textContent = "1"; raf = win.requestAnimationFrame(loop); }
+}`;
+  const good = inspect.analyze(modern);
+  assert.equal(good.suggestsPerFrameRebuild, false);
+  assert.equal(good.hasPlace, true);
+  assert.equal(good.hasErase, true);
+  assert.equal(good.hasWithDifficulty, true);
+  assert.equal(good.usesLook, true);
+
+  const sql = inspect.sqlFor({ latest: "grid-deduction" }, 3);
+  assert.match(sql, /json_extract\(spec, '\$\.rules\.mechanicKind'\) = 'grid-deduction'/);
+  assert.match(sql, /LIMIT 3/);
+  assert.equal(inspect.sqlFor({}, 3), null);
+  assert.deepEqual(inspect.parseArgs(["--design", "d-1", "--local", "--limit", "2"]), { local: true, limit: 2, out: "/tmp/fyelan-builds.json", design: "d-1" });
+});
+
+test("build notes name the real obligations for a Sudoku and stay empty for an unknown mechanic", () => {
+  const sudoku = schema.sampleDesign();
+  sudoku.rules.mechanicKind = "grid-deduction";
+  const notes = recipes.forCodegen(sudoku);
+  assert.match(notes, /9×9 grid/);
+  assert.match(notes, /place\(state, digit\)/);
+  assert.match(notes, /requestAnimationFrame/);
+  const unknown = schema.sampleDesign();
+  unknown.rules.mechanicKind = "totally-new-mechanic";
+  assert.equal(recipes.forCodegen(unknown), "");
+});
+
+test("the plan and review prompts parse a model's JSON tolerantly and never invent a pass", () => {
+  const planPrompt = contract.buildPlanPrompt({
+    spec: schema.sampleDesign(),
+    acceptance: [{ id: "board", text: "a 9×9 board" }],
+  });
+  assert.match(planPrompt.system, /implementation plan/);
+  assert.match(planPrompt.system, /acceptancePlan/);
+  const plan = contract.parsePlan('```json\n{"layout":"one static grid","state":"board, selected","interactions":"tap + place","rendering":"update cells","acceptancePlan":[{"id":"board","how":"81 cells"}],"risks":["box borders"]}\n```');
+  assert.equal(plan.layout, "one static grid");
+  assert.equal(plan.acceptancePlan[0].id, "board");
+  assert.deepEqual(plan.risks, ["box borders"]);
+  assert.equal(contract.parsePlan("not json"), null);
+
+  const reviewPrompt = contract.buildReviewPrompt({ spec: schema.sampleDesign(), source: "function mount() {}" });
+  assert.match(reviewPrompt.system, /"pass"/);
+  const failing = contract.parseReview('{"pass":false,"findings":[{"severity":"block","acceptanceId":"board","issue":"place/erase are missing","fix":"define place, erase and withDifficulty"}]}');
+  assert.equal(failing.pass, false);
+  assert.equal(failing.findings[0].severity, "block");
+  assert.equal(failing.findings[0].acceptanceId, "board");
+  const pass = contract.parseReview('{"pass":true,"findings":[]}');
+  assert.equal(pass.pass, true);
+  assert.deepEqual(pass.findings, []);
+  assert.equal(contract.parseReview("junk"), null);
+});

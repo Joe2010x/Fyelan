@@ -2011,6 +2011,8 @@ test("a compiled build shows its prompt and the model's thinking in the Code tab
     instruction: "make the cells bigger",
     changes: ["brief.base.cell.px: 36 → 40"],
     restatement: { goal: "Fill a 9×9 grid so each row, column and box holds 1–9 once.", assumptions: [] },
+    plan: { layout: "one static 9×9 grid", interactions: "tap + place", rendering: "update cell text" },
+    review: { pass: true, findings: [] },
     attempts: [{ attempt: 1, thinking: "First I lay out the 9×9 grid and the 3×3 boxes.", errors: [] }],
   };
   const page = boot({ compileTrace: trace });
@@ -2024,6 +2026,8 @@ test("a compiled build shows its prompt and the model's thinking in the Code tab
   const text = nodeText(codeBody);
   assert.match(text, /How this build was made/, "the Code tab explains how the build was made");
   assert.match(text, /What it understood: Fill a 9×9 grid/, "the restatement is shown");
+  assert.match(text, /Builder's plan: one static 9×9 grid/, "the builder's plan is shown (D60)");
+  assert.match(text, /Builder's self-review: passed/, "the self-review verdict is shown (D60)");
   assert.match(text, /brief\.base\.cell\.px: 36 → 40/, "the changes are listed");
 
   const toggles = findAll(codeBody, (node) => /build-trace-toggle/.test(node.className || ""));

@@ -16,6 +16,7 @@ import schema from "../promptplay/schema.js";
 import generate from "../promptplay/generate.js";
 import contract from "../promptplay/contract.js";
 import brief from "../promptplay/brief.js";
+import recipes from "../promptplay/recipes.js";
 import buildModule from "../promptplay/build.js";
 import { complete } from "./design-llm.js";
 import { cleanTranscript } from "./design-draft.js";
@@ -154,15 +155,17 @@ async function compileOnce(env, {
   understanding = null,
   previousRevisions = [],
   specChanges = [],
+  buildNotes = null,
+  plan = null,
 }) {
   const prompt = contract.buildCodegenPrompt({
     spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-    brief: briefText, conversation, changes, understanding, previousRevisions, specChanges,
+    brief: briefText, conversation, changes, understanding, previousRevisions, specChanges, buildNotes, plan,
   });
   if (typeof env.compileEngine === "function") {
     const result = await env.compileEngine({
       ...prompt, spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-      brief: briefText, conversation, changes, understanding, previousRevisions, specChanges,
+      brief: briefText, conversation, changes, understanding, previousRevisions, specChanges, buildNotes, plan,
     });
     if (typeof result === "string") {
       return { text: result, model: "test", reasoning: null, system: prompt.system, user: prompt.user };
@@ -300,6 +303,68 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation, pre
   const verdict = contract.checkRestatement(restatement, acceptance);
   if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning };
   return { status: "ok", restatement, reasoning };
+}
+
+/** The plan call (D60): a short JSON implementation plan before the engine is written. */
+async function planOnce(env, { spec, briefText, acceptance, understanding, conversation, buildNotes }) {
+  const prompt = contract.buildPlanPrompt({
+    spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
+  });
+  let text = "";
+  let reasoning = null;
+  try {
+    if (typeof env.planEngine === "function") {
+      const result = await env.planEngine({
+        ...prompt, spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
+      });
+      text = typeof result === "string" ? result : (result?.text ?? "");
+      reasoning = typeof result?.reasoning === "string" ? result.reasoning : null;
+    } else {
+      const result = await complete(env, {
+        ...prompt,
+        temperature: 0.2,
+        maxTokens: 900,
+        timeoutMs: SANDBOX_TIMEOUT_MS * 3,
+        // A short structured plan: thinking off keeps it inside its time box.
+        thinking: false,
+      });
+      text = result.text;
+    }
+  } catch {
+    return { plan: null, reasoning: null };
+  }
+  return {
+    plan: contract.parsePlan(text),
+    reasoning: reasoning ? reasoning.slice(0, MAX_TRACE_THINKING) : null,
+  };
+}
+
+/** The review call (D60): check the engine against the brief before accepting it. */
+async function reviewOnce(env, { spec, briefText, acceptance, source, plan, understanding }) {
+  const prompt = contract.buildReviewPrompt({
+    spec, brief: briefText, acceptance, source, plan, understanding,
+  });
+  let text = "";
+  try {
+    if (typeof env.reviewEngine === "function") {
+      const result = await env.reviewEngine({
+        ...prompt, spec, brief: briefText, acceptance, source, plan, understanding,
+      });
+      text = typeof result === "string" ? result : (result?.text ?? "");
+    } else {
+      const result = await complete(env, {
+        ...prompt,
+        temperature: 0,
+        maxTokens: 800,
+        timeoutMs: SANDBOX_TIMEOUT_MS * 3,
+        thinking: false,
+      });
+      text = result.text;
+    }
+  } catch {
+    return { review: null };
+  }
+  return { review: contract.parseReview(text) };
 }
 
 /** The build's change list: bounded strings (e.g. "cell.px 44→36"), never free-form objects. */
@@ -495,10 +560,27 @@ async function compileDesign(env, userId, body, emit) {
     ? restated.reasoning.slice(0, MAX_TRACE_THINKING)
     : null;
 
+  // The build loop (D59/D60): plan → write → validate → review → repair. `EVROC_CODEGEN_LOOP=off`
+  // skips the plan and review calls, leaving the original restate → write → validate loop.
+  const buildNotes = recipes && typeof recipes.forCodegen === "function" ? recipes.forCodegen(spec) : "";
+  const loopEnabled = String(env.EVROC_CODEGEN_LOOP || "").toLowerCase() !== "off";
+  let plan = null;
+  let planThinking = null;
+  if (loopEnabled) {
+    send({ stage: "planning" });
+    const planned = await planOnce(env, {
+      spec, briefText, acceptance, understanding, conversation: transcript, buildNotes,
+    });
+    plan = planned.plan;
+    planThinking = planned.reasoning || null;
+    if (plan) send({ stage: "planned", layout: plan.layout });
+  }
+
   let previous = null;
   let errors = [];
   const attempts = [];
   const traceAttempts = [];
+  let lastReview = null;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     send({ stage: "codegen", attempt });
@@ -507,6 +589,7 @@ async function compileDesign(env, userId, body, emit) {
       compiled = await compileOnce(env, {
         spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
         briefText, conversation: transcript, changes, understanding, previousRevisions, specChanges,
+        buildNotes, plan,
       });
     } catch (error) {
       send({ stage: "failed", reason: String((error && error.message) || error) });
@@ -569,6 +652,32 @@ async function compileDesign(env, userId, body, emit) {
       continue;
     }
 
+    // The self-review (D60): before a validated engine is accepted, it is checked against the brief.
+    // A `pass:false` review with block findings goes back to the repair loop with concrete issues;
+    // a passing review (or only warnings) is accepted and kept with the build.
+    let review = null;
+    if (loopEnabled) {
+      send({ stage: "reviewing", attempt });
+      const reviewed = await reviewOnce(env, {
+        spec, briefText, acceptance, source: extracted.body, plan, understanding,
+      });
+      review = reviewed.review;
+      lastReview = review;
+      if (review) {
+        send({ stage: "reviewed", pass: review.pass, findings: review.findings.length });
+        const block = review.findings.filter((finding) => finding.severity === "block");
+        if (review.pass === false && block.length > 0 && attempt < MAX_ATTEMPTS) {
+          traceAttempts[traceAttempts.length - 1].review = review;
+          errors = block.slice(0, 4).map((finding) => (
+            `self-review${finding.acceptanceId ? ` (${finding.acceptanceId})` : ""}: ${finding.issue}${finding.fix ? ` — fix: ${finding.fix}` : ""}`
+          ));
+          previous = extracted.body;
+          send({ stage: "repair", attempt: attempt + 1, errors });
+          continue;
+        }
+      }
+    }
+
     const sourceHash = await buildModule.sha256(source);
     const generatorVersion = `${buildModule.GENERATOR_VERSION}+${contract.CONTRACT_VERSION}`;
     // Content-addressed, and project-scoped when a project is supplied (D54): the same design built
@@ -582,6 +691,10 @@ async function compileDesign(env, userId, body, emit) {
       contractVersion: contract.CONTRACT_VERSION,
       restatement: restatementRecord,
       restateThinking,
+      // D60: the builder's plan and self-review travel with the build too.
+      plan,
+      planThinking,
+      review,
       // D57: everything the refinement prompt needs from this build, and everything a later
       // "why is this game bad?" question needs to read back.
       instruction,
@@ -615,6 +728,8 @@ async function compileDesign(env, userId, body, emit) {
         // D55: the restatement the compiler produced (or why it was skipped), the explicit changes
         // it was asked to make, and the scale baseline it compiled against.
         restatement: restatementRecord,
+        plan,
+        review,
         changes,
         specChanges,
         // D57: what this build was asked for — the next refinement's chain reads it back.
@@ -673,7 +788,10 @@ async function compileDesign(env, userId, body, emit) {
       error: "compile_failed",
       attempts,
       errors: errors.slice(0, 8),
-      trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
+      trace: {
+        restatement: restatementRecord, restateThinking, plan, planThinking, review: lastReview,
+        changes, specChanges, previousRevisions, attempts: traceAttempts,
+      },
     },
   };
 }
