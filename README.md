@@ -174,7 +174,7 @@ Every `/api/*` 5xx and thrown handler is recorded once as a bounded operational 
 ## Pages
 
 - `/` (`index.html`) — landing page: the PromptPlay hero and the single PromptPlay platform card; the header carries the brand and a **Login** button, the footer links to `/aijo`.
-- `/aijo` (`aijo/index.html`) — **Aijo Studio**: what the studio is, the three project ideas (PromptPlay, AnimaGift, an AI meeting-note app), and the founder. `/about` and `/create` redirect here so old links keep working.
+- `/aijo` (`aijo/index.html`) — **Aijo Studio**: what the studio is, the project cards (PromptPlay, AnimaGift, Meeting Notes, the shipped MovieListApp and the Azur language-flashcard idea), and the founder. `/about` and `/create` redirect here so old links keep working.
 - `/play` (`play/index.html`) — the game hub: the built-in browser games and the community list, rendered from `scripts/games/catalog.js` (+ `catalog.generated.js`) and `/api/games`; the design entry appears when signed in.
 - `/dino`, `/gomoku` — the built-in browser games (`browser-1`), self-contained and playable without the runtime or the network.
 - `/r` and `/r/<code>` (`r/index.html`) — the room page: creates/joins a room on the runtime, renders from `/catalogue`, shows the room board.
