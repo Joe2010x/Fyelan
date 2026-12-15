@@ -16,10 +16,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const MAX_SOURCE_BYTES = 256 * 1024;
+const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const MAX_STDERR_BYTES = 8 * 1024;
-const DEFAULT_TIMEOUT_MS = 2500;
+const DEFAULT_TIMEOUT_MS = 5000;
 
 /** Kill a child without ever throwing (it may already be gone). */
 function kill(child) {

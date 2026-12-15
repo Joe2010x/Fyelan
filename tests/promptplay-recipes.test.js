@@ -39,6 +39,35 @@ test("a cell game's canonical replay exercises place, erase and withDifficulty w
   assert.equal(plainCalls.length, 3, "tap-only engines keep the three-tap replay");
 });
 
+test("the canonical replay gives a cell game a puzzle first and names the failing verb (D61)", () => {
+  const order = [];
+  const engine = {
+    createState: () => { order.push("createState"); return { phase: "ready", elapsed: 0, maxSeconds: 60 }; },
+    start: (state) => { order.push("start"); return { ...state, phase: "running" }; },
+    tap: (state) => { order.push("tap"); return state; },
+    withDifficulty: (state, level) => { order.push(`withDifficulty:${level}`); return { ...state, difficulty: level }; },
+    place: (state) => { order.push("place"); return state; },
+    erase: (state) => { order.push("erase"); return state; },
+    step: (state, dt) => ({ ...state, elapsed: state.elapsed + Math.min(dt, 0.05) }),
+  };
+  contract.replayCompiled(engine);
+  assert.ok(
+    order.indexOf("withDifficulty:medium") > -1 && order.indexOf("withDifficulty:medium") < order.indexOf("place"),
+    `withDifficulty runs before place: ${order.join(" → ")}`,
+  );
+
+  const broken = {
+    ...engine,
+    place: () => { throw new TypeError("Cannot read properties of null (reading 'slice')"); },
+  };
+  assert.throws(
+    () => contract.replayCompiled(broken),
+    /place\(state, 1\) threw: Cannot read properties of null \(reading 'slice'\)/,
+  );
+  const badReturn = { ...engine, tap: () => undefined };
+  assert.throws(() => contract.replayCompiled(badReturn), /tap\(state, 0, 0\) returned undefined/);
+});
+
 test("the build inspector flags the old per-frame rebuild and reports the Sudoku verbs (D59)", () => {
   const inspect = require("../scripts/inspect-builds.js");
   const old = `
@@ -80,6 +109,23 @@ function mount(doc, win) {
   assert.match(sql, /LIMIT 3/);
   assert.equal(inspect.sqlFor({}, 3), null);
   assert.deepEqual(inspect.parseArgs(["--design", "d-1", "--local", "--limit", "2"]), { local: true, limit: 2, out: "/tmp/fyelan-builds.json", design: "d-1" });
+
+  // Failed compiles (0014) are readable too.
+  assert.match(inspect.sqlForFailures({ design: "d-1" }, 2), /FROM compile_failures WHERE design_id = 'd-1'/);
+  assert.match(inspect.sqlForFailures({}, 3), /FROM compile_failures ORDER BY created_at DESC LIMIT 3/);
+  assert.equal(inspect.parseArgs(["--latest-failure"]).latestFailure, true);
+  const failure = inspect.failureEntryOf({
+    id: "f-1",
+    created_at: 1,
+    design_id: "d-1",
+    code: "replay_failed",
+    spec: JSON.stringify({ meta: { name: "数独" } }),
+    errors: JSON.stringify(["boom"]),
+    trace: JSON.stringify({ attempts: [] }),
+  });
+  assert.equal(failure.code, "replay_failed");
+  assert.equal(failure.name, "数独");
+  assert.deepEqual(failure.errors, ["boom"]);
 });
 
 test("build notes name the real obligations for a Sudoku and stay empty for an unknown mechanic", () => {
@@ -123,6 +169,17 @@ test("the plan and review prompts parse a model's JSON tolerantly and never inve
   assert.equal(plan.acceptancePlan[0].id, "board");
   assert.deepEqual(plan.risks, ["box borders"]);
   assert.equal(contract.parsePlan("not json"), null);
+  // gpt-oss-120b double-escapes the nested acceptancePlan objects; parsePlan repairs that value.
+  const escaped = '{"layout":"one grid","state":"board","interactions":"tap","rendering":"text","acceptancePlan":[{\\"id\\":\\"board\\",\\"how\\":\\"81 cells\\"}],"risks":["borders"]}';
+  const repaired = contract.parsePlan(escaped);
+  assert.ok(repaired, "the double-escaped acceptancePlan is repaired");
+  assert.equal(repaired.acceptancePlan[0].id, "board");
+  assert.equal(repaired.acceptancePlan[0].how, "81 cells");
+  // The flat "<id>: <how>" form the prompt now asks for parses the same way.
+  const flat = contract.parsePlan('{"layout":"one grid","acceptancePlan":["board: 81 cells","bounds: ends at 900s"],"risks":["borders"]}');
+  assert.equal(flat.acceptancePlan[0].id, "board");
+  assert.equal(flat.acceptancePlan[0].how, "81 cells");
+  assert.equal(flat.acceptancePlan[1].id, "bounds");
 
   const reviewPrompt = contract.buildReviewPrompt({ spec: schema.sampleDesign(), source: "function mount() {}", config: { maxSeconds: 60 }, manifest: { id: "game" } });
   assert.match(reviewPrompt.system, /"pass"/);

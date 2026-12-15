@@ -122,9 +122,9 @@ flowchart LR
 | `game/` | The portable room runtime: `registry.js` (loader + validation), `rng.js` (seeded randomness), `room.js` (players, presence, scheduler), `presence.js`, `server.js` (HTTP + WS transport), `store.js` (SQLite snapshots + match history), `guards.js` (room caps, create rate limit), `session.js` (socket identity), `containment.js` (L5 self-proof) |
 | `games/` | Server game packages, one directory per game: `manifest.json` + pure `engine.js` + `ui.json` (`mastermind`, `gomoku`) |
 | `scripts/games/` | Built-in browser games (`dino/`, `gomoku/`) and the single catalogue `/play` renders from (`catalog.js`, generated `catalog.generated.js`) |
-| `promptplay/` | The pure PromptPlay pipeline (UMD, testable without a browser): `schema.js`, `fields.js`, `persona.js`, `ledger.js`, `brief.js`, `loop.js`, `llm.js`, `generate.js`, `contract.js`, `build.js`, `recipes.js`, `mountsmoke.js`, `codeview.js`, `review.js`, `knowledge.js`, `safety.js` |
-| `sandbox/` | The only place generated code runs: `server.js` (`/run`, `/validate`), `execute.js` (temp dir, timeout, memory cap), `runner.mjs` (imports one engine, replays, prints one JSON line) |
-| `database/schema/` | Numbered D1 migrations (`0001`–`0013`): Better Auth, profile, game results, designs, builds, artifacts, studio projects, admin events, game listings, design transcript, build trace |
+| `promptplay/` | The pure PromptPlay pipeline (UMD, testable without a browser): `schema.js`, `fields.js`, `persona.js`, `ledger.js`, `brief.js`, `loop.js`, `llm.js`, `generate.js`, `contract.js`, `build.js`, `recipes.js`, `mountsmoke.js`, `errcodes.js`, `codeview.js`, `review.js`, `knowledge.js`, `safety.js` |
+| `sandbox/` | The only place generated code runs: `server.js` (`/run`, `/validate`), `execute.js` (temp dir, timeout, memory cap), `runner.mjs` (imports one engine, replays, prints one JSON line with `codes`/`failures`) |
+| `database/schema/` | Numbered D1 migrations (`0001`–`0014`): Better Auth, profile, game results, designs, builds, artifacts, studio projects, admin events, game listings, design transcript, build trace, compile failures |
 | `docker/` | The runtime image (`Dockerfile`) and Compose stack (`compose.yaml`): `caddy` on 80/443, `game` on the compose network, `sandbox` on an internal no-egress network |
 | `tests/` | `node --test`, CommonJS, flat directory — one suite per module plus page and end-to-end checks |
 | `docs/` | Internal engineering docs (not served publicly): `promptplay-platform.md`, `engineering-notes.md`, `roadmap-admin-games-modes.md`, `deploy-evroc.md`, `codegen-quality-findings.md` |
@@ -206,6 +206,7 @@ npm run smoke:worker           # boot wrangler dev and check /r/* routing + /api
 npm run db:migrate:local       # apply database/schema to local D1 (also :preview, :remote)
 npm run build:catalogue        # regenerate scripts/games/catalog.generated.js from scripts/games/*
 npm run inspect:builds -- --latest grid-deduction   # dump stored builds (spec/engine/prompt/trace) from D1 for study
+npm run inspect:builds -- --latest-failure          # dump failed compiles (code/errors/attempts) from D1
 ./scripts/vm.sh status         # evroc VM status | start | stop | ssh
 ```
 
@@ -218,7 +219,7 @@ Local secrets live in `.dev.vars` (see `.dev.vars.example`); production values a
 | Worker | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `COOKIE_DOMAIN` | Better Auth identity; `COOKIE_DOMAIN=.fyelan.com` lets the runtime on `play.fyelan.com` receive the session cookie |
 | Worker | `PLAY_URL`, `PLAY_GAME_ID` | the runtime's public origin (returned by `/api/play/config`) and the default room game |
 | Worker | `SANDBOX_URL`, `SANDBOX_VALIDATE_URL`, `SANDBOX_TOKEN` | the sandbox run/validate endpoints; without them the endpoints answer 503 |
-| Worker | `EVROC_LLM_API_KEY`, `EVROC_LLM_URL`, `EVROC_LLM_MODEL`, `EVROC_CODEGEN_MODEL`, `EVROC_LLM_THINKING`, `EVROC_CODEGEN_THINKING`, `EVROC_CODEGEN_MAX_TOKENS`, `EVROC_CODEGEN_LOOP` | the evroc model gateway and the codegen loop; without a key the client falls back to the deterministic provider |
+| Worker | `EVROC_LLM_API_KEY`, `EVROC_LLM_URL`, `EVROC_LLM_MODEL`, `EVROC_CODEGEN_MODEL`, `EVROC_LLM_THINKING`, `EVROC_CODEGEN_THINKING`, `EVROC_CODEGEN_MAX_TOKENS`, `EVROC_CODEGEN_MAX_TOKENS_CAP`, `EVROC_CODEGEN_TIMEOUT_MS`, `EVROC_CODEGEN_LOOP` | the evroc model gateway and the codegen loop; without a key the client falls back to the deterministic provider. D61: the gateway ignores `enable_thinking:false` for gpt-oss-120b, so codegen defaults to 16k tokens (retry at 32k) and helper JSON calls ask for `reasoning_effort:"low"` |
 | Worker | `ADMIN_EMAILS` | comma-separated emails promoted to `role = 'admin'` on first request |
 | Runtime | `PORT`, `HOST`, `PUBLIC_ORIGIN`, `ALLOWED_ORIGINS`, `DATABASE_URL` | listening address, public origin, accepted browser origins, SQLite snapshots |
 | Runtime | `MAX_ROOMS`, `ROOM_CREATE_LIMIT`, `ROOM_CREATE_WINDOW_MS`, `TRUST_PROXY`, `SESSION_VERIFY_URL` | abuse guards (M1-4) and socket identity via `/api/session` (M1-5) |

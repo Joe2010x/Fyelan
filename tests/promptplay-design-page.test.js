@@ -747,6 +747,35 @@ test("a failed compile mounts nothing and is never replaced by a baseline", asyn
   assert.equal(page.calls.filter((call) => call.url === "/api/design/generate").length, 0);
 });
 
+test("a failed compile names the error code and de-duplicates the reasons (D61)", async () => {
+  const same = "replay: place(state, 1) threw: Cannot read properties of null (reading 'slice') (engine line 12: \"x\")";
+  const page = boot({
+    compileStatus: 422,
+    compileBody: {
+      error: "compile_failed",
+      code: "replay_failed",
+      errors: [same, same, "another reason"],
+      attempts: [{ attempt: 1, code: "replay_failed" }],
+    },
+  });
+  await flush();
+  page.byId.get("user-input").value = "做一个数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const texts = chatTexts(page);
+  const line = texts.find((text) => /couldn't compile this design/.test(text));
+  assert.ok(line, texts.join(" | "));
+  assert.match(line, /code: replay_failed/, "the failure code is shown to the user");
+  assert.match(line, /another reason/);
+  assert.equal(line.split("Cannot read properties of null").length - 1, 1, "the same reason is shown once");
+  const failed = page.logs.find(([label]) => label === "[promptplay] compile-failed");
+  assert.ok(failed, "the failure is traced");
+  assert.equal(failed[1].code, "replay_failed");
+  assert.equal(failed[1].attempts[0].code, "replay_failed");
+});
+
 test("a novel mechanic is compiled, not switched to a hand-written engine", async () => {
   const spec = schema.sampleDesign();
   spec.rules.mechanicKind = "roguelike";

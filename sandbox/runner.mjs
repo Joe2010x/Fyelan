@@ -8,6 +8,7 @@
  * sandbox hash can be compared with the build's golden hash.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
@@ -39,7 +40,8 @@ function loadContract() {
       const contract = require(`${base}contract.js`);
       const generate = require(`${base}generate.js`);
       const mountSmoke = require(`${base}mountsmoke.js`);
-      return { contract, generate, mountSmoke };
+      const errcodes = require(`${base}errcodes.js`);
+      return { contract, generate, mountSmoke, errcodes };
     } catch (error) {
       lastError = error;
     }
@@ -51,38 +53,151 @@ function hashOf(state) {
   return createHash("sha256").update(JSON.stringify(state)).digest("hex");
 }
 
-const mod = await import(pathToFileURL(engineFile).href);
+let mod = null;
+try {
+  mod = await import(pathToFileURL(engineFile).href);
+} catch (error) {
+  const message = `engine failed to load: ${String((error && error.message) || error)}`;
+  if (request.mode === "validate") {
+    // A syntax/import error is a structured failure like any other, not a crashed child.
+    console.log(JSON.stringify({
+      ok: false,
+      errors: [message],
+      codes: ["engine_import_failed"],
+      failures: [{ code: "engine_import_failed", message }],
+      hash: null,
+      summary: null,
+      frames: 0,
+      mechanic: "compiled",
+    }));
+    process.exit(0);
+  }
+  console.error(message);
+  process.exit(1);
+}
 
 if (request.mode === "validate") {
-  let check;
+  // The runner may read the engine file (the temp dir is the one allowed path); the source lines
+  // are needed to turn a stack line number into the generated code snippet.
+  let sourceText = typeof request.source === "string" ? request.source : "";
+  if (sourceText === "") {
+    try {
+      sourceText = readFileSync(engineFile, "utf8");
+    } catch {
+      sourceText = "";
+    }
+  }
+  const sourceLines = sourceText.split("\n");
+  const E = {
+    CONTRACT_MISSING_FUNCTION: "contract_missing_function",
+    CONTRACT_INVALID: "contract_invalid",
+    ENGINE_NOT_DETERMINISTIC: "engine_not_deterministic",
+    REPLAY_FAILED: "replay_failed",
+    SUMMARY_FAILED: "summary_failed",
+    MOUNT_SMOKE_FAILED: "mount_smoke_failed",
+    SANDBOX_INTERNAL: "sandbox_internal_error",
+  };
+  const failures = [];
+  const errors = [];
+  const addFailure = (code, message, extra = {}) => {
+    failures.push({ code, message, ...extra });
+  };
+  /** The first engine.mjs stack frame, mapped to the generated source line and snippet. */
+  const locOf = (stack) => {
+    if (typeof stack !== "string") return null;
+    const match = stack.match(/engine\.mjs:(\d+):\d+/);
+    if (!match) return null;
+    const line = Number(match[1]);
+    const snippet = sourceLines[line - 1];
+    return { line, snippet: typeof snippet === "string" ? snippet.trim().slice(0, 160) : null };
+  };
+  const withLine = (message, stack) => {
+    const at = locOf(stack);
+    return at ? `${message} (engine line ${at.line}: ${JSON.stringify(at.snippet || "")})` : message;
+  };
   try {
-    const { contract, generate, mountSmoke } = loadContract();
-    check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
+    const { contract, generate, mountSmoke, errcodes } = loadContract();
+    const C = errcodes && errcodes.CODES ? errcodes.CODES : null;
+    const code = (key, fallback) => (C && C[key]) || fallback;
+    const check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
+    for (const message of check.errors || []) {
+      const kind = /not a function/.test(message)
+        ? code("CONTRACT_MISSING_FUNCTION", E.CONTRACT_MISSING_FUNCTION)
+        : /deterministic/i.test(message) ? code("ENGINE_NOT_DETERMINISTIC", E.ENGINE_NOT_DETERMINISTIC) : code("CONTRACT_INVALID", E.CONTRACT_INVALID);
+      errors.push(message);
+      addFailure(kind, message);
+    }
+
     let played = null;
     let hash = null;
     let summary = null;
     try {
       played = contract.replayCompiled(mod);
       hash = hashOf(played.state);
-      summary = typeof mod.summary === "function" ? mod.summary(played.state) : null;
+      // Two replays must agree: a pure verb (withDifficulty/place/erase/…) that calls Math.random
+      // or reads global state fails here instead of silently producing a different game each run.
+      const again = contract.replayCompiled(mod);
+      if (hashOf(again.state) !== hash) {
+        const message = "engine: replay is not deterministic — a pure verb (withDifficulty/place/erase) used Math.random or mutable global state";
+        errors.push(message);
+        addFailure(code("ENGINE_NOT_DETERMINISTIC", E.ENGINE_NOT_DETERMINISTIC), message);
+      }
     } catch (error) {
-      check = { ok: false, errors: [...(check.errors || []), `replay: ${String((error && error.message) || error)}`] };
+      const raw = String((error && error.message) || error);
+      const message = withLine(raw, error && error.stack);
+      const verbMatch = raw.match(/^([A-Za-z_$][\w$]*)\(/);
+      errors.push(`replay: ${message}`);
+      addFailure(code("REPLAY_FAILED", E.REPLAY_FAILED), message, {
+        verb: verbMatch ? verbMatch[1] : null,
+        ...(locOf(error && error.stack) || { line: null, snippet: null }),
+      });
+    }
+    if (played) {
+      try {
+        summary = typeof mod.summary === "function" ? mod.summary(played.state) : null;
+      } catch (error) {
+        const raw = String((error && error.message) || error);
+        const message = withLine(raw, error && error.stack);
+        errors.push(`summary: ${message}`);
+        addFailure(code("SUMMARY_FAILED", E.SUMMARY_FAILED), message, {
+          ...(locOf(error && error.stack) || { line: null, snippet: null }),
+        });
+      }
     }
     // The mount smoke (D59): mount the engine in a tiny fake DOM, pump frames and check that the
     // rendered nodes survive (no per-frame rebuild) and that stop() ends the loop. The pure replay
     // never runs mount, so this is the check that catches a UI-shaped bad build.
     let smoke = null;
-    if (check.ok && mod && typeof mod.mount === "function" && mountSmoke && typeof mountSmoke.run === "function") {
+    if (failures.length === 0 && mod && typeof mod.mount === "function" && mountSmoke && typeof mountSmoke.run === "function") {
       try {
         smoke = mountSmoke.run(mod, request.manifest || mod.manifest || null);
       } catch (error) {
-        smoke = { ok: false, errors: [`mount smoke: ${String((error && error.message) || error)}`], stats: null };
+        smoke = {
+          ok: false,
+          errors: [`mount smoke: ${String((error && error.message) || error)}`],
+          details: [{ message: String((error && error.message) || error), stack: error && error.stack ? String(error.stack) : null }],
+          stats: null,
+        };
       }
-      if (!smoke.ok) check = { ok: false, errors: [...(check.errors || []), ...smoke.errors] };
+      if (!smoke.ok) {
+        const smokeErrors = Array.isArray(smoke.errors) ? smoke.errors : [];
+        const smokeDetails = Array.isArray(smoke.details) ? smoke.details : [];
+        smokeErrors.forEach((message, index) => {
+          const stack = smokeDetails[index] && smokeDetails[index].stack;
+          const full = withLine(String(message), stack);
+          errors.push(full);
+          addFailure(code("MOUNT_SMOKE_FAILED", E.MOUNT_SMOKE_FAILED), full, {
+            ...(locOf(stack) || { line: null, snippet: null }),
+          });
+        });
+      }
     }
+    const codes = [...new Set(failures.map((failure) => failure.code))];
     console.log(JSON.stringify({
-      ok: check.ok === true,
-      errors: check.errors || [],
+      ok: errors.length === 0,
+      errors,
+      codes,
+      failures,
       hash,
       summary,
       frames: played ? played.frames : 0,
@@ -91,9 +206,12 @@ if (request.mode === "validate") {
       mount: smoke ? smoke.stats : null,
     }));
   } catch (error) {
+    const message = String((error && error.message) || error);
     console.log(JSON.stringify({
       ok: false,
-      errors: [String((error && error.message) || error)],
+      errors: [message],
+      codes: [E.SANDBOX_INTERNAL],
+      failures: [{ code: E.SANDBOX_INTERNAL, message }],
       hash: null,
       summary: null,
       frames: 0,

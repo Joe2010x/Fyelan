@@ -110,3 +110,55 @@ What changed in the follow-up:
 Still open: a live regeneration on the same Sudoku spec to confirm the model produces a good puzzle
 with the corrected prompts, and the sandbox image redeploy for `mountsmoke.js` / `cellVerbs`.
 
+## Third pass (D61): token budgets, truncation handling and error codes
+
+The next regeneration failed with a bare `replay: Cannot read properties of null (reading 'slice')`
+and nothing else, after three undiagnosable attempts. Measured against the live evroc gateway
+(`openai/gpt-oss-120b`, 2026-12-16):
+
+| Observation | Evidence |
+| --- | --- |
+| `chat_template_kwargs:{enable_thinking:false}` is ignored | the same restate prompt at `max_tokens:1200` still produced **3326 reasoning chars**, `finish_reason:"length"`, content 1748 chars (cut-off JSON) → `restatement: skipped (unreadable)` on every build |
+| `reasoning_effort:"low"` works | same prompt → `finish:"stop"`, completion 504 tokens, **reasoning 23 tokens**, valid JSON |
+| The gateway accepts big budgets | `max_tokens` 32000 and 64000 both answer 200/stop |
+| Truncated output was returned as an answer | `complete()` only retried when `content` was null — a non-empty cut-off answer became `missing function step()` |
+| Silent size caps bit bigger games | `baseSource` 30k chars, `previousSource` 20k, `brief` 6k, conversation 24k, `MAX_TRACE_RAW` 32k, `MAX_SOURCE_BYTES` 256KB, sandbox child timeout 2.5s, prompt "under about 450 lines" |
+| Plan parsing failed on nested JSON | gpt-oss-120b double-escaped `acceptancePlan` objects (`[{\"id\":…}]`) → `parsePlan` returned null |
+
+What changed:
+
+- **Budgets**: codegen default 16000 tokens (`EVROC_CODEGEN_MAX_TOKENS`, `wrangler.jsonc` vars) with
+  a `length` retry at double the budget up to `EVROC_CODEGEN_MAX_TOKENS_CAP` (32000); codegen
+  timeout 180s (`EVROC_CODEGEN_TIMEOUT_MS`); helper JSON calls (restate/plan/review) 2000 → 4000
+  tokens with `reasoning_effort:"low"`; `callModel` sends `reasoning_effort:"low"` when thinking is
+  off. `requestCompletion` returns `usage` (prompt/completion/reasoning tokens) and warns when the
+  gateway keeps reasoning despite `enable_thinking:false`.
+- **Bigger programs**: prompt line hint no longer says 450 lines; `baseSource` 120k chars, `previous`
+  80k, `brief` 12k, conversation 48k, `MAX_PROMPT_USER` 200k, `MAX_TRACE_RAW` 128k,
+  `MAX_SOURCE_BYTES` 512KB (Worker + sandbox), sandbox child timeout 5s. Every `trace.attempts[]`
+  now carries `finishReason`, `usage` and `maxTokens`.
+- **Error codes** (`promptplay/errcodes.js`): `model_output_truncated`, `model_unavailable`,
+  `sandbox_unavailable`, `contract_missing_function`, `contract_invalid`, `replay_failed`,
+  `summary_failed`, `mount_smoke_failed`, `engine_not_deterministic`, `engine_import_failed`,
+  `review_blocked`, `source_too_large`. The 422/503 body returns `code`; `attempts[]` carries
+  per-attempt `code`/`failures`; the page prints the code (`pp.compileCode`) and logs the failure
+  trace to the console with the attempt list.
+- **Sandbox**: `runner.mjs` returns `codes`/`failures` with the failing verb, the generated line and
+  its source snippet (`place(state, 1) threw: … (engine line 412: "const board = state.board.slice();")`),
+  wraps syntax errors as `engine_import_failed`, and replays twice to reject a pure verb that calls
+  `Math.random` (`engine_not_deterministic`). `replayCompiled` now calls `withDifficulty` before
+  `place`/`erase` and labels every verb call; `mountsmoke.js` keeps stacks so mount errors get a line.
+- **Diagnostics**: failed compiles are stored in `compile_failures` (migration 0014) with code,
+  errors, spec and bounded attempt trace; `npm run inspect:builds -- --latest-failure` dumps them;
+  `compileDesign` logs `console.error("[compile-failed]", …)` and `wrangler.jsonc` enables
+  observability so those logs are searchable.
+- **Plan prompt** asks for flat `"<id>: <how>"` strings; `parsePlan` accepts both forms and repairs
+  the double-escaped `acceptancePlan` value.
+
+Guards: `tests/design-llm.test.js` (truncated content retries with doubled budget + cap; usage;
+`reasoning_effort`), `tests/design-compile.test.js` (`model_output_truncated`, sandbox code/failures,
+review_blocked code, `compile_failures` row), `tests/sandbox.test.js` (verb + line/snippet,
+`Math.random` in `withDifficulty`, mount-smoke line, structured import failure),
+`tests/promptplay-recipes.test.js` (replay order/error label, flat and escaped plan parsing,
+inspect-builds failure helpers), `tests/promptplay-design-page.test.js` (code + de-duplicated reasons).
+

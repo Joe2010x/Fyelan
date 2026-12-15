@@ -15,11 +15,13 @@ const compileModule = import("../src/design-compile.js");
 /** A D1-ish recorder: enough for INSERT OR IGNORE + bind().run() and an owned-project lookup. */
 function fakeDb() {
   const rows = [];
+  const failures = [];
   const designs = new Map([["d-1", { id: "d-1", userId: "user-1" }]]);
   // The refinement chain (D57) reads parent builds by id; tests seed this map.
   const builds = new Map();
   return {
     rows,
+    failures,
     designs,
     builds,
     prepare(sql) {
@@ -39,6 +41,11 @@ function fakeDb() {
           return null;
         },
         async run() {
+          // Failed-compile telemetry (0014) is recorded separately from builds.
+          if (/INSERT INTO compile_failures/.test(String(this.sql))) {
+            failures.push({ sql: this.sql, args: this.args });
+            return { success: true };
+          }
           rows.push({ sql: this.sql, args: this.args });
           return { success: true };
         },
@@ -608,7 +615,59 @@ test("compile: a blocking review on the last attempt fails the build and stores 
   assert.equal(body.error, "compile_failed");
   assert.equal(reviews, 3, "all three attempts ran");
   assert.ok(body.errors.some((line) => /self-review \(bounds\): the clock never ends the match/.test(line)));
+  assert.equal(body.code, "review_blocked", "the 422 carries the failure code");
   assert.equal(env.DB.rows.length, 0, "a known-failing build is never stored as tested");
+  assert.equal(env.DB.failures.length, 1, "the failure is persisted for inspection (0014)");
+  assert.equal(env.DB.failures[0].args[4], "review_blocked");
+});
+
+test("compile: a truncated model answer is a model_output_truncated error and is recorded (D61)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async () => ({
+      text: "function createState() { return {}; }",
+      model: "m-1",
+      finishReason: "length",
+      usage: { completionTokens: 16000, reasoningTokens: 9000 },
+    }),
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.code, "model_output_truncated");
+  assert.equal(body.attempts.length, 3);
+  assert.ok(body.attempts.every((entry) => entry.code === "model_output_truncated"));
+  assert.match(body.errors[0], /cut off at the token limit.*maxTokens/);
+  assert.equal(env.DB.failures.length, 1, "the failure is persisted");
+  const args = env.DB.failures[0].args;
+  assert.equal(args[4], "model_output_truncated");
+  const trace = JSON.parse(args[7]);
+  assert.equal(trace.attempts[0].finishReason, "length");
+  assert.equal(trace.attempts[0].usage.completionTokens, 16000);
+});
+
+test("compile: a sandbox failure carries its code/failures into the response and the failure row (D61)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const message = "place(state, 1) threw: Cannot read properties of null (reading 'slice') (engine line 12: \"const board = state.board.slice();\")";
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    validateEngine: async () => ({
+      ok: false,
+      errors: [`replay: ${message}`],
+      codes: ["replay_failed"],
+      failures: [{ code: "replay_failed", message, verb: "place", line: 12, snippet: "const board = state.board.slice();" }],
+    }),
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.code, "replay_failed");
+  assert.equal(body.attempts[0].code, "replay_failed");
+  assert.equal(body.attempts[0].failures[0].verb, "place");
+  assert.equal(body.attempts[0].failures[0].line, 12);
+  assert.equal(env.DB.failures.length, 1);
+  assert.equal(env.DB.failures[0].args[4], "replay_failed");
 });
 
 test("compile: EVROC_CODEGEN_LOOP=off keeps the original restate → write → validate loop (D60)", async () => {

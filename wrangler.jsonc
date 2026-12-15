@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": true,
+  // Codegen failures are logged with `console.error("[compile-failed]", …)`; enabling observability
+  // keeps those logs searchable in the Cloudflare dashboard instead of only live `wrangler tail`.
+  "observability": { "enabled": true },
   // Operational events are pruned daily (M0). A cron is a timer, not hot state (D1).
   "triggers": { "crons": ["17 3 * * *"] },
   "routes": [
@@ -50,6 +53,10 @@
     "COOKIE_DOMAIN": ".fyelan.com",
     "PLAY_URL": "https://play.fyelan.com",
     "SANDBOX_URL": "https://play.fyelan.com/sandbox/run",
-    "EVROC_CODEGEN_MODEL": "openai/gpt-oss-120b"
+    "EVROC_CODEGEN_MODEL": "openai/gpt-oss-120b",
+    // D61: the gateway ignores enable_thinking:false for gpt-oss-120b, so the budget covers both
+    // the reasoning trace and the engine body; `complete()` retries once at double the budget.
+    "EVROC_CODEGEN_MAX_TOKENS": "16000",
+    "EVROC_CODEGEN_MAX_TOKENS_CAP": "32000"
   }
 }

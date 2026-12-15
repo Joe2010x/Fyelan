@@ -69,6 +69,7 @@ async function requestCompletion(
     maxTokens,
     timeoutMs = MODEL_TIMEOUT_MS,
     model = env.EVROC_LLM_MODEL || DEFAULT_MODEL,
+    reasoningEffort = null,
   },
   { disableThinking },
 ) {
@@ -98,6 +99,10 @@ async function requestCompletion(
         // whole budget. This is a vLLM chat-template switch (an unknown field is ignored by a
         // provider that does not support it), and `EVROC_LLM_THINKING=on` re-enables reasoning.
         ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        // The evroc gateway ignores `enable_thinking: false` for gpt-oss-120b (measured: the
+        // restatement burned ~3.3k reasoning chars at max_tokens 1200 and was cut off). Asking for
+        // `reasoning_effort: "low"` keeps the reasoning short so the budget goes to the answer.
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       }),
       signal: controller.signal,
     });
@@ -126,10 +131,27 @@ async function requestCompletion(
       .trim();
     if (joined) reasoning = joined.slice(0, 16000);
   }
+  const rawUsage = result?.usage && typeof result.usage === "object" ? result.usage : null;
+  const usage = rawUsage
+    ? {
+      promptTokens: Number(rawUsage.prompt_tokens) || 0,
+      completionTokens: Number(rawUsage.completion_tokens) || 0,
+      reasoningTokens: Number(rawUsage.completion_tokens_details && rawUsage.completion_tokens_details.reasoning_tokens) || 0,
+      totalTokens: Number(rawUsage.total_tokens) || 0,
+    }
+    : null;
+  if (disableThinking && ((usage && usage.reasoningTokens > 0) || reasoning)) {
+    console.warn?.("[design-llm] the gateway kept reasoning despite enable_thinking:false", JSON.stringify({
+      model,
+      reasoningTokens: usage ? usage.reasoningTokens : null,
+      reasoningChars: reasoning ? reasoning.length : 0,
+    }));
+  }
   return {
     content: typeof content === "string" && content.length > 0 ? content : null,
     finishReason: choice?.finish_reason || null,
     reasoning,
+    usage,
   };
 }
 
@@ -157,14 +179,21 @@ function disableThinkingFor(env, codegen) {
  */
 async function callModel(env, { system, user, temperature, maxTokens }) {
   const disableThinking = disableThinkingFor(env, false);
+  // The gateway keeps reasoning for gpt-oss-120b even with enable_thinking:false; `low` keeps the
+  // short chat turns inside their 400/700-token budget.
+  const reasoningEffort = disableThinking ? "low" : null;
 
-  const first = await requestCompletion(env, { system, user, temperature, maxTokens }, { disableThinking });
+  const first = await requestCompletion(
+    env,
+    { system, user, temperature, maxTokens, reasoningEffort },
+    { disableThinking },
+  );
   if (first.content) return first.content;
 
   if (first.finishReason === "length") {
     const retry = await requestCompletion(
       env,
-      { system, user, temperature, maxTokens: Math.min(2000, maxTokens * 2) },
+      { system, user, temperature, maxTokens: Math.min(2000, maxTokens * 2), reasoningEffort },
       { disableThinking },
     );
     if (retry.content) return retry.content;
@@ -185,44 +214,76 @@ export async function complete(env, {
   system,
   user,
   temperature = 0.2,
-  maxTokens = 8000,
+  maxTokens = 16_000,
   timeoutMs = 90_000,
   model = env.EVROC_CODEGEN_MODEL || DEFAULT_CODEGEN_MODEL,
   thinking = true,
+  reasoningEffort = null,
 }) {
   const disableThinking = disableThinkingFor(env, thinking);
+  // The gateway ignores enable_thinking:false for gpt-oss-120b (reasoning still burns budget);
+  // `low` keeps non-thinking calls short so their answer fits.
+  const effort = reasoningEffort || (disableThinking ? "low" : null);
+  const capValue = Number(env.EVROC_CODEGEN_MAX_TOKENS_CAP);
+  const cap = Number.isFinite(capValue) && capValue > 0 ? capValue : 32_000;
 
-  const first = await requestCompletion(
+  const ask = (tokens, overrides = {}) => requestCompletion(
     env,
-    { system, user, temperature, maxTokens, timeoutMs, model },
-    { disableThinking },
+    { system, user, temperature, maxTokens: tokens, timeoutMs, model, reasoningEffort: effort },
+    { disableThinking, ...overrides },
   );
-  if (first.content) {
-    return { text: first.content, model, finishReason: first.finishReason, reasoning: first.reasoning || null };
-  }
 
-  if (first.finishReason === "length") {
-    const retry = await requestCompletion(
-      env,
-      { system, user, temperature, maxTokens: Math.min(maxTokens * 2, 14_000), timeoutMs, model },
-      { disableThinking },
-    );
-    if (retry.content) {
+  const first = await ask(maxTokens);
+  // A truncated answer (finish_reason "length") is retried once with more room — including when
+  // `content` is non-empty. The old code returned the cut-off text as if it were complete, which
+  // surfaced as "missing function step()" and sent the repair loop chasing the wrong thing.
+  if (first.finishReason === "length" && maxTokens < cap) {
+    const bigger = Math.min(maxTokens * 2, cap);
+    const retry = await ask(bigger);
+    const content = retry.content || first.content;
+    if (content) {
+      const used = retry.content ? retry : first;
       return {
-        text: retry.content,
+        text: content,
         model,
-        finishReason: retry.finishReason,
-        reasoning: retry.reasoning || first.reasoning || null,
+        finishReason: used.finishReason,
+        reasoning: used.reasoning || first.reasoning || null,
+        usage: used.usage || null,
+        truncated: used.finishReason === "length",
+        maxTokens: retry.content ? bigger : maxTokens,
       };
     }
+  }
+  if (first.content) {
+    return {
+      text: first.content,
+      model,
+      finishReason: first.finishReason,
+      reasoning: first.reasoning || null,
+      usage: first.usage || null,
+      truncated: first.finishReason === "length",
+      maxTokens,
+    };
   }
 
   // A reasoning model with thinking on can still spend the whole budget before answering. One last
   // call with thinking off (same budget) keeps a codegen call alive instead of 503-ing the build.
   if (!disableThinking) {
-    const plain = await requestCompletion(env, { system, user, temperature, maxTokens, timeoutMs, model }, { disableThinking: true });
+    const plain = await requestCompletion(
+      env,
+      { system, user, temperature, maxTokens, timeoutMs, model, reasoningEffort: "low" },
+      { disableThinking: true },
+    );
     if (plain.content) {
-      return { text: plain.content, model, finishReason: plain.finishReason, reasoning: first.reasoning || null };
+      return {
+        text: plain.content,
+        model,
+        finishReason: plain.finishReason,
+        reasoning: first.reasoning || null,
+        usage: plain.usage || null,
+        truncated: plain.finishReason === "length",
+        maxTokens,
+      };
     }
   }
   throw new Error("evroc inference returned no content");

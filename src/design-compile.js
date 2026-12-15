@@ -20,17 +20,28 @@ import recipes from "../promptplay/recipes.js";
 import buildModule from "../promptplay/build.js";
 import { complete } from "./design-llm.js";
 import { cleanTranscript } from "./design-draft.js";
+import errcodes from "../promptplay/errcodes.js";
 
+const E = errcodes.CODES;
 const MAX_BODY_BYTES = 64 * 1024;
-const MAX_SOURCE_BYTES = 256 * 1024;
+const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_ATTEMPTS = 3;
 const SANDBOX_TIMEOUT_MS = 20_000;
+// Token/size budgets (measured on evroc gpt-oss-120b, 2026-12-16): the gateway ignores
+// `enable_thinking:false` for this model, so reasoning competes with the answer; codegen gets
+// room for both and the helper JSON calls ask for `reasoning_effort: "low"`.
+const CODEGEN_DEFAULT_MAX_TOKENS = 16_000;
+const CODEGEN_DEFAULT_TIMEOUT_MS = 180_000;
+const HELPER_DEFAULT_MAX_TOKENS = 2_000;
+const HELPER_RETRY_MAX_TOKENS = 4_000;
+const HELPER_TIMEOUT_MS = 60_000;
+const HELPER_REASONING_EFFORT = "low";
 // Bounds for the stored trace (D57/D58): big enough to study a bad build, small enough that one
 // row cannot grow without limit.
-const MAX_PROMPT_SYSTEM = 24_000;
-const MAX_PROMPT_USER = 64_000;
-const MAX_TRACE_RAW = 32_000;
-const MAX_TRACE_THINKING = 8_000;
+const MAX_PROMPT_SYSTEM = 48_000;
+const MAX_PROMPT_USER = 200_000;
+const MAX_TRACE_RAW = 128_000;
+const MAX_TRACE_THINKING = 16_000;
 const MAX_REVISIONS = 10;
 
 function json(data, status = 200) {
@@ -75,6 +86,8 @@ async function validateInSandbox(env, { source, manifest, config }) {
         frames: result?.frames,
         mount: result?.mount || null,
         cellVerbs: result?.cellVerbs === true,
+        codes: Array.isArray(result?.codes) ? result.codes : [],
+        failures: Array.isArray(result?.failures) ? result.failures : [],
       };
     } catch (error) {
       return {
@@ -135,6 +148,8 @@ async function validateInSandbox(env, { source, manifest, config }) {
     frames: result.frames,
     mount: result.mount || null,
     cellVerbs: result.cellVerbs === true,
+    codes: Array.isArray(result.codes) ? result.codes : [],
+    failures: Array.isArray(result.failures) ? result.failures : [],
   };
 }
 
@@ -166,18 +181,26 @@ async function compileOnce(env, {
     spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
     brief: briefText, conversation, changes, understanding, previousRevisions, specChanges, buildNotes, plan,
   });
+  const maxTokens = Number(env.EVROC_CODEGEN_MAX_TOKENS) || CODEGEN_DEFAULT_MAX_TOKENS;
+  const timeoutMs = Number(env.EVROC_CODEGEN_TIMEOUT_MS) || CODEGEN_DEFAULT_TIMEOUT_MS;
   if (typeof env.compileEngine === "function") {
     const result = await env.compileEngine({
       ...prompt, spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
       brief: briefText, conversation, changes, understanding, previousRevisions, specChanges, buildNotes, plan,
     });
     if (typeof result === "string") {
-      return { text: result, model: "test", reasoning: null, system: prompt.system, user: prompt.user };
+      return {
+        text: result, model: "test", reasoning: null, finishReason: null, usage: null, maxTokens,
+        system: prompt.system, user: prompt.user,
+      };
     }
     return {
       text: result?.text ?? "",
       model: result?.model || "test",
       reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
+      finishReason: typeof result?.finishReason === "string" ? result.finishReason : null,
+      usage: result && typeof result.usage === "object" ? result.usage : null,
+      maxTokens,
       system: prompt.system,
       user: prompt.user,
     };
@@ -185,15 +208,19 @@ async function compileOnce(env, {
   const result = await complete(env, {
     ...prompt,
     temperature: 0.2,
-    // Thinking is on for code generation by default (D58), so the default budget includes room for
-    // the reasoning trace as well as the engine body.
-    maxTokens: Number(env.EVROC_CODEGEN_MAX_TOKENS) || 8000,
-    timeoutMs: SANDBOX_TIMEOUT_MS * 5,
+    // Thinking is on for code generation by default (D58), so the budget leaves room for the
+    // reasoning trace as well as the engine body (16k default; complete() retries once with double
+    // the budget up to EVROC_CODEGEN_MAX_TOKENS_CAP on a `length` finish).
+    maxTokens,
+    timeoutMs,
   });
   return {
     text: result.text,
     model: result.model,
     reasoning: typeof result.reasoning === "string" ? result.reasoning : null,
+    finishReason: result.finishReason || null,
+    usage: result.usage || null,
+    maxTokens: result.maxTokens || maxTokens,
     system: prompt.system,
     user: prompt.user,
   };
@@ -274,6 +301,9 @@ function traceAttempt(attempt, compiled, errors) {
     raw: typeof compiled?.text === "string" ? compiled.text.slice(0, MAX_TRACE_RAW) : "",
     thinking: typeof compiled?.reasoning === "string" ? compiled.reasoning.slice(0, MAX_TRACE_THINKING) : null,
     errors: Array.isArray(errors) ? errors.slice(0, 12) : [],
+    finishReason: compiled && typeof compiled.finishReason === "string" ? compiled.finishReason : null,
+    usage: compiled && compiled.usage && typeof compiled.usage === "object" ? compiled.usage : null,
+    maxTokens: compiled && Number.isInteger(compiled.maxTokens) ? compiled.maxTokens : null,
   };
 }
 
@@ -299,26 +329,29 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation, pre
       return {
         text: typeof result === "string" ? result : (result?.text ?? ""),
         reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
-        finishReason: null,
+        finishReason: result && typeof result.finishReason === "string" ? result.finishReason : null,
+        usage: result && typeof result.usage === "object" ? result.usage : null,
       };
     }
     return complete(env, {
       ...prompt,
       temperature: 0,
       maxTokens,
-      timeoutMs: SANDBOX_TIMEOUT_MS,
-      // The restatement is a short JSON verdict — thinking off keeps it inside its time box.
+      timeoutMs: HELPER_TIMEOUT_MS,
       thinking: false,
+      reasoningEffort: HELPER_REASONING_EFFORT,
     });
   };
   let text = "";
   let reasoning = null;
   let finishReason = null;
+  let usage = null;
   try {
-    const first = await ask(1200);
+    const first = await ask(HELPER_DEFAULT_MAX_TOKENS);
     text = first.text || "";
     reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
     finishReason = first.finishReason || null;
+    usage = first.usage || null;
   } catch (error) {
     return { status: "skipped", reason: String((error && error.message) || error) };
   }
@@ -327,10 +360,11 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation, pre
     // Retry once with more room: a cut-off JSON answer is the common failure; junk gets one chance
     // to answer again too, and the raw text of the last answer still travels with the trace.
     try {
-      const retry = await ask(2400);
+      const retry = await ask(HELPER_RETRY_MAX_TOKENS);
       if (retry.text) {
         text = retry.text;
         finishReason = retry.finishReason || null;
+        usage = retry.usage || usage;
         restatement = contract.parseRestatement(text);
       }
     } catch {
@@ -343,11 +377,13 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation, pre
       reason: finishReason === "length" ? "restatement truncated" : "unreadable restatement",
       raw: text,
       reasoning,
+      finishReason,
+      usage,
     };
   }
   const verdict = contract.checkRestatement(restatement, acceptance);
-  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning, raw: text };
-  return { status: "ok", restatement, reasoning, raw: text };
+  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning, raw: text, finishReason, usage };
+  return { status: "ok", restatement, reasoning, raw: text, finishReason, usage };
 }
 
 /** The plan call (D60): a short JSON implementation plan before the engine is written. */
@@ -363,37 +399,41 @@ async function planOnce(env, { spec, briefText, acceptance, understanding, conve
       return {
         text: typeof result === "string" ? result : (result?.text ?? ""),
         reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
-        finishReason: null,
+        finishReason: result && typeof result.finishReason === "string" ? result.finishReason : null,
+        usage: result && typeof result.usage === "object" ? result.usage : null,
       };
     }
     return complete(env, {
       ...prompt,
       temperature: 0.2,
       maxTokens,
-      timeoutMs: SANDBOX_TIMEOUT_MS * 3,
-      // A short structured plan: thinking off keeps it inside its time box.
+      timeoutMs: HELPER_TIMEOUT_MS,
       thinking: false,
+      reasoningEffort: HELPER_REASONING_EFFORT,
     });
   };
   let text = "";
   let reasoning = null;
   let finishReason = null;
+  let usage = null;
   try {
-    const first = await ask(1200);
+    const first = await ask(HELPER_DEFAULT_MAX_TOKENS);
     text = first.text || "";
     reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
     finishReason = first.finishReason || null;
+    usage = first.usage || null;
   } catch {
-    return { plan: null, reasoning: null, raw: "" };
+    return { plan: null, reasoning: null, raw: "", finishReason: null, usage: null };
   }
   let plan = contract.parsePlan(text);
   if (!plan) {
     try {
-      const retry = await ask(2400);
+      const retry = await ask(HELPER_RETRY_MAX_TOKENS);
       if (retry.text) {
         text = retry.text;
         if (typeof retry.reasoning === "string") reasoning = retry.reasoning;
         finishReason = retry.finishReason || null;
+        usage = retry.usage || usage;
         plan = contract.parsePlan(text);
       }
     } catch {
@@ -404,6 +444,8 @@ async function planOnce(env, { spec, briefText, acceptance, understanding, conve
     plan,
     reasoning: reasoning ? reasoning.slice(0, MAX_TRACE_THINKING) : null,
     raw: text.slice(0, MAX_TRACE_RAW),
+    finishReason,
+    usage,
   };
 }
 
@@ -423,22 +465,23 @@ async function reviewOnce(env, { spec, briefText, acceptance, source, plan, unde
       ...prompt,
       temperature: 0,
       maxTokens,
-      timeoutMs: SANDBOX_TIMEOUT_MS * 3,
+      timeoutMs: HELPER_TIMEOUT_MS,
       thinking: false,
+      reasoningEffort: HELPER_REASONING_EFFORT,
     });
     return result.text;
   };
   let text = "";
   try {
-    text = await ask(1000);
+    text = await ask(HELPER_DEFAULT_MAX_TOKENS);
   } catch {
-    return { review: null, raw: null };
+    return { review: null, raw: null, usage: null };
   }
   let review = contract.parseReview(text);
   if (!review) {
     // A truncated JSON review is unparseable too; retry once with more room before giving up.
     try {
-      const retry = await ask(2000);
+      const retry = await ask(HELPER_RETRY_MAX_TOKENS);
       if (retry) {
         text = retry;
         review = contract.parseReview(text);
@@ -448,6 +491,39 @@ async function reviewOnce(env, { spec, briefText, acceptance, source, plan, unde
     }
   }
   return { review, raw: text.slice(0, MAX_TRACE_RAW) };
+}
+
+/** Best-effort record of a failed compile, so "why did it fail?" can be answered later (D57). */
+async function recordCompileFailure(env, { userId, designId, spec, code, errors, trace }) {
+  if (!env || !env.DB) return;
+  try {
+    const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `fail-${Date.now()}`;
+    const boundedTrace = {
+      ...trace,
+      attempts: (Array.isArray(trace.attempts) ? trace.attempts : []).map((attempt) => ({
+        ...attempt,
+        raw: typeof attempt.raw === "string" ? attempt.raw.slice(0, 20_000) : attempt.raw,
+        thinking: typeof attempt.thinking === "string" ? attempt.thinking.slice(0, 4_000) : attempt.thinking,
+      })),
+    };
+    await env.DB.prepare(
+      `INSERT INTO compile_failures (id, user_id, design_id, created_at, code, spec, errors, trace)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        userId,
+        designId,
+        Date.now(),
+        code,
+        JSON.stringify(spec),
+        JSON.stringify(Array.isArray(errors) ? errors.slice(0, 12) : []),
+        JSON.stringify(boundedTrace),
+      )
+      .run();
+  } catch {
+    // failure telemetry must never break the response
+  }
 }
 
 /** The build's change list: bounded strings (e.g. "cell.px 44→36"), never free-form objects. */
@@ -645,6 +721,8 @@ async function compileDesign(env, userId, body, emit) {
     : null;
   // D57: the raw answer is kept so an "unreadable restatement" can be diagnosed instead of guessed.
   const restateRaw = typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null;
+  const restateFinishReason = restated.finishReason || null;
+  const restateUsage = restated.usage || null;
 
   // The build loop (D59/D60): plan → write → validate → review → repair. `EVROC_CODEGEN_LOOP=off`
   // skips the plan and review calls, leaving the original restate → write → validate loop.
@@ -653,6 +731,8 @@ async function compileDesign(env, userId, body, emit) {
   let plan = null;
   let planThinking = null;
   let planRaw = null;
+  let planFinishReason = null;
+  let planUsage = null;
   if (loopEnabled) {
     send({ stage: "planning" });
     const planned = await planOnce(env, {
@@ -661,11 +741,14 @@ async function compileDesign(env, userId, body, emit) {
     plan = planned.plan;
     planThinking = planned.reasoning || null;
     planRaw = typeof planned.raw === "string" && planned.raw !== "" ? planned.raw.slice(0, MAX_TRACE_RAW) : null;
+    planFinishReason = planned.finishReason || null;
+    planUsage = planned.usage || null;
     if (plan) send({ stage: "planned", layout: plan.layout });
   }
 
   let previous = null;
   let errors = [];
+  let failureCode = null;
   const attempts = [];
   const traceAttempts = [];
   let lastReview = null;
@@ -681,12 +764,15 @@ async function compileDesign(env, userId, body, emit) {
         buildNotes, plan,
       });
     } catch (error) {
-      send({ stage: "failed", reason: String((error && error.message) || error) });
+      const reason = String((error && error.message) || error);
+      send({ stage: "failed", code: E.MODEL_UNAVAILABLE, reason });
+      console.error("[compile-failed]", JSON.stringify({ code: E.MODEL_UNAVAILABLE, designId, attempt, reason }));
       return {
         status: 503,
         body: {
           error: "compile_unavailable",
-          reason: String((error && error.message) || error),
+          code: E.MODEL_UNAVAILABLE,
+          reason,
         },
       };
     }
@@ -694,49 +780,71 @@ async function compileDesign(env, userId, body, emit) {
 
     const extracted = contract.extractEngineBody(compiled.text);
     if (!extracted.ok) {
-      errors = [extracted.error];
+      const truncated = compiled.finishReason === "length";
+      const code = truncated ? E.MODEL_TRUNCATED : E.CONTRACT_MISSING_FUNCTION;
+      const usage = compiled.usage || null;
+      const error = truncated
+        ? `the model output was cut off at the token limit (maxTokens=${compiled.maxTokens || "?"}, completion_tokens=${usage && usage.completionTokens ? usage.completionTokens : "?"}) — return the complete engine`
+        : extracted.error;
+      errors = [error];
+      failureCode = code;
       previous = compiled.text;
-      attempts.push({ attempt, model: compiled.model, error: extracted.error });
+      attempts.push({ attempt, model: compiled.model, code, error });
       traceAttempts.push(traceAttempt(attempt, compiled, errors));
-      send({ stage: "validated", attempt, ok: false, errors });
+      console.warn?.("[codegen-failed]", JSON.stringify({ code, attempt, maxTokens: compiled.maxTokens || null, finishReason: compiled.finishReason || null, usage }));
+      send({ stage: "validated", attempt, ok: false, code, errors });
       continue;
     }
 
     const source = contract.wrapEngineSource({ manifest, config, body: extracted.body });
     if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) {
       errors = ["engine source is too large"];
+      failureCode = E.SOURCE_TOO_LARGE;
       previous = extracted.body;
-      attempts.push({ attempt, model: compiled.model, error: errors[0] });
+      attempts.push({ attempt, model: compiled.model, code: failureCode, error: errors[0] });
       traceAttempts.push(traceAttempt(attempt, compiled, errors));
-      send({ stage: "validated", attempt, ok: false, errors });
+      send({ stage: "validated", attempt, ok: false, code: failureCode, errors });
       continue;
     }
 
     send({ stage: "validating", attempt });
     const validation = await validateInSandbox(env, { source, manifest, config });
     if (validation.unavailable) {
-      send({ stage: "failed", reason: "sandbox_unavailable" });
+      send({ stage: "failed", code: E.SANDBOX_UNAVAILABLE, reason: "sandbox_unavailable" });
       return {
         status: 503,
         body: {
           error: "sandbox_unavailable",
+          code: E.SANDBOX_UNAVAILABLE,
           errors: validation.errors,
           trace: { restatement: restatementRecord, restateThinking, changes, specChanges, previousRevisions, attempts: traceAttempts },
         },
       };
     }
 
+    const validationCodes = Array.isArray(validation.codes) ? validation.codes : [];
+    const validationCode = validationCodes.length > 0
+      ? validationCodes[0]
+      : (validation.errors.some((line) => /deterministic/i.test(String(line)))
+        ? E.ENGINE_NOT_DETERMINISTIC
+        : E.CONTRACT_INVALID);
     attempts.push({
       attempt,
       model: compiled.model,
       sourceHash: await buildModule.sha256(source),
+      code: validation.ok ? null : validationCode,
       errors: validation.errors,
+      failures: validation.failures || [],
+      finishReason: compiled.finishReason || null,
+      usage: compiled.usage || null,
+      maxTokens: compiled.maxTokens || null,
     });
     traceAttempts.push(traceAttempt(attempt, compiled, validation.errors));
-    send({ stage: "validated", attempt, ok: validation.ok, errors: validation.errors });
+    send({ stage: "validated", attempt, ok: validation.ok, code: validation.ok ? null : validationCode, errors: validation.errors });
 
     if (!validation.ok) {
       errors = validation.errors.length > 0 ? validation.errors : ["the engine did not pass the contract"];
+      failureCode = validationCode;
       previous = extracted.body;
       continue;
     }
@@ -776,6 +884,7 @@ async function compileDesign(env, userId, body, emit) {
             continue;
           }
           errors = findings;
+          failureCode = E.REVIEW_BLOCKED;
           break;
         }
       }
@@ -796,10 +905,14 @@ async function compileDesign(env, userId, body, emit) {
       restateThinking,
       // D57: the raw JSON answers, so a parse failure is diagnosable from the stored build.
       restateRaw,
+      restateFinishReason,
+      restateUsage,
       // D60: the builder's plan and self-review travel with the build too.
       plan,
       planThinking,
       planRaw,
+      planFinishReason,
+      planUsage,
       review,
       reviewRaw: lastReviewRaw,
       // D57: everything the refinement prompt needs from this build, and everything a later
@@ -892,19 +1005,30 @@ async function compileDesign(env, userId, body, emit) {
     };
   }
 
-  send({ stage: "failed", attempts: attempts.length });
+  const finalCode = failureCode || "compile_failed";
+  const failureTrace = {
+    restatement: restatementRecord, restateThinking, restateRaw, restateFinishReason, restateUsage,
+    plan, planThinking, planRaw, planFinishReason, planUsage,
+    review: lastReview, reviewRaw: lastReviewRaw,
+    changes, specChanges, previousRevisions, attempts: traceAttempts,
+  };
+  await recordCompileFailure(env, { userId, designId, spec, code: finalCode, errors, trace: failureTrace });
+  console.error("[compile-failed]", JSON.stringify({
+    code: finalCode,
+    designId,
+    attempts: attempts.length,
+    attemptCodes: attempts.map((entry) => entry.code || null),
+    errors: errors.slice(0, 4),
+  }));
+  send({ stage: "failed", attempts: attempts.length, code: finalCode });
   return {
     status: 422,
     body: {
       error: "compile_failed",
+      code: finalCode,
       attempts,
       errors: errors.slice(0, 8),
-      trace: {
-        restatement: restatementRecord, restateThinking, restateRaw,
-        plan, planThinking, planRaw,
-        review: lastReview, reviewRaw: lastReviewRaw,
-        changes, specChanges, previousRevisions, attempts: traceAttempts,
-      },
+      trace: failureTrace,
     },
   };
 }

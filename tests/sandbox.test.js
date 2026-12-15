@@ -136,6 +136,85 @@ function withDifficulty(state, level) { return { ...state, difficulty: level }; 
   assert.equal(run.result.hash, result.result.hash, "the build and the run agree");
 });
 
+test("the sandbox names the failing cell verb and its generated line (D61)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id, board: null, selected: null }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    'function tap(state, x, y) { return { ...state, selected: y * 9 + x }; }',
+    'function place(state, digit) { const board = state.board.slice(); return { ...state, board, digit }; }',
+    'function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }',
+    'function isFinished(state) { return state.phase === "over"; }',
+    'function score(state) { return 0; }',
+    'function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }',
+    'function mount(doc, win) { return { getState: () => createState(), restart: () => {}, stop: () => {} }; }',
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("replay_failed"), JSON.stringify(result.result.codes));
+  const failure = result.result.failures.find((entry) => entry.code === "replay_failed");
+  assert.equal(failure.verb, "place");
+  assert.ok(failure.line > 0, "the generated line number is reported");
+  assert.match(failure.snippet, /state\.board\.slice\(\)/);
+  assert.ok(
+    result.result.errors.some((line) => /place\(state, 1\) threw: Cannot read properties of null/.test(line) && /engine line \d+/.test(line)),
+    result.result.errors.join("; "),
+  );
+});
+
+test("the sandbox rejects a pure verb that calls Math.random (two replays must agree, D61)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    'function tap(state, x, y) { return state; }',
+    'function place(state, value) { return state; }',
+    'function erase(state) { return state; }',
+    'function withDifficulty(state, level) { return { ...state, level, noise: Math.random() }; }',
+    'function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }',
+    'function isFinished(state) { return state.phase === "over"; }',
+    'function score(state) { return 0; }',
+    'function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }',
+    'function mount(doc, win) { return { getState: () => createState(), restart: () => {}, stop: () => {} }; }',
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("engine_not_deterministic"), JSON.stringify(result.result.codes));
+  assert.ok(result.result.errors.some((line) => /not deterministic/i.test(line)), result.result.errors.join("; "));
+});
+
+test("a mount-smoke failure reports the generated source line (D61)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    'function tap(state, x, y) { return state; }',
+    'function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }',
+    'function isFinished(state) { return state.phase === "over"; }',
+    'function score(state) { return 0; }',
+    'function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }',
+    'function mount(doc, win) { const cell = null; cell.digit = 1; return { getState: () => createState(), restart: () => {}, stop: () => {} }; }',
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("mount_smoke_failed"), JSON.stringify(result.result.codes));
+  const failure = result.result.failures.find((entry) => entry.code === "mount_smoke_failed");
+  assert.ok(failure.line > 0);
+  assert.match(failure.snippet, /cell\.digit = 1/);
+});
+
 test("the sandbox refuses a compiled engine whose mount is not a function", async () => {
   const spec = schema.sampleDesign();
   const manifest = generate.buildManifest(spec);
@@ -198,15 +277,21 @@ test("the sandbox refuses a non-deterministic compiled engine", async () => {
   assert.ok(result.result.errors.some((line) => /deterministic/i.test(line)), result.result.errors.join("; "));
 });
 
-test("the sandbox reports a malformed compiled engine as an engine failure", async () => {
+test("the sandbox reports a malformed compiled engine as a structured import failure", async () => {
   const result = await runEngine({
     source: "export const manifest = {}; function createState( {",
     mode: "validate",
     manifest: {},
     script: "compiled-v1",
   });
-  assert.equal(result.ok, false);
-  assert.equal(result.error, "engine_failed");
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("engine_import_failed"), JSON.stringify(result.result.codes));
+  assert.match(result.result.errors[0], /engine failed to load/);
+  // The run endpoint (no validate mode) keeps its engine_failed transport error.
+  const run = await runEngine({ source: "export const manifest = {}; function createState( {" });
+  assert.equal(run.ok, false);
+  assert.equal(run.error, "engine_failed");
 });
 
 
@@ -293,6 +378,6 @@ test("a sandbox with no token configured refuses every run but still answers hea
 
 test("an empty or oversized source is refused before a child is spawned", async () => {
   assert.equal((await runEngine({ source: "" })).error, "no_source");
-  const huge = `// ${"x".repeat(300 * 1024)}\nexport const manifest = {};`;
+  const huge = `// ${"x".repeat(520 * 1024)}\nexport const manifest = {};`;
   assert.equal((await runEngine({ source: huge })).error, "source_too_large");
 });

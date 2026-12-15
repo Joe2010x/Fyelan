@@ -178,9 +178,15 @@
    */
   function run(engine, manifest) {
     const errors = [];
+    const details = [];
+    const fail = (message, error) => {
+      errors.push(message);
+      details.push({ message, stack: error && error.stack ? String(error.stack) : null });
+    };
     const stats = { nodes: 0, pumped: 0, interactive: false, stopped: false };
     if (!engine || typeof engine.mount !== "function") {
-      return { ok: false, errors: ["engine.mount: not a function"], stats };
+      fail("engine.mount: not a function");
+      return { ok: false, errors, details, stats };
     }
     const dom = makeDocument();
     const pending = new Map();
@@ -211,17 +217,19 @@
     try {
       handle = engine.mount(dom.document, win, {});
     } catch (error) {
-      return { ok: false, errors: [`mount: ${String((error && error.message) || error)}`], stats };
+      fail(`mount: ${String((error && error.message) || error)}`, error);
+      return { ok: false, errors, details, stats };
     }
     if (!handle || typeof handle !== "object") {
-      return { ok: false, errors: ["mount: must return { getState, restart, stop }"], stats };
+      fail("mount: must return { getState, restart, stop }");
+      return { ok: false, errors, details, stats };
     }
     for (const name of ["getState", "restart", "stop"]) {
-      if (typeof handle[name] !== "function") errors.push(`mount: ${name}() is not a function`);
+      if (typeof handle[name] !== "function") fail(`mount: ${name}() is not a function`);
     }
     if (typeof handle.stop !== "function") {
       stats.nodes = collectNodes(dom.root).length;
-      return { ok: false, errors, stats };
+      return { ok: false, errors, details, stats };
     }
 
     const pump = () => {
@@ -233,7 +241,7 @@
           callback(16.7 + stats.pumped * 16.7);
           stats.pumped += 1;
         } catch (error) {
-          errors.push(`frame: ${String((error && error.message) || error)}`);
+          fail(`frame: ${String((error && error.message) || error)}`, error);
           return false;
         }
       }
@@ -248,7 +256,7 @@
       }
       stats.nodes = collectNodes(dom.root).length;
       if (probe && !contains(dom.root, probe)) {
-        errors.push("mount: the rendered nodes were replaced between frames — build the DOM once and update the nodes instead of re-creating them every frame");
+        fail("mount: the rendered nodes were replaced between frames — build the DOM once and update the nodes instead of re-creating them every frame");
       }
     }
 
@@ -261,7 +269,7 @@
         try {
           target.click();
         } catch (error) {
-          errors.push(`click: ${String((error && error.message) || error)}`);
+          fail(`click: ${String((error && error.message) || error)}`, error);
         }
         pump();
         stats.interactive = safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom;
@@ -274,7 +282,7 @@
         handle.restart();
         pump();
       } catch (error) {
-        errors.push(`restart: ${String((error && error.message) || error)}`);
+        fail(`restart: ${String((error && error.message) || error)}`, error);
       }
     }
 
@@ -282,7 +290,7 @@
     try {
       handle.stop();
     } catch (error) {
-      errors.push(`stop: ${String((error && error.message) || error)}`);
+      fail(`stop: ${String((error && error.message) || error)}`, error);
     }
     const leftover = [...pending.values()];
     pending.clear();
@@ -296,10 +304,10 @@
     }
     stats.stopped = pending.size === 0;
     if (!stats.stopped) {
-      errors.push("mount: stop() did not stop the frame loop — it requested another frame after stopping");
+      fail("mount: stop() did not stop the frame loop — it requested another frame after stopping");
     }
 
-    return { ok: errors.length === 0, errors, stats };
+    return { ok: errors.length === 0, errors, details, stats };
   }
 
   return { run };

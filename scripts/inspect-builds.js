@@ -11,6 +11,8 @@
  *   npm run inspect:builds -- --latest grid-deduction
  *   npm run inspect:builds -- --design <design-id>
  *   npm run inspect:builds -- --build <build-id>
+ *   npm run inspect:builds -- --latest-failure                    # failed compiles (0014)
+ *   npm run inspect:builds -- --failures --design <design-id>     # failed compiles of one project
  *   npm run inspect:builds -- --local --latest grid-deduction     # the local D1 instead of remote
  *   npm run inspect:builds -- --file /tmp/fyelan-builds.json      # re-analyse a saved dump
  *
@@ -63,6 +65,13 @@ function sqlFor({ design, build, latest }, limit) {
   return null;
 }
 
+/** Failed compiles (migration 0014): the answer to "why did this design not build?". */
+function sqlForFailures({ design }, limit) {
+  const columns = "id, created_at, user_id, design_id, code, spec, errors, trace";
+  if (design) return `SELECT ${columns} FROM compile_failures WHERE design_id = '${design}' ORDER BY created_at DESC LIMIT ${limit}`;
+  return `SELECT ${columns} FROM compile_failures ORDER BY created_at DESC LIMIT ${limit}`;
+}
+
 function query(sql, local) {
   const args = ["wrangler", "d1", "execute", "fyelan-auth", "--json", "--command", sql, local ? "--local" : "--remote"];
   const out = execFileSync("npx", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
@@ -108,8 +117,26 @@ function parseArgs(argv) {
     else if (flag === "--out") args.out = argv[index += 1];
     else if (flag === "--file") args.file = argv[index += 1];
     else if (flag === "--limit") args.limit = Number(argv[index += 1]) || 5;
+    else if (flag === "--failures") args.failures = true;
+    else if (flag === "--latest-failure") args.latestFailure = true;
   }
   return args;
+}
+
+/** One compile_failures row → the dump entry (spec, errors and trace parsed). */
+function failureEntryOf(row) {
+  const spec = safeJson(row.spec) || {};
+  return {
+    failureId: row.id,
+    createdAt: row.created_at,
+    designId: row.design_id,
+    code: row.code || null,
+    name: spec.meta && spec.meta.name,
+    mechanic: spec.rules && spec.rules.mechanicKind,
+    spec,
+    errors: safeJson(row.errors) || row.errors || [],
+    trace: safeJson(row.trace),
+  };
 }
 
 function main(argv) {
@@ -129,9 +156,30 @@ function main(argv) {
       return;
     }
   }
+  if (args.failures || args.latestFailure) {
+    const sql = sqlForFailures(args, args.limit);
+    let rows;
+    try {
+      rows = query(sql, args.local);
+    } catch (error) {
+      process.stderr.write(`inspect-builds: wrangler d1 execute failed (run \`npx wrangler login\`?): ${String(error.message || error).slice(0, 400)}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const failures = rows.map(failureEntryOf);
+    fs.writeFileSync(args.out, JSON.stringify({ sql, failures }, null, 2));
+    for (const entry of failures) {
+      const first = Array.isArray(entry.errors) ? entry.errors[0] || "" : "";
+      process.stdout.write(
+        `${String(entry.failureId).slice(0, 12)}  ${entry.code || "?"}  ${new Date(entry.createdAt).toISOString()}  ${String(first).slice(0, 110)}\n`,
+      );
+    }
+    process.stdout.write(`wrote ${failures.length} failure(s) to ${args.out}\n`);
+    return;
+  }
   const sql = sqlFor(args, args.limit);
   if (!sql) {
-    process.stderr.write("inspect-builds: give --design <id>, --build <id> or --latest <mechanic> (or --file <dump>)\n");
+    process.stderr.write("inspect-builds: give --design <id>, --build <id>, --latest <mechanic>, --latest-failure or --failures (or --file <dump>)\n");
     process.exitCode = 2;
     return;
   }
@@ -159,4 +207,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { analyze, sqlFor, entryOf, parseArgs };
+module.exports = { analyze, sqlFor, sqlForFailures, entryOf, failureEntryOf, parseArgs };

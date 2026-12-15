@@ -2061,8 +2061,18 @@
 
   function compileErrorText(result) {
     if (!result) return "";
-    if (Array.isArray(result.errors) && result.errors.length > 0) return result.errors.slice(0, 2).join("; ");
-    return result.reason || result.error || "";
+    let reason = "";
+    if (Array.isArray(result.errors) && result.errors.length > 0) {
+      const unique = [...new Set(result.errors.filter((entry) => typeof entry === "string" && entry.trim() !== ""))];
+      reason = unique.slice(0, 3).join("; ");
+    } else {
+      reason = result.reason || result.error || "";
+    }
+    if (result.code) {
+      const label = fill(t("pp.compileCode"), { code: result.code });
+      reason = reason ? `${reason} (${label})` : label;
+    }
+    return reason;
   }
 
   function renderGenerated(result) {
@@ -2082,7 +2092,9 @@
       trace("compile-failed", {
         status: result && result.httpStatus,
         error: result && result.error,
+        code: result && result.code,
         errors: result && result.errors,
+        attempts: result && result.attempts,
         reason: result && result.reason,
       });
       return;

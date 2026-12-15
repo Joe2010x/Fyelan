@@ -20,8 +20,12 @@ PLAY_URL=http://localhost:8123
 # off for the code model alone.
 # EVROC_LLM_THINKING=off
 # EVROC_CODEGEN_THINKING=on
-# The codegen token budget (default 8000, room for reasoning + the engine body).
-# EVROC_CODEGEN_MAX_TOKENS=8000
+# The codegen token budget (D61: default 16000, room for reasoning + the engine body; a `length`
+# finish retries once at double the budget, capped by EVROC_CODEGEN_MAX_TOKENS_CAP, default 32000).
+# EVROC_CODEGEN_MAX_TOKENS=16000
+# EVROC_CODEGEN_MAX_TOKENS_CAP=32000
+# The codegen call timeout in ms (default 180000 — a bigger game takes longer to write).
+# EVROC_CODEGEN_TIMEOUT_MS=180000
 # The codegen loop (D60): plan → write → validate → self-review → repair. Set to "off" to fall back
 # to the one-shot restate → write → validate loop.
 # EVROC_CODEGEN_LOOP=on

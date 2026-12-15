@@ -487,7 +487,7 @@ test("code generation thinks by default, reports its reasoning and falls back to
     assert.equal(first.text, "code-1");
     assert.equal(first.reasoning, "I planned the grid first.", "the reasoning trace is returned");
     assert.equal("chat_template_kwargs" in calls[0], false, "codegen thinking is on by default");
-    assert.equal(calls[0].max_tokens, 8000, "the default codegen budget leaves room for thinking");
+    assert.equal(calls[0].max_tokens, 16000, "the default codegen budget leaves room for thinking");
 
     // EVROC_CODEGEN_THINKING=off turns it back off for the code model.
     await complete({ ...envWith({}), EVROC_CODEGEN_THINKING: "off" }, { system: "s", user: "u" });
@@ -521,6 +521,77 @@ test("code generation thinks by default, reports its reasoning and falls back to
   }
 });
 
+
+test("a truncated codegen answer retries with double the budget and reports usage (D61)", async () => {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (calls.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ finish_reason: "length", message: { content: "function createState() {", reasoning_content: "thinking…" } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 16000, total_tokens: 17000, completion_tokens_details: { reasoning_tokens: 9000 } },
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ finish_reason: "stop", message: { content: "function createState() { return {}; }", reasoning_content: "done" } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 9000, total_tokens: 10000, completion_tokens_details: { reasoning_tokens: 4000 } },
+      }),
+    };
+  };
+  try {
+    const result = await complete(envWith({}), { system: "s", user: "u" });
+    assert.equal(calls.length, 2, "a content-bearing cut-off answer is retried once");
+    assert.equal(calls[0].max_tokens, 16000);
+    assert.equal(calls[1].max_tokens, 32000);
+    assert.equal(result.text, "function createState() { return {}; }");
+    assert.equal(result.finishReason, "stop");
+    assert.equal(result.truncated, false);
+    assert.equal(result.maxTokens, 32000);
+    assert.deepEqual(result.usage, { promptTokens: 1000, completionTokens: 9000, reasoningTokens: 4000, totalTokens: 10000 });
+    assert.equal(result.reasoning, "done");
+
+    // A second truncation is capped and flagged rather than looped.
+    calls.length = 0;
+    global.fetch = async (url, init) => {
+      calls.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ finish_reason: "length", message: { content: "partial" } }] }),
+      };
+    };
+    const stillShort = await complete({ ...envWith({}), EVROC_CODEGEN_MAX_TOKENS_CAP: "20000" }, { system: "s", user: "u" });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].max_tokens, 20000, "the cap bounds the retry");
+    assert.equal(stillShort.truncated, true);
+    assert.equal(stillShort.finishReason, "length");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("non-thinking calls ask for low reasoning effort, because the gateway ignores enable_thinking:false (D61)", async () => {
+  const calls = [];
+  global.fetch = evrocTurn({ onCall: (body) => calls.push(body) });
+  try {
+    await handleDesignLlm(post({ kind: "turn", message: "做一个华容道", language: "zh-CN" }), envWith({}));
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.deepEqual(call.chat_template_kwargs, { enable_thinking: false });
+      assert.equal(call.reasoning_effort, "low");
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
 
 test("the gateway normalises a loose model answer to the spec's exact shapes", async () => {
   global.fetch = evrocTurn({

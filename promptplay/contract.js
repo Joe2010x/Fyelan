@@ -129,8 +129,9 @@ function mount(doc, win, labels) {
     "There is NO global `spec`, `game`, `rules` or `limits` at runtime. `config` carries the design constants: maxSeconds, scoringModel, seeded, goal, board {layout, size, groups}, input, difficulty, look and pacing {matchSeconds, rematchSeconds, restartOnRefresh}. Use config.board.size / config.input / config.difficulty instead of undefined globals.",
     "Scale baseline: `config.look` is the design's base information — surface {maxWidthPx,maxHeightPx}, cell {px,gapPx}, group {cols,rows,borderPx,shade}, hitTargetMinPx, type {cellPx,labelPx}, colors and labels. Render with these numbers instead of inventing your own, and make grouped boards visibly grouped: when config.board.groups is larger than 1×1, separate the groups with a border of config.look.group.borderPx and alternate shading when config.look.group.shade is true.",
     "Output ONLY JavaScript: no markdown fences, no prose, no import statements and no export statements.",
-    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The server exports the cell verbs your body declares, and the canonical replay exercises tap, place, erase and withDifficulty.",
-    "Purity: createState/start/tap/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame.",
+    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The server exports the cell verbs your body declares; the canonical replay calls tap, place, erase and withDifficulty and names the verb that failed.",
+    "Initial state: createState() MUST return a fully initialised, playable state (a real board/puzzle for the first difficulty, real arrays — never `null` or placeholder fields). Every pure verb (tap, place, erase, withDifficulty, step, score, summary) must work on a state straight from start(createState()) even when mount() has never run: the replay calls them without a DOM, and mounting happens only afterwards.",
+    "Purity: createState/start/tap/place/erase/withDifficulty/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame. The sandbox replays twice and rejects an engine whose replay hash differs — a pure verb that calls Math.random fails that check.",
     "tap(state, x, y): x and y are INTEGER BOARD CELL coordinates (x = column, y = row), not pixels. It must be pure and must work even if mount has never run. The real pointer/keyboard input lives in mount, which maps it to cell coordinates before calling tap.",
     "Phase: createState returns phase 'ready'; start returns phase 'running'; step sets phase 'over' at the deadline; isFinished is true only for 'over'.",
     "Time: state.maxSeconds must equal config.maxSeconds (a finite positive number). step adds Math.min(dt, 0.05) to state.elapsed, clamps at maxSeconds and accepts the seeded rng as its third argument (ignore it when the game has no randomness).",
@@ -141,7 +142,7 @@ function mount(doc, win, labels) {
     "Bounds: no infinite loops, no unbounded allocations, no eval/Function. A full match must end at state.maxSeconds even if the player does nothing.",
     "Design: follow the spec's board, input, win, lose, scoring, difficulty and pacing. The spec is the intent; implement the closest playable game. Do not invent a different genre.",
     "Brief and conversation: `brief` is the readable, NORMATIVE contract (audience, experience, non-goals, the game's conventions, the scale baseline, acceptance criteria, assumptions, remarks, the user's own words). `conversation` is background context for intent and tone, not a second contract. When `changes` is present, apply exactly those changes. Every acceptance criterion must hold in the engine; assumptions are guesses — do not contradict them and do not present them as facts.",
-    "Keep it under about 450 lines. Output only the function definitions.",
+    "Write the complete engine: there is no hard line limit (a rich game can be ~800–1000 lines), and a cut-off or incomplete engine is rejected. Output only the function definitions.",
     "",
     "REFERENCE SHAPE (do not copy this game; notice the DOM is built once and the frame loop only updates text):",
     REFERENCE_ENGINE,
@@ -179,7 +180,7 @@ function mount(doc, win, labels) {
         : "Write the engine module body for this design. Output code only.",
       attempt,
       spec,
-      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      brief: typeof brief === "string" ? brief.slice(0, 12000) : null,
       conversation: boundConversation(conversation),
       understanding: understanding && typeof understanding === "object" ? understanding : null,
       changes: Array.isArray(changes) ? changes.slice(0, 20) : [],
@@ -191,9 +192,10 @@ function mount(doc, win, labels) {
       config,
       instruction: typeof instruction === "string" ? instruction.slice(0, 4000) : "",
       notes: Array.isArray(notes) ? notes.slice(0, 20) : [],
-      baseSource: typeof baseSource === "string" ? baseSource.slice(0, 30000) : null,
+      // Bigger games: a refinement base / previous attempt may be long; do not silently cut them.
+      baseSource: typeof baseSource === "string" ? baseSource.slice(0, 120000) : null,
       previousErrors: Array.isArray(errors) ? errors.slice(0, 12) : [],
-      previousSource: typeof previous === "string" ? previous.slice(0, 20000) : null,
+      previousSource: typeof previous === "string" ? previous.slice(0, 80000) : null,
     });
     return { system, user };
   }
@@ -205,7 +207,7 @@ function mount(doc, win, labels) {
    * order, so a long conversation never drops the message the user just sent (the old first-wins
    * loop did exactly that).
    */
-  function boundConversation(conversation, maxEntries = 120, maxChars = 24000) {
+  function boundConversation(conversation, maxEntries = 120, maxChars = 48000) {
     if (!Array.isArray(conversation)) return [];
     const kept = [];
     let used = 0;
@@ -281,7 +283,7 @@ function mount(doc, win, labels) {
     ].join("\n");
     const user = JSON.stringify({
       spec,
-      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      brief: typeof brief === "string" ? brief.slice(0, 12000) : null,
       acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
       conversation: boundConversation(conversation),
       specChanges: Array.isArray(specChanges) ? specChanges.slice(0, 30) : [],
@@ -393,12 +395,12 @@ function mount(doc, win, labels) {
   function buildPlanPrompt({ spec, brief = null, acceptance = [], understanding = null, conversation = [], buildNotes = null }) {
     const system = [
       "You are about to implement a browser game engine from a confirmed design brief. Before writing any code, produce a SHORT implementation plan as JSON only (no prose, no markdown).",
-      'Output EXACTLY: {"layout": "<the DOM built once in mount()>", "state": "<the state fields the pure verbs need>", "interactions": "<which verb each input calls>", "rendering": "<what render() updates on the existing nodes>", "acceptancePlan": [{"id": "<acceptance id>", "how": "<how the engine will satisfy it>"}], "risks": ["<the riskiest part>"]}',
-      "Do not write code. Keep the whole plan under about 200 words of JSON. Every acceptance id given in the input must appear in acceptancePlan.",
+      'Output EXACTLY: {"layout": "<the DOM built once in mount()>", "state": "<the state fields the pure verbs need>", "interactions": "<which verb each input calls>", "rendering": "<what render() updates on the existing nodes>", "acceptancePlan": ["<acceptance id>: <how the engine satisfies it>"], "risks": ["<the riskiest part>"]}',
+      "Do not write code. Keep the whole plan under about 200 words of JSON. Every acceptance id given in the input must appear in acceptancePlan. Write nested strings as plain JSON — do not double-escape the quotes inside acceptancePlan or risks.",
     ].join("\n");
     const user = JSON.stringify({
       spec,
-      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      brief: typeof brief === "string" ? brief.slice(0, 12000) : null,
       acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
       understanding: understanding && typeof understanding === "object" ? understanding : null,
       conversation: boundConversation(conversation),
@@ -408,7 +410,17 @@ function mount(doc, win, labels) {
   }
 
   function parsePlan(text) {
-    const parsed = parseLooseJson(text);
+    let parsed = parseLooseJson(text);
+    if (!parsed) {
+      // Observed with gpt-oss-120b: the nested acceptancePlan objects come back with their quotes
+      // escaped one level too deep (`[{\"id\":\"board\",…}]`). Repair that one value and retry —
+      // it is the difference between a plan and `plan: null`.
+      const repaired = String(text || "").replace(
+        /("acceptancePlan"\s*:\s*\[)([\s\S]*?)(\])/,
+        (match, head, body, tail) => `${head}${body.replace(/\\"/g, '"')}${tail}`,
+      );
+      parsed = parseLooseJson(repaired);
+    }
     if (!parsed) return null;
     const plan = {
       layout: shortText(parsed.layout, 400),
@@ -417,9 +429,19 @@ function mount(doc, win, labels) {
       rendering: shortText(parsed.rendering, 400),
       acceptancePlan: Array.isArray(parsed.acceptancePlan)
         ? parsed.acceptancePlan
-          .filter((entry) => entry && typeof entry === "object")
-          .map((entry) => ({ id: shortText(entry.id, 60), how: shortText(entry.how, 300) }))
-          .filter((entry) => entry.id || entry.how)
+          .map((entry) => {
+            // The prompt asks for flat "<id>: <how>" strings (no nested-quote escaping); an answer
+            // that still uses {id, how} objects is accepted too.
+            if (typeof entry === "string") {
+              const index = entry.indexOf(":");
+              const id = index === -1 ? entry : entry.slice(0, index);
+              const how = index === -1 ? "" : entry.slice(index + 1);
+              return { id: shortText(id, 60), how: shortText(how, 300) };
+            }
+            if (!entry || typeof entry !== "object") return null;
+            return { id: shortText(entry.id, 60), how: shortText(entry.how, 300) };
+          })
+          .filter((entry) => entry && (entry.id || entry.how))
           .slice(0, 16)
         : [],
       risks: Array.isArray(parsed.risks) ? parsed.risks.map((entry) => shortText(entry, 200)).filter(Boolean).slice(0, 6) : [],
@@ -445,13 +467,13 @@ function mount(doc, win, labels) {
     ].join("\n");
     const user = JSON.stringify({
       spec,
-      brief: typeof brief === "string" ? brief.slice(0, 6000) : null,
+      brief: typeof brief === "string" ? brief.slice(0, 12000) : null,
       acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
       plan: plan && typeof plan === "object" ? plan : null,
       understanding: understanding && typeof understanding === "object" ? understanding : null,
       manifest: manifest && typeof manifest === "object" ? manifest : null,
       config: config && typeof config === "object" ? config : null,
-      source: String(source || "").slice(0, 30000),
+      source: String(source || "").slice(0, 100000),
     });
     return { system, user };
   }
@@ -527,27 +549,56 @@ function mount(doc, win, labels) {
    * The canonical compiled replay: the same script in the VM sandbox and in a local test. It is not
    * a gameplay test (the real input lives in mount); it proves the contract, determinism and the
    * clock. `tap` takes board coordinates, so no DOM is needed.
+   *
+   * Every engine call is labelled: a crash reads `place(state, 1) threw: …` instead of a bare
+   * TypeError, so the sandbox can point at the verb (and the generated line) and the next attempt
+   * can repair it. Cell games get a fresh puzzle (`withDifficulty`) before the cell verbs run.
    */
   function replayCompiled(engine) {
-    let state = engine.start(engine.createState());
+    const call = (label, fn) => {
+      let next;
+      try {
+        next = fn();
+      } catch (error) {
+        const wrapped = new Error(`${label} threw: ${String((error && error.message) || error)}`);
+        // Keep the original stack frames: the sandbox maps the first engine.mjs frame to the
+        // generated source line, so a new Error() must not hide where the engine actually failed.
+        if (error && typeof error.stack === "string") {
+          const frames = error.stack.split("\n").slice(1).join("\n");
+          if (frames) wrapped.stack = `${wrapped.message}\n${frames}`;
+        }
+        throw wrapped;
+      }
+      if (!next || typeof next !== "object") {
+        throw new Error(`${label} returned ${next === null ? "null" : typeof next}`);
+      }
+      return next;
+    };
+    let state = call("createState()", () => engine.createState());
+    state = call("start(state)", () => engine.start(state));
     const rng = seeded(7);
-    state = engine.tap(state, 0, 0);
-    state = engine.tap(state, 1, 0);
-    state = engine.tap(state, 0, 1);
+    state = call("tap(state, 0, 0)", () => engine.tap(state, 0, 0));
+    state = call("tap(state, 1, 0)", () => engine.tap(state, 1, 0));
+    state = call("tap(state, 0, 1)", () => engine.tap(state, 0, 1));
     let cellVerbs = false;
     // Cell games (D59): when the engine exports place/erase/withDifficulty, the replay exercises
-    // them too, so a Sudoku's core move is tested instead of living untested inside mount. Engines
-    // without those verbs replay exactly as before. The flag travels to the sandbox report so a
-    // missing export is visible instead of silent.
+    // them too, so a Sudoku's core move is tested instead of living untested inside mount. A cell
+    // game starts from a puzzle: withDifficulty runs before place/erase (an engine that leaves the
+    // board null in createState would otherwise crash on its first place call).
     if (typeof engine.place === "function") {
       cellVerbs = true;
-      state = engine.place(state, 1);
-      if (typeof engine.erase === "function") state = engine.erase(state);
-      if (typeof engine.withDifficulty === "function") state = engine.withDifficulty(state, "medium");
-      state = engine.tap(state, 1, 1);
-      state = engine.place(state, 2);
+      if (typeof engine.withDifficulty === "function") {
+        state = call("withDifficulty(state, \"medium\")", () => engine.withDifficulty(state, "medium"));
+      }
+      state = call("tap(state, 1, 1)", () => engine.tap(state, 1, 1));
+      state = call("place(state, 1)", () => engine.place(state, 1));
+      if (typeof engine.erase === "function") state = call("erase(state)", () => engine.erase(state));
+      state = call("tap(state, 1, 1)", () => engine.tap(state, 1, 1));
+      state = call("place(state, 2)", () => engine.place(state, 2));
     }
-    for (let index = 0; index < 100; index += 1) state = engine.step(state, 0.05, rng);
+    for (let index = 0; index < 100; index += 1) {
+      state = call("step(state, 0.05, rng)", () => engine.step(state, 0.05, rng));
+    }
     return { state, frames: 103, cellVerbs };
   }
 
