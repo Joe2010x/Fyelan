@@ -2426,9 +2426,15 @@
       if (currentFindings.length > 0) sayKey("pp.check.review", { count: currentFindings.length });
       sayKey("pp.confirmGenerating");
       showTyping(t("pp.think.start"));
+      // D57: a regenerate of a project that already has a build is a refinement of that build — its
+      // source and the spec diff travel to the compiler, and the parent's review findings come back
+      // through the chain. Before this, "generate again" sent no base and re-sampled the same prompt.
+      const previous = codeSource && typeof codeSource.source === "string"
+        ? { base: { source: codeSource.source, buildId: codeSource.buildId || null } }
+        : {};
       let compiled;
       try {
-        compiled = await compileGame(session.spec, {}, (event) => setTypingLabel(stageLabel(event, "pp.think.start")));
+        compiled = await compileGame(session.spec, previous, (event) => setTypingLabel(stageLabel(event, "pp.think.start")));
       } finally {
         hideTyping();
       }

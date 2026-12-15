@@ -109,12 +109,31 @@ test("the sandbox validates a compiled engine with the canonical hash", async ()
   assert.equal(result.result.mechanic, "compiled");
   assert.equal(result.result.frames, 103);
   assert.equal(typeof result.result.hash, "string");
+  assert.equal(result.result.cellVerbs, false, "a tap-only engine reports no cell verbs");
 
   // The published-run path (the /run endpoint) uses the same canonical script.
   const run = await runEngine({ source, script: "compiled-v1" });
   assert.equal(run.ok, true, run.detail);
   assert.equal(run.result.hash, result.result.hash, "the build and the run agree");
   assert.equal(run.result.mechanic, "compiled");
+});
+
+test("the sandbox replay exercises the exported cell verbs (D59)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = `${contract.REFERENCE_ENGINE}
+function place(state, value) { return { ...state, hits: state.hits + value }; }
+function erase(state) { return { ...state, hits: 0 }; }
+function withDifficulty(state, level) { return { ...state, difficulty: level }; }`;
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, true, result.result.errors.join("; "));
+  assert.equal(result.result.cellVerbs, true, "the wrapper exported them and the replay called them");
+  const run = await runEngine({ source, script: "compiled-v1" });
+  assert.equal(run.ok, true, run.detail);
+  assert.equal(run.result.hash, result.result.hash, "the build and the run agree");
 });
 
 test("the sandbox refuses a compiled engine whose mount is not a function", async () => {

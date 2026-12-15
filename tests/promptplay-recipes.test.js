@@ -69,6 +69,12 @@ function mount(doc, win) {
   assert.equal(good.hasWithDifficulty, true);
   assert.equal(good.usesLook, true);
 
+  // The wrapper's export list decides whether the replay can call the cell verbs (D59).
+  const wrapped = contract.wrapEngineSource({ manifest: { id: "game" }, config: { maxSeconds: 60 }, body: modern });
+  const shipped = inspect.analyze(wrapped);
+  assert.equal(shipped.exportsCellVerbs, true);
+  assert.equal(shipped.suggestsPerFrameRebuild, false, "a one-time surface clear in mount() is not a rebuild");
+
   const sql = inspect.sqlFor({ latest: "grid-deduction" }, 3);
   assert.match(sql, /json_extract\(spec, '\$\.rules\.mechanicKind'\) = 'grid-deduction'/);
   assert.match(sql, /LIMIT 3/);
@@ -83,9 +89,26 @@ test("build notes name the real obligations for a Sudoku and stay empty for an u
   assert.match(notes, /9×9 grid/);
   assert.match(notes, /place\(state, digit\)/);
   assert.match(notes, /requestAnimationFrame/);
+  // The D59 notes taught the opposite of the user's requests (pad below the grid, fixed mask).
+  assert.doesNotMatch(notes, /Below the grid/);
+  assert.doesNotMatch(notes, /fixed canonical solution/);
+  assert.match(notes, /randomly scattered/);
+  assert.match(notes, /never an empty grid/);
   const unknown = schema.sampleDesign();
   unknown.rules.mechanicKind = "totally-new-mechanic";
   assert.equal(recipes.forCodegen(unknown), "");
+});
+
+test("wrapEngineSource exports the cell verbs the body declares so the replay exercises them (D59)", () => {
+  const body = `${contract.REFERENCE_ENGINE}
+function place(state, value) { return { ...state, placed: value }; }
+function erase(state) { return { ...state, placed: 0 }; }
+function withDifficulty(state, level) { return { ...state, difficulty: level }; }`;
+  const source = contract.wrapEngineSource({ manifest: { id: "game" }, config: { maxSeconds: 60 }, body });
+  assert.match(source, /export \{ createState, start, tap, step, isFinished, score, summary, mount, place, erase, withDifficulty \};/);
+  const plain = contract.wrapEngineSource({ manifest: { id: "game" }, config: { maxSeconds: 60 }, body: contract.REFERENCE_ENGINE });
+  assert.match(plain, /export \{ createState, start, tap, step, isFinished, score, summary, mount \};/);
+  assert.ok(!/place/.test(plain.split("export {")[1] || ""), "a tap-only engine exports no cell verbs");
 });
 
 test("the plan and review prompts parse a model's JSON tolerantly and never invent a pass", () => {
@@ -101,8 +124,10 @@ test("the plan and review prompts parse a model's JSON tolerantly and never inve
   assert.deepEqual(plan.risks, ["box borders"]);
   assert.equal(contract.parsePlan("not json"), null);
 
-  const reviewPrompt = contract.buildReviewPrompt({ spec: schema.sampleDesign(), source: "function mount() {}" });
+  const reviewPrompt = contract.buildReviewPrompt({ spec: schema.sampleDesign(), source: "function mount() {}", config: { maxSeconds: 60 }, manifest: { id: "game" } });
   assert.match(reviewPrompt.system, /"pass"/);
+  assert.match(reviewPrompt.system, /`block` finding/);
+  assert.match(reviewPrompt.user, /"config":\{"maxSeconds":60\}/, "the review sees config so config.* is not reported undefined");
   const failing = contract.parseReview('{"pass":false,"findings":[{"severity":"block","acceptanceId":"board","issue":"place/erase are missing","fix":"define place, erase and withDifficulty"}]}');
   assert.equal(failing.pass, false);
   assert.equal(failing.findings[0].severity, "block");

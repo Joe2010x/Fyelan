@@ -285,12 +285,12 @@
         en: [
           "9×9 grid; the nine 3×3 boxes are separated by a thicker border (group.borderPx) and alternating shading (group.shade).",
           "Given digits and player-entered digits look different; the selected cell is outlined and a wrong digit is highlighted.",
-          "A 1–9 pad and an erase key sit below the grid; difficulty switches between easy, medium and hard.",
+          "The difficulty selector sits above the grid; a square 1–9 pad and an erase key open as a popover under the selected empty cell (never for a given cell); difficulty switches between easy, medium and hard with randomly scattered givens.",
         ],
         "zh-CN": [
           "9×9 格子；9 个 3×3 宫用更粗的边框（group.borderPx）和明暗交替（group.shade）区分。",
           "题目给出的数字和玩家填的数字要有区分；选中的格子有外框；填错要标红。",
-          "格子下方是 1–9 数字盘和擦除键；难度可切换 easy / medium / hard。",
+          "难度选择器放在顶部；方形 1–9 数字盘和擦除键在选中空格时浮动在该格下方（点给定的数字不弹出）；难度可切换 easy / medium / hard，留白随机散布。",
         ],
       },
     },

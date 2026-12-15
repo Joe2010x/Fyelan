@@ -576,6 +576,12 @@
       if (conventions.length > 0) {
         lines.push("Conventions (what this game is — keep them):");
         for (const entry of conventions) lines.push(`- ${entry}`);
+        // The user's own words and the remarks below are newer than the catalogue conventions:
+        // a build that obeys the generic convention and ignores an explicit request is wrong.
+        lines.push(
+          "When a confirmed assumption, a remark or a verbatim user request below conflicts with a convention, " +
+            "the assumption, remark or request wins — implement the request.",
+        );
       }
 
       const base = baseFor(spec);

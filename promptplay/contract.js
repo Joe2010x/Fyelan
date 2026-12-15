@@ -28,6 +28,10 @@
     "mount",
   ];
 
+  // D59: cell games also define these. They are exported by the wrapper when the body declares
+  // them, so the canonical replay really exercises them instead of skipping the branch forever.
+  const CELL_VERBS = ["place", "erase", "withDifficulty"];
+
   /**
    * A compact, correct engine used as the shape reference in the prompt. It is deliberately a
    * different game from any spec: the model must write the spec's game, not copy this one.
@@ -125,7 +129,7 @@ function mount(doc, win, labels) {
     "There is NO global `spec`, `game`, `rules` or `limits` at runtime. `config` carries the design constants: maxSeconds, scoringModel, seeded, goal, board {layout, size, groups}, input, difficulty, look and pacing {matchSeconds, rematchSeconds, restartOnRefresh}. Use config.board.size / config.input / config.difficulty instead of undefined globals.",
     "Scale baseline: `config.look` is the design's base information — surface {maxWidthPx,maxHeightPx}, cell {px,gapPx}, group {cols,rows,borderPx,shade}, hitTargetMinPx, type {cellPx,labelPx}, colors and labels. Render with these numbers instead of inventing your own, and make grouped boards visibly grouped: when config.board.groups is larger than 1×1, separate the groups with a border of config.look.group.borderPx and alternate shading when config.look.group.shade is true.",
     "Output ONLY JavaScript: no markdown fences, no prose, no import statements and no export statements.",
-    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The canonical replay calls tap, then place/erase/withDifficulty when they exist.",
+    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The server exports the cell verbs your body declares, and the canonical replay exercises tap, place, erase and withDifficulty.",
     "Purity: createState/start/tap/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame.",
     "tap(state, x, y): x and y are INTEGER BOARD CELL coordinates (x = column, y = row), not pixels. It must be pure and must work even if mount has never run. The real pointer/keyboard input lives in mount, which maps it to cell coordinates before calling tap.",
     "Phase: createState returns phase 'ready'; start returns phase 'running'; step sets phase 'over' at the deadline; isFinished is true only for 'over'.",
@@ -167,7 +171,7 @@ function mount(doc, win, labels) {
       "You are a senior browser-game engineer. You compile a confirmed game design into a small, safe, deterministic engine module body.",
       CONTRACT_TEXT,
       "REFINEMENT: when `baseSource` is present, revise that compiled engine. Return the FULL revised function body (all required functions), keep the design and the contract, and change only what `instruction`, `changes` and `notes` describe. `baseSource` is a compiled module: do not copy its manifest/config or export lines into your output.",
-      "HISTORY: `previousRevisions` lists the earlier refinement asks for this game, oldest first, and `specChanges` lists what changed in the design since the parent build. Do not undo an earlier ask unless the newest one contradicts it; the newest instruction wins.",
+      "HISTORY: `previousRevisions` lists the earlier refinement asks for this game, oldest first, and `specChanges` lists what changed in the design since the parent build. `reviewFindings` on an earlier revision are defects the reviewer found in that build — fix them. Do not undo an earlier ask unless the newest one contradicts it; the newest instruction wins.",
     ].join("\n\n");
     const user = JSON.stringify({
       task: baseSource
@@ -430,11 +434,14 @@ function mount(doc, win, labels) {
    * the engine back to the repair loop with concrete issues; a passing review (or one with only
    * warnings) is accepted and shown with the build.
    */
-  function buildReviewPrompt({ spec, brief = null, acceptance = [], source = "", plan = null, understanding = null }) {
+  function buildReviewPrompt({ spec, brief = null, acceptance = [], source = "", plan = null, understanding = null, manifest = null, config = null }) {
     const system = [
       "You review a generated browser-game engine against its confirmed design brief before it is accepted.",
       'Answer JSON only: {"pass": true|false, "findings": [{"severity": "block"|"warn", "acceptanceId": "<id or empty>", "issue": "<what is wrong>", "fix": "<one concrete change>"}]}',
-      "Set pass:false only when an acceptance criterion is broken or the game is not playable as designed. Cosmetic wishes are pass:true with severity warn. Be concrete and brief; an empty findings list is a valid pass.",
+      "Severity: mark a finding `block` whenever the game violates the brief — a broken acceptance criterion, a confirmed assumption, a remark, a stated convention, or anything the user said verbatim — or when the game is not playable as designed (a missing input, an unplayable board such as an empty puzzle, a wrong digit with no feedback, a frozen clock, a dead restart). Reserve `warn` for pure polish the brief does not ask for.",
+      "Set pass:false whenever there is at least one `block` finding. A `pass:false` review with `block` findings is sent back to the writer; a build with blocking findings is never accepted as tested.",
+      "Check the source against the brief item by item: layout, controls, rendering, difficulty, win, lose, bounds and scoring. For cell games, place(state, value), erase(state) and withDifficulty(state, level) must exist and mount must call them; a missing verb is a block finding.",
+      "`manifest` and `config` are the server-generated constants the engine reads — do not report `config.*` or `manifest.*` as undefined when they appear in the input. Be concrete and brief; an empty findings list is a valid pass.",
     ].join("\n");
     const user = JSON.stringify({
       spec,
@@ -442,6 +449,8 @@ function mount(doc, win, labels) {
       acceptance: Array.isArray(acceptance) ? acceptance.slice(0, 20) : [],
       plan: plan && typeof plan === "object" ? plan : null,
       understanding: understanding && typeof understanding === "object" ? understanding : null,
+      manifest: manifest && typeof manifest === "object" ? manifest : null,
+      config: config && typeof config === "object" ? config : null,
       source: String(source || "").slice(0, 30000),
     });
     return { system, user };
@@ -482,14 +491,26 @@ function mount(doc, win, labels) {
     return { ok: true, body: value };
   }
 
+  /** Whether the engine body declares `name` as a function or a const/let/var. */
+  function declaresVerb(body, name) {
+    const text = String(body || "");
+    const asFunction = new RegExp(`function\\s+${name}\\s*\\(`).test(text);
+    const asBinding = new RegExp(`(?:const|let|var)\\s+${name}\\s*=`).test(text);
+    return asFunction || asBinding;
+  }
+
   /** Wrap the model's body with the trusted manifest/config and the contract exports. */
   function wrapEngineSource({ manifest, config, body }) {
+    // D59: a cell game's verbs are declared in the body only; without this the wrapper exported the
+    // base eight and `replayCompiled`'s `typeof engine.place === "function"` check was never true.
+    const cellExports = CELL_VERBS.filter((name) => declaresVerb(body, name));
+    const names = [...REQUIRED_EXPORTS, ...cellExports];
     return [
       `// Compiled by Fyelan (${CONTRACT_VERSION}) — manifest/config are generated from the design.`,
       `export const manifest = ${JSON.stringify(manifest, null, 2)};`,
       `export const config = ${JSON.stringify(config, null, 2)};`,
       String(body || "").trim(),
-      `export { ${REQUIRED_EXPORTS.join(", ")} };`,
+      `export { ${names.join(", ")} };`,
       "",
     ].join("\n");
   }
@@ -513,10 +534,13 @@ function mount(doc, win, labels) {
     state = engine.tap(state, 0, 0);
     state = engine.tap(state, 1, 0);
     state = engine.tap(state, 0, 1);
-    // Cell games (D59): when the engine defines place/erase/withDifficulty, the replay exercises
+    let cellVerbs = false;
+    // Cell games (D59): when the engine exports place/erase/withDifficulty, the replay exercises
     // them too, so a Sudoku's core move is tested instead of living untested inside mount. Engines
-    // without those verbs replay exactly as before.
+    // without those verbs replay exactly as before. The flag travels to the sandbox report so a
+    // missing export is visible instead of silent.
     if (typeof engine.place === "function") {
+      cellVerbs = true;
       state = engine.place(state, 1);
       if (typeof engine.erase === "function") state = engine.erase(state);
       if (typeof engine.withDifficulty === "function") state = engine.withDifficulty(state, "medium");
@@ -524,11 +548,12 @@ function mount(doc, win, labels) {
       state = engine.place(state, 2);
     }
     for (let index = 0; index < 100; index += 1) state = engine.step(state, 0.05, rng);
-    return { state, frames: 103 };
+    return { state, frames: 103, cellVerbs };
   }
 
   return {
     CONTRACT_VERSION,
+    CELL_VERBS,
     REQUIRED_EXPORTS,
     CONTRACT_TEXT,
     REFERENCE_ENGINE,

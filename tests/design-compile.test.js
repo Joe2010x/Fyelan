@@ -74,6 +74,8 @@ async function localValidate({ source, manifest }) {
       hash: await buildModule.sha256(JSON.stringify(played.state)),
       summary: mod.summary(played.state),
       frames: played.frames,
+      mount: smoke.stats,
+      cellVerbs: played.cellVerbs === true,
       state: played.state,
     };
   } finally {
@@ -111,6 +113,8 @@ test("compile: the model's engine body is wrapped, validated, stored and returne
   assert.equal(body.report.replay.script, "compiled-v1");
   assert.equal(typeof body.report.replay.hash, "string");
   assert.equal(body.report.compile.attempts.length, 1);
+  assert.ok(body.report.mount && body.report.mount.stopped === true, "the mount-smoke stats reach the report");
+  assert.equal(typeof body.report.cellVerbs, "boolean", "the report says whether the cell verbs ran in the replay");
   assert.equal(env.DB.rows.length, 1, "the build is stored");
   assert.equal(env.DB.rows[0].args[0], body.buildId);
   assert.equal(env.DB.rows[0].args[9], "tested");
@@ -554,6 +558,59 @@ test("compile: the build loop plans, writes, self-reviews and repairs a failing 
   assert.equal(body.trace.review.pass, true);
 });
 
+test("compile: a block finding repairs even when the review says pass:true, and the review sees config (D60)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const seenReviews = [];
+  let reviews = 0;
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    reviewEngine: async (ctx) => {
+      reviews += 1;
+      seenReviews.push(ctx);
+      if (reviews === 1) {
+        // The real D60 failure: the model named the user's requirement but marked it `warn` and
+        // still answered pass:true, so the old gate accepted the build with the defect.
+        return JSON.stringify({
+          pass: true,
+          findings: [{ severity: "block", acceptanceId: "", issue: "the digit pad is permanently visible", fix: "show a popover under the selected cell" }],
+        });
+      }
+      return JSON.stringify({ pass: true, findings: [] });
+    },
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(reviews, 2, "the block finding sent the engine back even with pass:true");
+  assert.ok(seenReviews[0].config && seenReviews[0].config.look, "the review receives the server-generated config");
+  assert.ok(seenReviews[0].manifest && seenReviews[0].manifest.mechanic, "the review receives the manifest");
+  assert.equal(body.report.compile.review.pass, true);
+});
+
+test("compile: a blocking review on the last attempt fails the build and stores nothing (D60)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  let reviews = 0;
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    reviewEngine: async () => {
+      reviews += 1;
+      return JSON.stringify({
+        pass: false,
+        findings: [{ severity: "block", acceptanceId: "bounds", issue: "the clock never ends the match", fix: "read config.maxSeconds" }],
+      });
+    },
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422, JSON.stringify(body));
+  assert.equal(body.error, "compile_failed");
+  assert.equal(reviews, 3, "all three attempts ran");
+  assert.ok(body.errors.some((line) => /self-review \(bounds\): the clock never ends the match/.test(line)));
+  assert.equal(env.DB.rows.length, 0, "a known-failing build is never stored as tested");
+});
+
 test("compile: EVROC_CODEGEN_LOOP=off keeps the original restate → write → validate loop (D60)", async () => {
   const { handleDesignCompile } = await compileModule;
   let planned = 0;
@@ -608,6 +665,7 @@ test("compile: the build keeps the prompt, the model's thinking and the restatem
   assert.equal(body.trace.attempts[0].raw, contract.REFERENCE_ENGINE);
   assert.equal(body.trace.restatement.goal, "Tap a 3×3 board to score before the clock runs out.");
   assert.equal(body.trace.restateThinking, "Read the brief and the acceptance list.");
+  assert.match(body.trace.restateRaw, /"understood":true/, "the raw restatement answer is kept for diagnosis");
 
   const stored = env.DB.rows[0].args;
   assert.match(stored[12], /ENGINE CONTRACT/, "prompt_system is stored");

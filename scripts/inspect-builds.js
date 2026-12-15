@@ -30,18 +30,24 @@ function analyze(source) {
   const text = typeof source === "string" ? source : "";
   const lines = text.split("\n").length;
   const usesFrameLoop = /requestAnimationFrame/.test(text);
-  // The old reference shape cleared the surface inside a render() called from the frame loop.
-  const clearsContent = /textContent\s*=\s*["']{2}/.test(text) || /replaceChildren\s*\(/.test(text);
+  // The old reference shape cleared the surface inside a render() called from the frame loop. A
+  // one-time `surface.textContent = ""` in mount() is fine — the first version of this analysis
+  // flagged every engine that built its DOM once in mount (measured on the D59 engines).
+  const clearsInFrame = /function\s+(?:render|paint|draw|loop|frame|tick)[^{]*\{[\s\S]{0,1200}?(?:textContent\s*=\s*["']{2}|replaceChildren\s*\()/.test(text);
   const createsInRender = /function\s+(?:render|paint|draw|loop)[^{]*\{[\s\S]{0,800}?createElement\s*\(/.test(text);
+  const clearsContent = /textContent\s*=\s*["']{2}/.test(text) || /replaceChildren\s*\(/.test(text);
+  const exported = (text.match(/export\s*\{([^}]*)\}/) || [])[1] || "";
+  const exportedNames = exported.split(",").map((name) => name.trim()).filter(Boolean);
   return {
     lines,
     usesFrameLoop,
     clearsContent,
     createsInRender,
-    suggestsPerFrameRebuild: usesFrameLoop && (clearsContent || createsInRender),
+    suggestsPerFrameRebuild: usesFrameLoop && (clearsInFrame || createsInRender),
     hasPlace: /function\s+place\s*\(/.test(text),
     hasErase: /function\s+erase\s*\(/.test(text),
     hasWithDifficulty: /function\s+withDifficulty\s*\(/.test(text),
+    exportsCellVerbs: ["place", "erase", "withDifficulty"].every((name) => exportedNames.includes(name)),
     usesLook: /config\.look/.test(text),
     usesGroups: /config\.board\.groups/.test(text),
   };

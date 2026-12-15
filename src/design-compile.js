@@ -73,6 +73,8 @@ async function validateInSandbox(env, { source, manifest, config }) {
         hash: result?.hash || null,
         summary: result?.summary || null,
         frames: result?.frames,
+        mount: result?.mount || null,
+        cellVerbs: result?.cellVerbs === true,
       };
     } catch (error) {
       return {
@@ -131,6 +133,8 @@ async function validateInSandbox(env, { source, manifest, config }) {
     hash: result.hash || null,
     summary: result.summary || null,
     frames: result.frames,
+    mount: result.mount || null,
+    cellVerbs: result.cellVerbs === true,
   };
 }
 
@@ -232,13 +236,23 @@ function revisionsFromChain(chain) {
     .reverse()
     .map((entry) => {
       const compile = entry.report && entry.report.compile ? entry.report.compile : {};
-      return {
+      const review = compile.review && Array.isArray(compile.review.findings) ? compile.review.findings : [];
+      const revision = {
         instruction: typeof compile.instruction === "string" ? compile.instruction.slice(0, 500) : "",
         notes: Array.isArray(compile.notes) ? compile.notes.slice(0, 10) : [],
         changes: Array.isArray(compile.changes) ? compile.changes.slice(0, 20) : [],
       };
+      // D60: the parent build's self-review findings travel too, so a regenerate/refine does not
+      // re-introduce the defect the reviewer already named (warnings included).
+      const findings = review
+        .map((finding) => `${finding.severity || "warn"}: ${finding.issue || ""}${finding.fix ? ` — fix: ${finding.fix}` : ""}`.slice(0, 300))
+        .filter((line) => line.trim() !== "")
+        .slice(0, 6);
+      if (findings.length > 0) revision.reviewFindings = findings;
+      return revision;
     })
-    .filter((entry) => entry.instruction !== "" || entry.changes.length > 0 || entry.notes.length > 0);
+    .filter((entry) => entry.instruction !== "" || entry.changes.length > 0 || entry.notes.length > 0
+      || (Array.isArray(entry.reviewFindings) && entry.reviewFindings.length > 0));
 }
 
 /** The spec diff between the parent build and this design, so a refinement is told what changed. */
@@ -274,35 +288,66 @@ async function restateOnce(env, { spec, briefText, acceptance, conversation, pre
   const prompt = contract.buildRestatePrompt({
     spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
   });
-  let text = "";
-  let reasoning = null;
-  try {
+  // One JSON verdict, retried once when the answer was cut off by the token budget. Before this,
+  // `complete` returned truncated text with a non-empty `content`, so the parse failure was stored
+  // as "unreadable restatement" every time (no understanding reached the codegen call).
+  const ask = async (maxTokens) => {
     if (typeof env.restateEngine === "function") {
       const result = await env.restateEngine({
         ...prompt, spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
       });
-      text = typeof result === "string" ? result : (result?.text ?? "");
-      reasoning = typeof result?.reasoning === "string" ? result.reasoning : null;
-    } else {
-      const result = await complete(env, {
-        ...prompt,
-        temperature: 0,
-        maxTokens: 700,
-        timeoutMs: SANDBOX_TIMEOUT_MS,
-        // The restatement is a short JSON verdict — thinking off keeps it inside its time box.
-        thinking: false,
-      });
-      text = result.text;
-      reasoning = result.reasoning || null;
+      return {
+        text: typeof result === "string" ? result : (result?.text ?? ""),
+        reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
+        finishReason: null,
+      };
     }
+    return complete(env, {
+      ...prompt,
+      temperature: 0,
+      maxTokens,
+      timeoutMs: SANDBOX_TIMEOUT_MS,
+      // The restatement is a short JSON verdict — thinking off keeps it inside its time box.
+      thinking: false,
+    });
+  };
+  let text = "";
+  let reasoning = null;
+  let finishReason = null;
+  try {
+    const first = await ask(1200);
+    text = first.text || "";
+    reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
+    finishReason = first.finishReason || null;
   } catch (error) {
     return { status: "skipped", reason: String((error && error.message) || error) };
   }
-  const restatement = contract.parseRestatement(text);
-  if (!restatement) return { status: "skipped", reason: "unreadable restatement" };
+  let restatement = contract.parseRestatement(text);
+  if (!restatement) {
+    // Retry once with more room: a cut-off JSON answer is the common failure; junk gets one chance
+    // to answer again too, and the raw text of the last answer still travels with the trace.
+    try {
+      const retry = await ask(2400);
+      if (retry.text) {
+        text = retry.text;
+        finishReason = retry.finishReason || null;
+        restatement = contract.parseRestatement(text);
+      }
+    } catch {
+      // keep the first answer as the raw trace
+    }
+  }
+  if (!restatement) {
+    return {
+      status: "skipped",
+      reason: finishReason === "length" ? "restatement truncated" : "unreadable restatement",
+      raw: text,
+      reasoning,
+    };
+  }
   const verdict = contract.checkRestatement(restatement, acceptance);
-  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning };
-  return { status: "ok", restatement, reasoning };
+  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning, raw: text };
+  return { status: "ok", restatement, reasoning, raw: text };
 }
 
 /** The plan call (D60): a short JSON implementation plan before the engine is written. */
@@ -310,61 +355,99 @@ async function planOnce(env, { spec, briefText, acceptance, understanding, conve
   const prompt = contract.buildPlanPrompt({
     spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
   });
-  let text = "";
-  let reasoning = null;
-  try {
+  const ask = async (maxTokens) => {
     if (typeof env.planEngine === "function") {
       const result = await env.planEngine({
         ...prompt, spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
       });
-      text = typeof result === "string" ? result : (result?.text ?? "");
-      reasoning = typeof result?.reasoning === "string" ? result.reasoning : null;
-    } else {
-      const result = await complete(env, {
-        ...prompt,
-        temperature: 0.2,
-        maxTokens: 900,
-        timeoutMs: SANDBOX_TIMEOUT_MS * 3,
-        // A short structured plan: thinking off keeps it inside its time box.
-        thinking: false,
-      });
-      text = result.text;
+      return {
+        text: typeof result === "string" ? result : (result?.text ?? ""),
+        reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
+        finishReason: null,
+      };
     }
+    return complete(env, {
+      ...prompt,
+      temperature: 0.2,
+      maxTokens,
+      timeoutMs: SANDBOX_TIMEOUT_MS * 3,
+      // A short structured plan: thinking off keeps it inside its time box.
+      thinking: false,
+    });
+  };
+  let text = "";
+  let reasoning = null;
+  let finishReason = null;
+  try {
+    const first = await ask(1200);
+    text = first.text || "";
+    reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
+    finishReason = first.finishReason || null;
   } catch {
-    return { plan: null, reasoning: null };
+    return { plan: null, reasoning: null, raw: "" };
+  }
+  let plan = contract.parsePlan(text);
+  if (!plan) {
+    try {
+      const retry = await ask(2400);
+      if (retry.text) {
+        text = retry.text;
+        if (typeof retry.reasoning === "string") reasoning = retry.reasoning;
+        finishReason = retry.finishReason || null;
+        plan = contract.parsePlan(text);
+      }
+    } catch {
+      // keep the first answer as the raw trace
+    }
   }
   return {
-    plan: contract.parsePlan(text),
+    plan,
     reasoning: reasoning ? reasoning.slice(0, MAX_TRACE_THINKING) : null,
+    raw: text.slice(0, MAX_TRACE_RAW),
   };
 }
 
 /** The review call (D60): check the engine against the brief before accepting it. */
-async function reviewOnce(env, { spec, briefText, acceptance, source, plan, understanding }) {
-  const prompt = contract.buildReviewPrompt({
-    spec, brief: briefText, acceptance, source, plan, understanding,
-  });
-  let text = "";
-  try {
+async function reviewOnce(env, { spec, briefText, acceptance, source, plan, understanding, manifest = null, config = null }) {
+  const ask = async (maxTokens) => {
+    const prompt = contract.buildReviewPrompt({
+      spec, brief: briefText, acceptance, source, plan, understanding, manifest, config,
+    });
     if (typeof env.reviewEngine === "function") {
       const result = await env.reviewEngine({
-        ...prompt, spec, brief: briefText, acceptance, source, plan, understanding,
+        ...prompt, spec, brief: briefText, acceptance, source, plan, understanding, manifest, config,
       });
-      text = typeof result === "string" ? result : (result?.text ?? "");
-    } else {
-      const result = await complete(env, {
-        ...prompt,
-        temperature: 0,
-        maxTokens: 800,
-        timeoutMs: SANDBOX_TIMEOUT_MS * 3,
-        thinking: false,
-      });
-      text = result.text;
+      return typeof result === "string" ? result : (result?.text ?? "");
     }
+    const result = await complete(env, {
+      ...prompt,
+      temperature: 0,
+      maxTokens,
+      timeoutMs: SANDBOX_TIMEOUT_MS * 3,
+      thinking: false,
+    });
+    return result.text;
+  };
+  let text = "";
+  try {
+    text = await ask(1000);
   } catch {
-    return { review: null };
+    return { review: null, raw: null };
   }
-  return { review: contract.parseReview(text) };
+  let review = contract.parseReview(text);
+  if (!review) {
+    // A truncated JSON review is unparseable too; retry once with more room before giving up.
+    try {
+      const retry = await ask(2000);
+      if (retry) {
+        text = retry;
+        review = contract.parseReview(text);
+      }
+    } catch {
+      // keep the first answer as the raw trace
+    }
+  }
+  return { review, raw: text.slice(0, MAX_TRACE_RAW) };
 }
 
 /** The build's change list: bounded strings (e.g. "cell.px 44→36"), never free-form objects. */
@@ -542,6 +625,7 @@ async function compileDesign(env, userId, body, emit) {
         missing: restated.verdict.missing,
         restatement: restated.restatement,
         restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
+        restateRaw: typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null,
       },
     };
   }
@@ -559,6 +643,8 @@ async function compileDesign(env, userId, body, emit) {
   const restateThinking = typeof restated.reasoning === "string"
     ? restated.reasoning.slice(0, MAX_TRACE_THINKING)
     : null;
+  // D57: the raw answer is kept so an "unreadable restatement" can be diagnosed instead of guessed.
+  const restateRaw = typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null;
 
   // The build loop (D59/D60): plan → write → validate → review → repair. `EVROC_CODEGEN_LOOP=off`
   // skips the plan and review calls, leaving the original restate → write → validate loop.
@@ -566,6 +652,7 @@ async function compileDesign(env, userId, body, emit) {
   const loopEnabled = String(env.EVROC_CODEGEN_LOOP || "").toLowerCase() !== "off";
   let plan = null;
   let planThinking = null;
+  let planRaw = null;
   if (loopEnabled) {
     send({ stage: "planning" });
     const planned = await planOnce(env, {
@@ -573,6 +660,7 @@ async function compileDesign(env, userId, body, emit) {
     });
     plan = planned.plan;
     planThinking = planned.reasoning || null;
+    planRaw = typeof planned.raw === "string" && planned.raw !== "" ? planned.raw.slice(0, MAX_TRACE_RAW) : null;
     if (plan) send({ stage: "planned", layout: plan.layout });
   }
 
@@ -581,6 +669,7 @@ async function compileDesign(env, userId, body, emit) {
   const attempts = [];
   const traceAttempts = [];
   let lastReview = null;
+  let lastReviewRaw = null;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     send({ stage: "codegen", attempt });
@@ -653,27 +742,41 @@ async function compileDesign(env, userId, body, emit) {
     }
 
     // The self-review (D60): before a validated engine is accepted, it is checked against the brief.
-    // A `pass:false` review with block findings goes back to the repair loop with concrete issues;
-    // a passing review (or only warnings) is accepted and kept with the build.
+    // Any `block` finding goes back to the repair loop even when the model marked its own review
+    // `pass:true`; a `pass:false` review is a failure even without a block finding. A failing review
+    // on the last attempt is a failed build — it is never stored as `tested` (the old code accepted
+    // it there and wrote a known-failing build into the library).
     let review = null;
     if (loopEnabled) {
       send({ stage: "reviewing", attempt });
       const reviewed = await reviewOnce(env, {
-        spec, briefText, acceptance, source: extracted.body, plan, understanding,
+        spec, briefText, acceptance, source: extracted.body, plan, understanding, manifest, config,
       });
       review = reviewed.review;
       lastReview = review;
+      if (typeof reviewed.raw === "string" && reviewed.raw !== "") {
+        lastReviewRaw = reviewed.raw.slice(0, MAX_TRACE_RAW);
+      }
       if (review) {
         send({ stage: "reviewed", pass: review.pass, findings: review.findings.length });
         const block = review.findings.filter((finding) => finding.severity === "block");
-        if (review.pass === false && block.length > 0 && attempt < MAX_ATTEMPTS) {
-          traceAttempts[traceAttempts.length - 1].review = review;
-          errors = block.slice(0, 4).map((finding) => (
+        if (review.pass === false || block.length > 0) {
+          const chosen = (block.length > 0 ? block : review.findings).slice(0, 4);
+          const findings = chosen.map((finding) => (
             `self-review${finding.acceptanceId ? ` (${finding.acceptanceId})` : ""}: ${finding.issue}${finding.fix ? ` — fix: ${finding.fix}` : ""}`
           ));
-          previous = extracted.body;
-          send({ stage: "repair", attempt: attempt + 1, errors });
-          continue;
+          if (findings.length === 0) {
+            findings.push("self-review: the reviewer marked the engine as failing without a concrete finding");
+          }
+          traceAttempts[traceAttempts.length - 1].review = review;
+          if (attempt < MAX_ATTEMPTS) {
+            errors = findings;
+            previous = extracted.body;
+            send({ stage: "repair", attempt: attempt + 1, errors });
+            continue;
+          }
+          errors = findings;
+          break;
         }
       }
     }
@@ -691,10 +794,14 @@ async function compileDesign(env, userId, body, emit) {
       contractVersion: contract.CONTRACT_VERSION,
       restatement: restatementRecord,
       restateThinking,
+      // D57: the raw JSON answers, so a parse failure is diagnosable from the stored build.
+      restateRaw,
       // D60: the builder's plan and self-review travel with the build too.
       plan,
       planThinking,
+      planRaw,
       review,
+      reviewRaw: lastReviewRaw,
       // D57: everything the refinement prompt needs from this build, and everything a later
       // "why is this game bad?" question needs to read back.
       instruction,
@@ -716,6 +823,10 @@ async function compileDesign(env, userId, body, emit) {
         frames: Number.isInteger(validation.frames) ? validation.frames : 103,
         hash: validation.hash,
       },
+      // D59: the sandbox's mount-smoke stats and whether the cell verbs ran in the replay. Both
+      // used to be dropped here, so a build report could not show what the sandbox actually saw.
+      mount: validation.mount || null,
+      cellVerbs: validation.cellVerbs === true,
       compile: {
         contractVersion: contract.CONTRACT_VERSION,
         model: compiled.model,
@@ -789,7 +900,9 @@ async function compileDesign(env, userId, body, emit) {
       attempts,
       errors: errors.slice(0, 8),
       trace: {
-        restatement: restatementRecord, restateThinking, plan, planThinking, review: lastReview,
+        restatement: restatementRecord, restateThinking, restateRaw,
+        plan, planThinking, planRaw,
+        review: lastReview, reviewRaw: lastReviewRaw,
         changes, specChanges, previousRevisions, attempts: traceAttempts,
       },
     },

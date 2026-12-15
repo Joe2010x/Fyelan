@@ -87,6 +87,7 @@ if (request.mode === "validate") {
       summary,
       frames: played ? played.frames : 0,
       mechanic: "compiled",
+      cellVerbs: played ? played.cellVerbs === true : false,
       mount: smoke ? smoke.stats : null,
     }));
   } catch (error) {

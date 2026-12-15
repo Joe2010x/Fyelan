@@ -971,6 +971,10 @@ test("'a bit smaller' from the user is a numeric brief.base change, and the next
   const sent = JSON.parse(compileCalls[1].init.body);
   assert.equal(sent.spec.brief.base.cell.px, 31);
   assert.equal(sent.spec.brief.base.surface.maxWidthPx, 324);
+  // D57: regenerating a project that already has a build refines that build (source + parent), so
+  // the compiler does not re-sample the same prompt and repeat the same defects.
+  assert.equal(sent.base.source, COMPILED_SOURCE, "the previous build's source travels to the compiler");
+  assert.equal(sent.base.buildId, "c".repeat(64), "the parent build is recorded");
 });
 
 test("the conversation transcript is saved with the draft and restored on reload (D55)", async () => {

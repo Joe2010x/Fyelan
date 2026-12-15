@@ -62,3 +62,51 @@ source analysis still runs.
 - The sandbox image must include `promptplay/mountsmoke.js` (the Dockerfile already copies the whole
   `promptplay/` directory to `./contract`, so a rebuild picks it up; the VM image redeploy is the
   remaining gate, as for any contract change).
+
+## Second pass: why the *regenerated* Sudoku was still unplayable (measured, D59/D60 follow-up)
+
+The first pass fixed the DOM rebuild, but three regenerated builds (`0ad8ac61`, `724a6da1`,
+`0734d592` — all `status: tested`, `report.ok: true`) still failed the user's requests. What the
+stored spec, source and trace showed:
+
+| # | Finding | Evidence |
+| --- | --- | --- |
+| 1 | **The user's requests were only `warn`s in the self-review.** The brief's `acceptance` list is derived from `rules/game/limits` only; the remarks ("keypad floats under the clicked cell, not for a given cell; difficulty at the top") and the verbatim quotes live beside it. The review prompt said `pass:false` only for a broken acceptance criterion, so the model named the defect correctly and answered `pass:true` with `severity: "warn"` — and `src/design-compile.js` only repaired on `pass === false && block.length > 0`. | `0ad8ac61` trace: `review: {pass:true, findings:[{severity:"warn", issue:"Difficulty masks are deterministic patterns…"},{severity:"warn", issue:"Digit pad is always visible instead of floating…"}]}` |
+| 2 | **A failing review on the last attempt was stored as tested.** The repair condition had `attempt < MAX_ATTEMPTS`; on attempt 3 the loop fell through and saved the build with `review.pass === false` and a `block` finding. | `0734d592` report: `ok:true`, `compile.review.pass:false`, block "game does not enforce the 900-second match limit". |
+| 3 | **The cell verbs were never exported, so the replay branch was dead.** `REQUIRED_EXPORTS` has the base eight; `wrapEngineSource` exported only those, while `extractEngineBody` rejects `export` in the body. `typeof engine.place === "function"` was therefore always false in `replayCompiled` and in `sandbox/runner.mjs`'s Sudoku branch. | `0ad8ac61` source ends `export { createState, start, tap, step, isFinished, score, summary, mount };` though the body defines `place/erase/withDifficulty`; importing it raised `mod.withDifficulty is not a function`. |
+| 4 | **The plan and restatement never parsed.** Every build had `restatement: {skipped, reason:"unreadable restatement"}` and `plan: null` with no raw text to inspect. `complete()` returned truncated content (non-empty, `finishReason: "length"`) without retrying, and the restate/plan calls asked for only 700/900 tokens; `planOnce` also never recorded reasoning on the `complete()` path. | trace on all three builds; `src/design-llm.js` `complete` returns `first.content` before the `length` retry. |
+
+| 5 | **The build notes and the persisted conventions taught the opposite.** `promptplay/recipes.js` said "Below the grid: a 1–9 pad… difficulty row" and "fixed canonical solution… deterministic"; the spec's stored `brief.conventions` also said the pad sits below the grid, while the new request was only in remarks/quotes. Regenerating sent no `base` (`parentBuildId: null`, `instruction: ""`), so the same prompt produced the same defects. | `spec.brief.conventions[2]`, `report.compile` on all three builds, `scripts/promptplay-design.js` confirm path. |
+| 6 | **The engine itself:** `getMask(level)` is `i % divisor < threshold` (easy = every even cell, medium = every third, **hard has 0 givens**, identical every restart); the pad is static; `style.borderTop = "2px"` is invalid CSS and the box-edge test used `i % 9`, not `group.rows/cols`; a duplicate ends the game with no message and a stopped loop; `restart()`/difficulty after game over never reschedule the frame loop. | `/tmp` analysis of `0ad8ac61` (`hard givens=0`), source lines 98–131, 231–276, 303–311, 319–360. |
+| 7 | **Diagnostics gaps:** `validateInSandbox` dropped the sandbox's `mount` stats; the review read only the extracted body (no `manifest`/`config`), so it reported `config.maxSeconds` as undefined on a config that sets it; `inspect-builds`' `clearsContent` flagged the one-time `surface.textContent = ""` in `mount()` as a per-frame rebuild. | `src/design-compile.js` `validateInSandbox`/`reviewOnce`, `scripts/inspect-builds.js` `analyze`. |
+
+What changed in the follow-up:
+
+- `wrapEngineSource` appends `place/erase/withDifficulty` to the export list when the body declares
+  them; `replayCompiled` returns `cellVerbs` and the sandbox validates with it; `inspect-builds`
+  reports `exportsCellVerbs`.
+- `reviewOnce` receives `manifest` and `config`; the review prompt marks any violation of the brief
+  (acceptance, confirmed assumptions, remarks, conventions, verbatim quotes) as `block`, and
+  `pass:false` whenever a `block` exists. `compileDesign` repairs on **any** `block` finding (even
+  with `pass:true`) and **returns 422 without storing** when the last attempt still has a blocking
+  review.
+- `restateOnce`/`planOnce` keep the raw answer in the trace (`restateRaw`/`planRaw`), use 1200 tokens
+  and retry once at 2400 when the answer was truncated (`finishReason: "length"`); `planOnce` records
+  its reasoning. `reviewRaw` is stored too.
+- `validateInSandbox` propagates `mount`/`cellVerbs` into `report.mount`/`report.cellVerbs`.
+- `scripts/promptplay-design.js`: confirming a design that already has a build sends that build as
+  `base` (a refinement, with `parentBuildId`), and the parent build's review findings travel to the
+  next codegen call via `previousRevisions[].reviewFindings`.
+- `promptplay/recipes.js` and `promptplay/knowledge.js` now describe the requested Sudoku behaviour
+  (top difficulty selector, hidden popover pad under the selected non-given cell, seeded random
+  scattered givens with a unique solution, no empty hard board, complete CSS borders from
+  `group.rows/cols`, explicit win/lose message, restart/difficulty keep the loop alive).
+- Guards: `tests/design-compile.test.js` (block finding repairs with pass:true; last-attempt blocking
+  review is 422 and stores nothing; review receives config; mount stats in the report; raw restatement
+  stored), `tests/promptplay-recipes.test.js` (wrapper exports cell verbs; notes reject the old
+  guidance), `tests/sandbox.test.js` (the replay really exercises the exported cell verbs),
+  `tests/promptplay-design-page.test.js` (regenerate sends the previous build as `base`).
+
+Still open: a live regeneration on the same Sudoku spec to confirm the model produces a good puzzle
+with the corrected prompts, and the sandbox image redeploy for `mountsmoke.js` / `cellVerbs`.
+
