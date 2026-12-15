@@ -111,11 +111,43 @@ async function requestCompletion(
   }
   const result = await response.json();
   const choice = result?.choices?.[0] || {};
-  const content = choice?.message?.content;
+  const message = choice?.message || {};
+  const content = message.content;
+  // The reasoning trace (D58): vLLM exposes `reasoning_content`, some OpenAI-compatible gateways
+  // use `reasoning` (a string or an array of parts). Kept bounded — it is shown to the user and
+  // stored with the build, not fed back into a prompt.
+  const rawReasoning = message.reasoning_content ?? message.reasoning ?? null;
+  let reasoning = null;
+  if (typeof rawReasoning === "string" && rawReasoning.trim() !== "") reasoning = rawReasoning.slice(0, 16000);
+  else if (Array.isArray(rawReasoning)) {
+    const joined = rawReasoning
+      .map((part) => (typeof part === "string" ? part : part && typeof part.text === "string" ? part.text : ""))
+      .join("")
+      .trim();
+    if (joined) reasoning = joined.slice(0, 16000);
+  }
   return {
     content: typeof content === "string" && content.length > 0 ? content : null,
     finishReason: choice?.finish_reason || null,
+    reasoning,
   };
+}
+
+/**
+ * Whether to ask the gateway to disable thinking for this call (D32, D58).
+ *
+ * `EVROC_LLM_THINKING` is the global switch (`on` / `off`). When it is unset, the design chat keeps
+ * thinking off (a turn must answer inside its 20 s timeout) while **code generation thinks by
+ * default** — it is the hardest call, and its reasoning is shown to the user and stored with the
+ * build. `EVROC_CODEGEN_THINKING=off` turns it back off for the code model alone.
+ */
+function disableThinkingFor(env, codegen) {
+  const setting = String(env.EVROC_LLM_THINKING || "").toLowerCase();
+  if (["on", "true", "1"].includes(setting)) return false;
+  if (["off", "false", "0"].includes(setting)) return true;
+  if (!codegen) return true;
+  const codegenSetting = String(env.EVROC_CODEGEN_THINKING || "").toLowerCase();
+  return ["off", "false", "0"].includes(codegenSetting);
 }
 
 /**
@@ -124,8 +156,7 @@ async function requestCompletion(
  * caller answers 503 and the client degrades to the stub.
  */
 async function callModel(env, { system, user, temperature, maxTokens }) {
-  const setting = String(env.EVROC_LLM_THINKING || "").toLowerCase();
-  const disableThinking = !["on", "true", "1"].includes(setting);
+  const disableThinking = disableThinkingFor(env, false);
 
   const first = await requestCompletion(env, { system, user, temperature, maxTokens }, { disableThinking });
   if (first.content) return first.content;
@@ -154,19 +185,21 @@ export async function complete(env, {
   system,
   user,
   temperature = 0.2,
-  maxTokens = 6000,
+  maxTokens = 8000,
   timeoutMs = 90_000,
   model = env.EVROC_CODEGEN_MODEL || DEFAULT_CODEGEN_MODEL,
+  thinking = true,
 }) {
-  const setting = String(env.EVROC_LLM_THINKING || "").toLowerCase();
-  const disableThinking = !["on", "true", "1"].includes(setting);
+  const disableThinking = disableThinkingFor(env, thinking);
 
   const first = await requestCompletion(
     env,
     { system, user, temperature, maxTokens, timeoutMs, model },
     { disableThinking },
   );
-  if (first.content) return { text: first.content, model, finishReason: first.finishReason };
+  if (first.content) {
+    return { text: first.content, model, finishReason: first.finishReason, reasoning: first.reasoning || null };
+  }
 
   if (first.finishReason === "length") {
     const retry = await requestCompletion(
@@ -174,7 +207,23 @@ export async function complete(env, {
       { system, user, temperature, maxTokens: Math.min(maxTokens * 2, 14_000), timeoutMs, model },
       { disableThinking },
     );
-    if (retry.content) return { text: retry.content, model, finishReason: retry.finishReason };
+    if (retry.content) {
+      return {
+        text: retry.content,
+        model,
+        finishReason: retry.finishReason,
+        reasoning: retry.reasoning || first.reasoning || null,
+      };
+    }
+  }
+
+  // A reasoning model with thinking on can still spend the whole budget before answering. One last
+  // call with thinking off (same budget) keeps a codegen call alive instead of 503-ing the build.
+  if (!disableThinking) {
+    const plain = await requestCompletion(env, { system, user, temperature, maxTokens, timeoutMs, model }, { disableThinking: true });
+    if (plain.content) {
+      return { text: plain.content, model, finishReason: plain.finishReason, reasoning: first.reasoning || null };
+    }
   }
   throw new Error("evroc inference returned no content");
 }

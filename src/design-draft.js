@@ -25,10 +25,11 @@ export const MAX_NOTES = 50;
 export const MAX_NOTE_CHARS = 500;
 export const MAX_SNIPPET_CHARS = 200;
 // The conversation (D55): a bounded transcript, not an archive. User lines are kept verbatim
-// (they are the intent), assistant lines are capped; the whole list is capped by bytes.
-export const MAX_TRANSCRIPT = 60;
-export const MAX_TRANSCRIPT_CHARS = 2000;
-export const MAX_TRANSCRIPT_BYTES = 24000;
+// (they are the intent), assistant lines are capped; the whole list is capped by bytes. The caps
+// keep the *newest* lines (D57): the instruction the user just gave is the one the compiler needs.
+export const MAX_TRANSCRIPT = 120;
+export const MAX_TRANSCRIPT_CHARS = 4000;
+export const MAX_TRANSCRIPT_BYTES = 64000;
 
 export function json(data, status = 200) {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -82,12 +83,17 @@ export function cleanTitle(value) {
  * The conversation, bounded (D55): an array of `{ role: "user"|"spark", text }`. Only those two
  * roles survive, empty lines are dropped, text is capped per entry and the whole list is capped by
  * an approximate byte budget — so a long chat cannot fill the row or the generation prompt.
+ *
+ * The budget keeps the NEWEST lines (D57): walking from the end and reversing back into
+ * chronological order means a long conversation drops its oldest small talk instead of the message
+ * the user just sent (which is exactly what the old first-wins loop did).
  */
 export function cleanTranscript(value) {
   if (!Array.isArray(value)) return [];
-  const out = [];
+  const kept = [];
   let bytes = 0;
-  for (const entry of value) {
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    const entry = value[index];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const role = entry.role === "user" ? "user" : entry.role === "spark" ? "spark" : null;
     if (!role) continue;
@@ -96,10 +102,10 @@ export function cleanTranscript(value) {
     const size = text.length * 2 + 24;
     if (bytes + size > MAX_TRANSCRIPT_BYTES) break;
     bytes += size;
-    out.push({ role, text });
-    if (out.length >= MAX_TRANSCRIPT) break;
+    kept.push({ role, text });
+    if (kept.length >= MAX_TRANSCRIPT) break;
   }
-  return out;
+  return kept.reverse();
 }
 
 /** The mechanic a list can draw an icon for, without loading the whole spec. */

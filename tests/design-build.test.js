@@ -24,7 +24,10 @@ function fakeDb() {
           return this;
         },
         async first() {
-          if (/FROM designs/.test(statement)) return designs.get(this.args[0]) || null;
+          if (/FROM designs/.test(statement)) {
+            const row = designs.get(this.args[0]);
+            return row && row.userId === this.args[1] ? row : null;
+          }
           if (/FROM builds WHERE design_id = \?/.test(statement)) {
             const own = builds.get([...builds.keys()].find((key) => {
               const row = builds.get(key);
@@ -43,6 +46,22 @@ function fakeDb() {
             }
           }
           return { success: true };
+        },
+        // The project's build history (D57) reads a list; the fake answers the one query that asks.
+        async all() {
+          if (/FROM builds WHERE design_id = \?/.test(statement)) {
+            const results = [...builds.values()]
+              .filter((row) => row.designId === this.args[0] && row.userId === this.args[1])
+              .map((row) => ({
+                id: row.id,
+                status: row.status,
+                generatorVersion: row.generatorVersion,
+                createdAt: row.createdAt,
+                testReport: row.testReport,
+              }));
+            return { results };
+          }
+          return { results: [] };
         },
       };
     },
@@ -162,5 +181,66 @@ test("a project's newest build is readable with its source, owner only", async (
 
   const missing = await handleDesignBuild(request(undefined, "GET"), env, urlFor("/api/builds?designId=nope"));
   assert.equal(missing.status, 404);
+});
+
+test("a build's trace — prompt and thinking — is readable by its author only (D57)", async () => {
+  const db = fakeDb();
+  const env = envWith({ db });
+  const created = await bodyJson(await handleDesignBuild(request({ spec: SPEC() }), env, urlFor("/api/builds")));
+  // The deterministic build route has no model; attach a trace the way the compiler stores one.
+  const row = db.builds.get(created.buildId);
+  row.promptSystem = "You are a senior browser-game engineer.";
+  row.promptUser = JSON.stringify({ spec: { name: "x" } });
+  row.trace = JSON.stringify({
+    attempts: [{ attempt: 1, thinking: "I planned the grid.", raw: "code", errors: [] }],
+    restatement: { skipped: true, reason: "model down" },
+  });
+
+  const response = await handleDesignBuild(request(undefined, "GET"), env, urlFor(`/api/builds/${created.buildId}/trace`));
+  assert.equal(response.status, 200);
+  const body = await bodyJson(response);
+  assert.equal(body.promptSystem, "You are a senior browser-game engineer.");
+  assert.match(body.promptUser, /"name":"x"/);
+  assert.equal(body.trace.attempts[0].thinking, "I planned the grid.");
+  assert.equal(body.trace.restatement.skipped, true);
+  assert.equal(body.engineSource, undefined, "the trace read never dumps the source");
+
+  const stranger = envWith({ db, userId: "u-2" });
+  const hidden = await handleDesignBuild(request(undefined, "GET"), stranger, urlFor(`/api/builds/${created.buildId}/trace`));
+  assert.equal(hidden.status, 404, "the trace is private until the build is published");
+
+  const method = await handleDesignBuild(request(undefined, "POST"), env, urlFor(`/api/builds/${created.buildId}/trace`));
+  assert.equal(method.status, 405);
+});
+
+test("a project's build history lists every build with what it was asked to change (D57)", async () => {
+  const db = fakeDb();
+  const env = envWith({ db });
+  const spec = SPEC();
+  const first = await bodyJson(await handleDesignBuild(request({ spec, designId: "d-1" }), env, urlFor("/api/builds")));
+  db.builds.set("second-build", {
+    id: "second-build",
+    userId: "u-1",
+    designId: "d-1",
+    status: "tested",
+    generatorVersion: "v2",
+    createdAt: 2000,
+    testReport: JSON.stringify({
+      compile: { model: "m-2", instruction: "make the cells smaller", changes: ["brief.base.cell.px: 36 → 30"], parentBuildId: first.buildId },
+    }),
+  });
+
+  const response = await handleDesignBuild(request(undefined, "GET"), env, urlFor("/api/builds?designId=d-1&all=1"));
+  assert.equal(response.status, 200);
+  const body = await bodyJson(response);
+  assert.equal(body.builds.length, 2);
+  const second = body.builds.find((entry) => entry.buildId === "second-build");
+  assert.equal(second.instruction, "make the cells smaller");
+  assert.deepEqual(second.changes, ["brief.base.cell.px: 36 → 30"]);
+  assert.equal(second.parentBuildId, first.buildId);
+
+  const stranger = envWith({ db, userId: "u-2" });
+  const hidden = await handleDesignBuild(request(undefined, "GET"), stranger, urlFor("/api/builds?designId=d-1&all=1"));
+  assert.equal(hidden.status, 404, "a project's history is private to its owner");
 });
 

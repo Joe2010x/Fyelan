@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { handleDesignLlm } = require("../src/design-llm.js");
+const { handleDesignLlm, complete } = require("../src/design-llm.js");
 const schema = require("../promptplay/schema.js");
 
 /**
@@ -465,6 +465,57 @@ test("thinking can be re-enabled for a provider that needs it", async () => {
     );
     assert.equal(calls.length, 2);
     for (const call of calls) assert.equal("chat_template_kwargs" in call, false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("code generation thinks by default, reports its reasoning and falls back to thinking off (D58)", async () => {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ finish_reason: "stop", message: { content: "code-1", reasoning_content: "I planned the grid first." } }],
+      }),
+    };
+  };
+  try {
+    const first = await complete(envWith({}), { system: "s", user: "u" });
+    assert.equal(first.text, "code-1");
+    assert.equal(first.reasoning, "I planned the grid first.", "the reasoning trace is returned");
+    assert.equal("chat_template_kwargs" in calls[0], false, "codegen thinking is on by default");
+    assert.equal(calls[0].max_tokens, 8000, "the default codegen budget leaves room for thinking");
+
+    // EVROC_CODEGEN_THINKING=off turns it back off for the code model.
+    await complete({ ...envWith({}), EVROC_CODEGEN_THINKING: "off" }, { system: "s", user: "u" });
+    assert.deepEqual(calls[1].chat_template_kwargs, { enable_thinking: false });
+
+    // The restatement call passes thinking:false even with codegen thinking on.
+    await complete(envWith({}), { system: "s", user: "u", thinking: false });
+    assert.deepEqual(calls[2].chat_template_kwargs, { enable_thinking: false });
+
+    // A thinking model that never answers is given one last call with thinking off.
+    calls.length = 0;
+    global.fetch = async (url, init) => {
+      calls.push(JSON.parse(init.body));
+      if (calls.length < 3) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ choices: [{ finish_reason: "length", message: { content: null, reasoning: "still thinking…" } }] }),
+        };
+      }
+      return evrocReply("code after a quiet retry");
+    };
+    const recovered = await complete(envWith({}), { system: "s", user: "u" });
+    assert.equal(recovered.text, "code after a quiet retry");
+    assert.equal(calls.length, 3);
+    assert.equal("chat_template_kwargs" in calls[0], false);
+    assert.equal("chat_template_kwargs" in calls[1], false);
+    assert.deepEqual(calls[2].chat_template_kwargs, { enable_thinking: false }, "the last try stops thinking");
   } finally {
     global.fetch = originalFetch;
   }

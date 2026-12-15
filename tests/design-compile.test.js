@@ -14,9 +14,12 @@ const compileModule = import("../src/design-compile.js");
 function fakeDb() {
   const rows = [];
   const designs = new Map([["d-1", { id: "d-1", userId: "user-1" }]]);
+  // The refinement chain (D57) reads parent builds by id; tests seed this map.
+  const builds = new Map();
   return {
     rows,
     designs,
+    builds,
     prepare(sql) {
       return {
         sql,
@@ -27,6 +30,10 @@ function fakeDb() {
         },
         async first() {
           if (/FROM designs/.test(String(this.sql))) return designs.get(this.args[0]) || null;
+          if (/FROM builds WHERE id = \?/.test(String(this.sql))) {
+            const row = builds.get(this.args[0]);
+            return row && row.userId === this.args[1] ? row : null;
+          }
           return null;
         },
         async run() {
@@ -439,5 +446,164 @@ test("contract: restatement parsing is tolerant and the verdict checks acceptanc
   );
   assert.ok(bounded.length <= 5);
   assert.ok(bounded.reduce((sum, entry) => sum + entry.text.length, 0) <= 1200);
+});
+
+test("contract: the compiler keeps the newest conversation lines and can diff two specs (D57)", () => {
+  const lines = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "user" : "spark", text: `line-${i}` }));
+  const bounded = contract.boundConversation(lines, 3, 12000);
+  assert.deepEqual(bounded.map((entry) => entry.text), ["line-37", "line-38", "line-39"], "the newest lines survive, in order");
+  const tight = contract.boundConversation(lines, 40, 40);
+  assert.equal(tight[tight.length - 1].text, "line-39", "a tight budget still keeps the last message");
+
+  const before = { rules: { goal: { target: 5 } }, meta: { name: "A" } };
+  const after = { rules: { goal: { target: 8 } }, meta: { name: "A" }, brief: { base: { cell: { px: 30 } } } };
+  const diff = contract.diffSpec(before, after);
+  assert.ok(diff.includes("rules.goal.target: 5 → 8"));
+  assert.ok(diff.includes("brief.base.cell.px: — → 30"));
+  assert.equal(diff.some((line) => line.startsWith("meta.name")), false, "unchanged leaves are not listed");
+});
+
+test("contract: restatement uncertainties are recorded without blocking the build (D58)", () => {
+  const parsed = contract.parseRestatement(JSON.stringify({
+    understood: true,
+    goal: "Tap to score",
+    assumptions: [],
+    acceptanceIds: ["board"],
+    uncertainties: [{ text: "The exact cell colour is a guess", about: "brief.base.colors" }],
+  }));
+  assert.equal(parsed.uncertainties[0].text, "The exact cell colour is a guess");
+  assert.equal(parsed.uncertainties[0].about, "brief.base.colors");
+  const verdict = contract.checkRestatement(parsed, [{ id: "board" }]);
+  assert.equal(verdict.ok, true, "an uncertainty does not stop the build");
+  const prompt = contract.buildRestatePrompt({ spec: schema.sampleDesign(), acceptance: [{ id: "board" }] });
+  assert.match(prompt.system, /uncertainties/);
+});
+
+test("compile: a streamed request reports each stage and ends with the same result (D58)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(new Request("https://fyelan.com/api/design/compile", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+    body: JSON.stringify({ spec: schema.sampleDesign(), stream: true }),
+  }), env);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /ndjson/);
+  const text = await response.text();
+  const events = text.trim().split("\n").map((line) => JSON.parse(line));
+  const stages = events.map((event) => event.stage);
+  assert.equal(stages[0], "started");
+  assert.ok(stages.includes("restating"), `restating: ${stages.join(",")}`);
+  assert.ok(stages.includes("codegen"));
+  assert.ok(stages.includes("validating"));
+  assert.ok(stages.includes("validated"));
+  assert.ok(stages.includes("done"));
+  const result = events[events.length - 1];
+  assert.equal(result.stage, "result");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok, true);
+  assert.match(result.body.engineSource, /Compiled by Fyelan/);
+  assert.equal(env.DB.rows.length, 1, "the streamed compile still stores the build");
+});
+
+test("compile: the build keeps the prompt, the model's thinking and the restatement trace (D57/D58)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const briefModule = require("../promptplay/brief.js");
+  const spec = schema.sampleDesign();
+  const acceptanceIds = briefModule.acceptanceFor(spec).map((entry) => entry.id);
+  const env = envWith({
+    compileEngine: async () => ({
+      text: contract.REFERENCE_ENGINE,
+      model: "code-1",
+      reasoning: "I planned the grid, the clock and the pad before writing.",
+    }),
+    restateEngine: async () => ({
+      text: JSON.stringify({
+        understood: true,
+        goal: "Tap a 3×3 board to score before the clock runs out.",
+        rules: ["tap scores one point"],
+        nonGoals: [],
+        assumptions: [],
+        acceptanceIds,
+      }),
+      reasoning: "Read the brief and the acceptance list.",
+    }),
+    validateEngine: localValidate,
+  });
+
+  const response = await handleDesignCompile(request(spec), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.match(body.trace.promptSystem, /ENGINE CONTRACT/, "the system prompt travels with the build");
+  assert.match(body.trace.promptUser, /"spec"/, "the user prompt too");
+  assert.equal(body.trace.attempts[0].thinking, "I planned the grid, the clock and the pad before writing.");
+  assert.equal(body.trace.attempts[0].raw, contract.REFERENCE_ENGINE);
+  assert.equal(body.trace.restatement.goal, "Tap a 3×3 board to score before the clock runs out.");
+  assert.equal(body.trace.restateThinking, "Read the brief and the acceptance list.");
+
+  const stored = env.DB.rows[0].args;
+  assert.match(stored[12], /ENGINE CONTRACT/, "prompt_system is stored");
+  assert.match(stored[13], /"spec"/, "prompt_user is stored");
+  const trace = JSON.parse(stored[14]);
+  assert.equal(trace.attempts[0].thinking, "I planned the grid, the clock and the pad before writing.");
+  assert.equal(trace.restatement.goal, "Tap a 3×3 board to score before the clock runs out.");
+  assert.equal(trace.instruction, "");
+});
+
+test("compile: a refinement carries the parent chain's earlier asks and the spec diff (D57)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  const spec = schema.sampleDesign();
+  spec.brief.base = { cell: { px: 30 } };
+  const parentSpec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const baseSource = contract.wrapEngineSource({ manifest, config, body: contract.REFERENCE_ENGINE });
+  const env = envWith({
+    compileEngine: async () => contract.REFERENCE_ENGINE,
+    validateEngine: localValidate,
+  });
+  env.DB.builds.set("parent-1", {
+    id: "parent-1",
+    userId: "user-1",
+    spec: JSON.stringify(parentSpec),
+    testReport: JSON.stringify({
+      compile: {
+        instruction: "make the cells a bit smaller",
+        changes: [],
+        parentBuildId: null,
+        restatement: { goal: "tap a board" },
+      },
+    }),
+  });
+  const seen = [];
+  env.compileEngine = async (ctx) => {
+    seen.push(ctx);
+    return contract.REFERENCE_ENGINE;
+  };
+
+  const response = await handleDesignCompile(request(null, {
+    body: JSON.stringify({
+      spec,
+      base: { source: baseSource, buildId: "parent-1" },
+      instruction: "even smaller, please",
+    }),
+  }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+
+  assert.deepEqual(seen[0].previousRevisions, [{ instruction: "make the cells a bit smaller", notes: [], changes: [] }]);
+  assert.ok(
+    seen[0].specChanges.some((line) => /brief\.base\.cell\.px: — → 30/.test(line)),
+    `the spec diff names what changed: ${seen[0].specChanges.join("; ")}`,
+  );
+  const sent = JSON.parse(seen[0].user);
+  assert.equal(sent.previousRevisions[0].instruction, "make the cells a bit smaller");
+  assert.ok(sent.specChanges.length > 0, "the codegen prompt carries the diff");
+  assert.equal(body.report.compile.instruction, "even smaller, please");
+  assert.ok(body.report.compile.changes.some((line) => /brief\.base\.cell\.px/.test(line)));
+  assert.deepEqual(body.trace.previousRevisions, seen[0].previousRevisions);
 });
 

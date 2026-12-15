@@ -36,10 +36,15 @@ async function currentUserId(env, request) {
   }
 }
 
-/** Parse `/api/builds` | `/api/builds/<id>` | `/api/builds/<id>/code` into its parts. */
+/** Parse `/api/builds` | `/api/builds/<id>` | `/api/builds/<id>/code` | `/api/builds/<id>/trace`. */
 function segments(url) {
-  const parts = url.pathname.split("/").filter(Boolean); // ["api", "builds", id?, "code"?]
-  return { id: parts[2] || null, code: parts[3] === "code", extra: parts[3] && parts[3] !== "code" };
+  const parts = url.pathname.split("/").filter(Boolean); // ["api", "builds", id?, "code"|"trace"?]
+  return {
+    id: parts[2] || null,
+    code: parts[3] === "code",
+    trace: parts[3] === "trace",
+    extra: parts[3] && parts[3] !== "code" && parts[3] !== "trace",
+  };
 }
 
 /** Entry point for `/api/builds*`; `src/index.js` routes it. */
@@ -48,7 +53,7 @@ export async function handleDesignBuild(request, env, url) {
   if (!userId) return json({ error: "unauthenticated" }, 401);
   if (!env.DB) return json({ error: "no_database" }, 503);
 
-  const { id, code, extra } = segments(url);
+  const { id, code, trace, extra } = segments(url);
   if (extra) return json({ error: "not_found" }, 404);
 
   if (!id && request.method === "POST") {
@@ -135,6 +140,42 @@ export async function handleDesignBuild(request, env, url) {
         .bind(designId, userId)
         .first();
       if (!owned) return json({ error: "not_found" }, 404);
+      // D57: the build history of a project — every build, newest first, with what it was asked to
+      // change — so the Code tab can list the versions and open each one's trace.
+      if (url.searchParams.get("all") === "1") {
+        let listed;
+        try {
+          listed = await env.DB.prepare(
+            `SELECT id, status, generator_version AS generatorVersion, created_at AS createdAt, test_report AS testReport
+             FROM builds WHERE design_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20`,
+          )
+            .bind(designId, userId)
+            .all();
+        } catch {
+          return json({ error: "storage_failed" }, 503);
+        }
+        const rows = Array.isArray(listed && listed.results) ? listed.results : [];
+        const builds = rows.map((entry) => {
+          let report = null;
+          try {
+            report = typeof entry.testReport === "string" ? JSON.parse(entry.testReport) : entry.testReport;
+          } catch {
+            report = null;
+          }
+          const compile = report && report.compile ? report.compile : {};
+          return {
+            buildId: entry.id,
+            status: entry.status,
+            generatorVersion: entry.generatorVersion,
+            createdAt: entry.createdAt,
+            model: typeof compile.model === "string" ? compile.model : null,
+            instruction: typeof compile.instruction === "string" ? compile.instruction : "",
+            changes: Array.isArray(compile.changes) ? compile.changes.slice(0, 20) : [],
+            parentBuildId: typeof compile.parentBuildId === "string" ? compile.parentBuildId : null,
+          };
+        });
+        return json({ builds });
+      }
       row = await env.DB.prepare(
         `SELECT id, spec, spec_hash AS specHash, manifest, ui, engine_source AS engineSource,
                 test_report AS testReport, generator_version AS generatorVersion, status,
@@ -180,7 +221,8 @@ export async function handleDesignBuild(request, env, url) {
       row = await env.DB.prepare(
         `SELECT id, user_id AS userId, spec_hash AS specHash, manifest, ui,
                 engine_source AS engineSource, test_report AS testReport,
-                generator_version AS generatorVersion, status, created_at AS createdAt
+                generator_version AS generatorVersion, status, created_at AS createdAt,
+                prompt_system AS promptSystem, prompt_user AS promptUser, trace
          FROM builds WHERE id = ?`,
       )
         .bind(id)
@@ -200,6 +242,25 @@ export async function handleDesignBuild(request, env, url) {
       report = JSON.parse(row.testReport);
     } catch {
       return json({ error: "unreadable_build" }, 500);
+    }
+
+    if (trace) {
+      // D57/D58: the prompt that produced the code, what the model thought, and the restatement —
+      // owner only, like the code itself. A build stored before the migration has no trace.
+      let parsed = null;
+      try {
+        parsed = typeof row.trace === "string" ? JSON.parse(row.trace) : (row.trace || null);
+      } catch {
+        parsed = null;
+      }
+      return json({
+        buildId: row.id,
+        status: row.status,
+        promptSystem: row.promptSystem || null,
+        promptUser: row.promptUser || null,
+        trace: parsed,
+        report,
+      });
     }
 
     if (code) {

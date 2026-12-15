@@ -191,6 +191,8 @@ function boot({
   artifactBody = { artifactId: "a".repeat(64), buildId: "b".repeat(64) },
   compileStatus = 200,
   compileBody = null,
+  compileTrace = null,
+  compileStream = null,
   refineStatus = 200,
   refineBody = null,
   projectApi = null,
@@ -217,6 +219,8 @@ function boot({
   const context = {
     console: { warn: (...args) => warns.push(args.join(" ")), log: (...args) => logs.push(args), error: () => {} },
     document: dom,
+    // The page decodes NDJSON chunks with TextDecoder; the fake stream already hands over strings.
+    TextDecoder: class { decode(value) { return typeof value === "string" ? value : String(value); } },
     Math,
     JSON,
     setTimeout,
@@ -286,9 +290,18 @@ function boot({
         return respond(200, { design: projectApi.projects[index] });
       }
       if (String(url).startsWith("/api/builds?designId=")) {
+        // The build history (D57): `&all=1` lists every build of the project.
+        if (/[?&]all=1/.test(String(url))) {
+          return respond(200, { builds: (projectApi && projectApi.history) || [] });
+        }
         const designId = String(url).split("designId=")[1];
         const build = projectApi && projectApi.builds ? projectApi.builds[designId] : null;
         return build ? respond(200, build) : respond(404, { error: "not_found" });
+      }
+      if (/^\/api\/builds\/[^/?]+\/trace$/.test(String(url))) {
+        const buildId = String(url).split("/")[3];
+        const trace = projectApi && projectApi.traces ? projectApi.traces[buildId] : null;
+        return trace ? respond(200, trace) : respond(404, { error: "not_found" });
       }
       if (String(url) === "/api/design/llm") return respond(probeStatus, probeBody);
       if (String(url) === "/api/design/session") {
@@ -329,7 +342,7 @@ function boot({
           });
         }
         if (isRefine && refineBody) return respond(refineStatus, refineBody);
-        return respond(200, compileBody || {
+        const resultBody = compileBody || {
           ok: true,
           buildId: (isRefine ? "d" : "c").repeat(64),
           status: "tested",
@@ -345,7 +358,31 @@ function boot({
             compile: { parentBuildId: isRefine && parsed.base ? parsed.base.buildId : null },
           },
           hash: "h".repeat(64),
-        });
+          ...(compileTrace ? { trace: compileTrace } : {}),
+        };
+        // D58: an NDJSON stage stream. The fake returns string chunks; the page's TextDecoder is a
+        // passthrough in the vm context, so the lines parse exactly as a browser would read them.
+        if (Array.isArray(compileStream)) {
+          const lines = compileStream.map((event) => `${JSON.stringify(event)}\n`);
+          lines.push(`${JSON.stringify({ stage: "result", status: 200, body: resultBody })}\n`);
+          let index = 0;
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              getReader: () => ({
+                async read() {
+                  if (index >= lines.length) return { value: undefined, done: true };
+                  const value = lines[index];
+                  index += 1;
+                  return { value, done: false };
+                },
+              }),
+            },
+            json: async () => ({}),
+          };
+        }
+        return respond(200, resultBody);
       }
       if (String(url) === "/api/builds") return respond(buildStatus, buildBody);
       if (String(url) === "/api/artifacts") return respond(artifactStatus, artifactBody);
@@ -377,6 +414,7 @@ function boot({
   context.FyelanPromptPlayKnowledge = knowledge;
   context.FyelanPromptPlayBrief = require("../promptplay/brief.js");
   context.FyelanPromptPlayLedger = ledgerModule;
+  context.FyelanPromptPlayDecisions = require("../promptplay/decisions.js");
   context.FyelanPromptPlayPlanner = require("../promptplay/planner.js");
   context.FyelanPromptPlayReview = require("../promptplay/review.js");
   context.FyelanPromptPlayLoop = loop;
@@ -1784,4 +1822,266 @@ test("an idea chip starts a game in an untouched project", async () => {
     0,
     "an untouched project is reused",
   );
+});
+
+test("the confirm self-check lists the pending decisions as tickable rows, and ticking one confirms just that field (D56)", async () => {
+  const page = boot();
+  await flush();
+  page.byId.get("user-input").value = "做一个华容道";
+  page.byId.get("send").click();
+  await flush();
+  page.byId.get("confirm").click();
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "one decision card, not a pile of prose");
+  const head = findAll(cards[0], (node) => /decide-head/.test(node.className || ""))[0];
+  assert.match(head.textContent, /to confirm/);
+  const rows = findAll(cards[0], (node) => /decide-item/.test(node.className || ""));
+  assert.equal(rows.length, 5, "all five gate proposals are rows");
+
+  const board = rows.find((row) => row.dataset.item === "proposal:board");
+  assert.ok(board, "the board proposal is one of them");
+  const spark = findAll(board, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: grid 20/, "the Spark button names its suggestion");
+  const box = findAll(board, (node) => /decide-box/.test(node.className || ""))[0];
+  assert.equal(box.attributes.role, "checkbox");
+  box.click();
+  await flush();
+
+  const traceLog = page.logs.find(([label]) => label === "[promptplay] decision");
+  assert.ok(traceLog, "the click is traced");
+  assert.equal(traceLog[1].ledger.fields.board.state, "confirmed", "only the ticked field is the user's");
+  assert.equal(traceLog[1].ledger.fields.concept.state, "proposed", "the others stay proposed");
+
+  const after = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(after.length, 1, "the card is refreshed, never duplicated");
+  const left = findAll(after[0], (node) => /decide-item/.test(node.className || ""));
+  assert.equal(left.length, 4, "the ticked row leaves the card");
+  assert.equal(left.some((row) => row.dataset.item === "proposal:board"), false);
+});
+
+test("a brief assumption is confirmed from the chat card, with Spark's suggestion on the button (D56)", async () => {
+  const spec = schema.sampleDesign();
+  spec.brief.assumptions = [{
+    text: "2–4 players at a party", about: "audience", confidence: 0.6, basis: "user said party", confirmed: false,
+  }];
+  const confirmed = { state: "confirmed", source: "user" };
+  const page = boot({
+    restoreDesign: {
+      spec,
+      ledger: { fields: { concept: confirmed, mechanic: confirmed, winlose: confirmed, board: confirmed, difficulty: confirmed } },
+      phase: "wait",
+      language: "en",
+    },
+  });
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "the restored design's open assumption is offered as a card");
+  const row = findAll(cards[0], (node) => /decide-assumption/.test(node.className || ""))[0];
+  const label = findAll(row, (node) => /decide-text/.test(node.className || ""))[0];
+  assert.match(label.textContent, /2–4 players at a party/);
+  const spark = findAll(row, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: 2–4 players at a party/);
+  spark.click();
+  await flush();
+
+  assert.equal(page.byId.get("design-review").hidden, true, "the assumption is confirmed");
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the decision was saved");
+  assert.equal(JSON.parse(put.init.body).spec.brief.assumptions[0].confirmed, true);
+  const left = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(left.length, 0, "the card leaves once nothing is pending");
+  assert.ok(chatTexts(page).some((entry) => /nothing left to decide/.test(entry)));
+});
+
+test("a review finding's repair is offered and applied from the chat card (D56)", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.goal = { kind: "collect", target: 20, perLevel: 3, levels: 5 };
+  const page = boot({ restoreDesign: { spec, ledger: { fields: {} }, phase: "wait", language: "en" } });
+  await flush();
+
+  const cards = findAll(page.byId.get("chat-log"), (node) => /chat-decisions/.test(node.className || ""));
+  assert.equal(cards.length, 1, "the impossible goal is on the card");
+  const row = findAll(cards[0], (node) => /decide-review/.test(node.className || ""))[0];
+  assert.ok(row, "the review finding is a row");
+  const spark = findAll(row, (node) => /decide-spark/.test(node.className || ""))[0];
+  assert.match(spark.textContent, /Let Spark decide: Lower the target to 15/);
+  spark.click();
+  await flush();
+  assert.equal(page.byId.get("design-review").hidden, true, "the repair fixes the finding");
+
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await flush();
+  const put = page.calls.filter((call) => call.url === "/api/design/session" && call.init.method === "PUT").pop();
+  assert.ok(put, "the repair was saved");
+  assert.equal(JSON.parse(put.init.body).spec.rules.goal.target, 15);
+});
+
+test("the chat box grows with its content and never shrinks while typing (D56)", async () => {
+  const page = boot();
+  await flush();
+  const input = page.byId.get("user-input");
+  input.scrollHeight = 42;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "44px", "content + the 1px borders");
+
+  // The old bug: each keystroke measured again from the settable height and shrank by the border.
+  for (let index = 0; index < 5; index += 1) input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "44px", "the same content keeps the same height");
+
+  input.scrollHeight = 100;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "102px", "more lines make it taller");
+
+  input.scrollHeight = 500;
+  input.listeners.input[0]({ type: "input" });
+  assert.equal(input.style.height, "160px", "it is capped at the CSS max-height");
+});
+
+test("waiting for the model shows a rotating thinking bubble with a label (D58)", async () => {
+  const originalFetch = global.fetch;
+  let release = null;
+  global.fetch = async (url, init) => {
+    if (String(url) === "/api/design/llm" && init && init.method === "POST") {
+      return new Promise((resolve) => {
+        release = () => resolve({ ok: true, status: 200, json: async () => ({ updates: {}, reply: "Sure." }) });
+      });
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const page = boot({ probeBody: { available: true, reason: "ok" } });
+    await flush();
+    page.byId.get("user-input").value = "hello";
+    page.byId.get("send").click();
+    await flush();
+
+    const log = page.byId.get("chat-log");
+    const typing = findAll(log, (node) => /chat-typing/.test(node.className || ""))[0];
+    assert.ok(typing, "the waiting indicator is in the chat");
+    const spinner = findAll(typing, (node) => /typing-spinner/.test(node.className || ""))[0];
+    assert.ok(spinner, "the indicator carries a spinner (animated in CSS)");
+    const label = findAll(typing, (node) => /typing-label/.test(node.className || ""))[0];
+    assert.match(label.textContent, /thinking/i);
+
+    release();
+    await flush();
+    assert.equal(
+      findAll(page.byId.get("chat-log"), (node) => /chat-typing/.test(node.className || "")).length,
+      0,
+      "the spinner leaves when the reply lands",
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("the compile asks for a stage stream and reads its NDJSON result (D58)", async () => {
+  const page = boot({
+    compileStream: [
+      { stage: "restating" },
+      { stage: "codegen", attempt: 1 },
+      { stage: "validated", attempt: 1, ok: true, errors: [] },
+      { stage: "done" },
+    ],
+  });
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const compileCalls = page.calls.filter((call) => call.url === "/api/design/compile");
+  assert.equal(compileCalls.length, 1);
+  assert.equal(JSON.parse(compileCalls[0].init.body).stream, true, "the request asks for a stream");
+  assert.equal(compileCalls[0].init.headers.accept, "application/x-ndjson");
+  const compiledLog = page.logs.find(([label]) => label === "[promptplay] compile");
+  assert.ok(compiledLog && compiledLog[1].ok === true, "the NDJSON result built and mounted the game");
+  assert.equal(findAll(page.byId.get("chat-log"), (node) => /chat-typing/.test(node.className || "")).length, 0);
+});
+
+test("a compiled build shows its prompt and the model's thinking in the Code tab (D57/D58)", async () => {
+  const trace = {
+    promptSystem: "You are a senior browser-game engineer.",
+    promptUser: JSON.stringify({ instruction: "make the cells bigger" }),
+    instruction: "make the cells bigger",
+    changes: ["brief.base.cell.px: 36 → 40"],
+    restatement: { goal: "Fill a 9×9 grid so each row, column and box holds 1–9 once.", assumptions: [] },
+    attempts: [{ attempt: 1, thinking: "First I lay out the 9×9 grid and the 3×3 boxes.", errors: [] }],
+  };
+  const page = boot({ compileTrace: trace });
+  await flush();
+  page.byId.get("user-input").value = "我想做数独";
+  page.byId.get("send").click();
+  await flush();
+  await confirmTwice(page);
+
+  const codeBody = page.byId.get("studio-code-body");
+  const text = nodeText(codeBody);
+  assert.match(text, /How this build was made/, "the Code tab explains how the build was made");
+  assert.match(text, /What it understood: Fill a 9×9 grid/, "the restatement is shown");
+  assert.match(text, /brief\.base\.cell\.px: 36 → 40/, "the changes are listed");
+
+  const toggles = findAll(codeBody, (node) => /build-trace-toggle/.test(node.className || ""));
+  assert.ok(toggles.length >= 2, "the prompt and the thinking each have a toggle");
+  const thinkingToggle = toggles.find((node) => /What the model thought/.test(node.textContent));
+  assert.ok(thinkingToggle, "there is a thinking toggle");
+  const pre = findAll(thinkingToggle.parentNode, (node) => /build-trace-text/.test(node.className || ""))[0];
+  assert.equal(pre.hidden, true, "the thinking starts collapsed");
+  assert.match(pre.textContent, /First I lay out the 9×9 grid/);
+  thinkingToggle.click();
+  assert.equal(pre.hidden, false, "clicking reveals the thinking");
+});
+
+test("a project lists its build history and opens an older build's trace (D57)", async () => {
+  const spec = schema.sampleDesign();
+  spec.name = "数独";
+  const projectApi = {
+    projects: [projectRecord("p1", "数独", spec, { latestBuildId: "b2", latestBuildStatus: "tested" })],
+    builds: {
+      p1: {
+        buildId: "b2",
+        status: "tested",
+        engineSource: COMPILED_SOURCE,
+        manifest: { name: "Compiled fixture" },
+        ui: {},
+        report: { ok: true },
+      },
+    },
+    history: [
+      { buildId: "b2", status: "tested", instruction: "make the cells bigger", changes: [] },
+      { buildId: "b1", status: "tested", instruction: "", changes: ["brief.base.cell.px: 36 → 30"] },
+    ],
+    traces: {
+      b1: {
+        buildId: "b1",
+        promptSystem: "SYSTEM PROMPT",
+        promptUser: "{\"spec\":{}}",
+        trace: {
+          changes: ["brief.base.cell.px: 36 → 30"],
+          restatement: { goal: "Fill the grid.", assumptions: [] },
+          attempts: [{ attempt: 1, thinking: "Older build: I used a static grid.", errors: [] }],
+        },
+      },
+    },
+  };
+  const page = boot({ projectApi });
+  await flush();
+
+  const codeBody = page.byId.get("studio-code-body");
+  assert.match(nodeText(codeBody), /Build history \(2\)/, "the project's builds are listed");
+  const traceButtons = findAll(codeBody, (node) => /build-trace-btn/.test(node.className || ""));
+  assert.equal(traceButtons.length, 2);
+  const older = traceButtons.find((node) => node.dataset.buildId === "b1");
+  assert.ok(older, "the older build has a trace button");
+  older.click();
+  await flush();
+
+  const text = nodeText(page.byId.get("studio-code-body"));
+  assert.match(text, /Older build: I used a static grid/, "the fetched trace is shown");
+  assert.match(text, /What it understood: Fill the grid\./);
 });

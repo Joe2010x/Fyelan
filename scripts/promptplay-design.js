@@ -29,13 +29,14 @@
   const persona = win.FyelanPromptPlayPersona;
   const llm = win.FyelanPromptPlayLlm;
   const phrases = win.FyelanPromptPlayPhrases;
+  const decisions = win.FyelanPromptPlayDecisions;
   const codeview = win.FyelanPromptPlayCodeview;
   const knowledge = win.FyelanPromptPlayKnowledge;
   const brief = win.FyelanPromptPlayBrief;
   const i18n = win.FyelanI18n;
   // The one sandbox document (D51), shared with the public game page (`scripts/game-frame.js`).
   const gameFrame = win.FyelanGameFrame;
-  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !codeview || !brief || !gameFrame) return;
+  if (!schema || !fields || !loop || !ledger || !planner || !review || !persona || !llm || !decisions || !codeview || !brief || !gameFrame) return;
 
   const chatLog = doc.getElementById("chat-log");
   const roadmapEl = doc.getElementById("roadmap");
@@ -118,16 +119,43 @@
     return keys.map(fieldLabel).join(", ");
   }
 
+  /** The element's CSS max-height in pixels when the browser reports it, else the given fallback. */
+  function maxHeightOf(node, fallback) {
+    if (typeof win.getComputedStyle === "function") {
+      try {
+        const value = parseFloat(win.getComputedStyle(node).maxHeight);
+        if (Number.isFinite(value) && value > 0) return value;
+      } catch {
+        // a computed style that throws is not a broken textarea
+      }
+    }
+    return fallback;
+  }
+
   /**
-   * Grow a textarea to its content, up to `max` pixels (D46). A page test's fake DOM has no layout,
-   * so a missing/NaN scrollHeight is a no-op rather than a crash.
+   * Grow a textarea to its content, up to its CSS max-height (D46, D56).
+   *
+   * The box used to shrink by a couple of pixels on every keystroke: the old version read
+   * `scrollHeight` *before* resetting the height, and with `box-sizing: border-box` the measured
+   * value (content + padding, no border) was written back as the full height — so each keystroke
+   * made the box two pixels shorter and the layout flickered. The height is now reset first, the
+   * border is added, and an unchanged value is not written at all. A page test's fake DOM has no
+   * layout (no numeric scrollHeight), so that case is a no-op rather than a crash.
    */
   function autoGrow(node, max = 160) {
     if (!node || !node.style) return;
+    if (typeof node.scrollHeight !== "number") return;
+    node.style.height = "auto";
     const scroll = node.scrollHeight;
     if (!Number.isFinite(scroll)) return;
-    node.style.height = "auto";
-    node.style.height = `${Math.min(Math.max(scroll, 36), max)}px`;
+    // scrollHeight is content + padding; border-box height also includes the border (1px + 1px).
+    const border = typeof node.offsetHeight === "number" && typeof node.clientHeight === "number"
+      ? Math.max(0, node.offsetHeight - node.clientHeight)
+      : 2;
+    const limit = maxHeightOf(node, max);
+    const next = Math.min(Math.max(scroll + border, 36), limit);
+    const value = `${next}px`;
+    if (node.style.height !== value) node.style.height = value;
   }
 
   // ── the canvas shell (D54) ────────────────────────────────────────────────────────────────────
@@ -218,6 +246,13 @@
   let codeSource = null;
   let codePanel = null;
 
+  // Build trace & history (D57): what each build was asked and what the model thought. The history
+  // arrives from the owner-only list endpoint; a trace the compile response already carried is
+  // reused instead of fetched again.
+  let buildHistory = [];
+  let traceByBuild = {};
+  let traceOpen = null;
+
   // ── Studio projects (D54) ─────────────────────────────────────────────────────────────────────
   // The sidebar's list, the project that is open, and whether the project API answered. When it did
   // not (an older deployment, or the page test's fake fetch), the page falls back to the single-draft
@@ -236,6 +271,7 @@
   }
 
   function buildLine(entry) {
+    if (entry && entry.kind === "decisions") return buildDecisionCard(entry);
     const node = doc.createElement("p");
     // The speaker decides the bubble (D45): an entry with no `kind` used to fall back to "spark", so
     // every user line was rendered left-aligned in Spark's colour. The role is the source of truth.
@@ -281,20 +317,260 @@
     return sayText(FIELD_LABELS[key] || key);
   }
 
-  function showTyping() {
-    if (typing) return;
+  // ── pending decisions as clickable choices (D56) ────────────────────────────────────────────────
+  // The confirm self-check and the review used to arrive as prose ("2 decisions are still my
+  // suggestion", "5 design points worth a look") while the actual choices lived in the Design tab.
+  // The card renders the same deterministic facts (promptplay/decisions.js) as tickable rows: accept
+  // one, hand it to Spark (the suggestion is written on the button), edit the row, or answer in the
+  // chat. Nothing bypasses the ledger: a click is the same loop event the page already uses, with
+  // source "user", so the validators and the confirm gate stay the only authority (D37/D45).
+
+  let decisionEntry = null;
+  let deciding = false;
+
+  /** The current pending decisions: gate proposals, open brief items and the review findings. */
+  function collectPending() {
+    if (!decisions) return { items: [], counts: { confirm: 0, review: 0, total: 0 } };
+    return decisions.pending({
+      spec: session.spec,
+      ledger: session.ledger,
+      findings: currentFindings,
+      repairOf,
+    });
+  }
+
+  /** The item's main line in the page language ("Concept: …", "Assumption: …", a finding's text). */
+  function decisionText(item) {
+    if (item.kind === "proposal") return `${fieldLabel(item.field)}: ${item.text}`;
+    if (item.kind === "review") return fill(t(item.labelKey), item.labelParams || {});
+    return `${t(`pp.decide.kind.${item.kind}`)}: ${item.text}`;
+  }
+
+  /** What Spark will pick: the value / note itself, or the finding's deterministic repair. */
+  function decisionSuggestion(item) {
+    if (item.kind === "review") {
+      return item.suggestionKey ? fill(t(item.suggestionKey), item.suggestionParams || {}) : "";
+    }
+    return item.suggestion || "";
+  }
+
+  /** One row: a checkbox (accept), and one button per remaining option (Spark decides, edit, answer). */
+  function buildDecisionCard(entry) {
+    const card = doc.createElement("div");
+    card.className = "chat-line chat-decisions";
+    card.setAttribute("role", "group");
+    card.title = t("pp.decide.hint");
+
+    const head = doc.createElement("p");
+    head.className = "decide-head";
+    const counts = entry.counts || { confirm: 0, review: 0 };
+    head.textContent = fill(t("pp.decide.title"), { confirm: counts.confirm, review: counts.review });
+    card.append(head);
+
+    const list = doc.createElement("ul");
+    list.className = "decide-list";
+    for (const item of entry.items || []) {
+      const row = doc.createElement("li");
+      row.className = `decide-item decide-${item.kind}`;
+      row.dataset.item = item.id;
+      const text = decisionText(item);
+      const box = doc.createElement("button");
+      box.type = "button";
+      box.className = "decide-box";
+      box.setAttribute("role", "checkbox");
+      box.setAttribute("aria-checked", "false");
+      box.setAttribute("aria-label", fill(t("pp.decide.checkbox"), { text }));
+      box.textContent = "☐";
+      box.addEventListener("click", () => chooseDecision(item, "accept"));
+      const label = doc.createElement("span");
+      label.className = "decide-text";
+      label.textContent = text;
+      row.append(box, label);
+      const suggestion = decisionSuggestion(item);
+      for (const option of item.options || []) {
+        if (option.id === "accept") continue; // the checkbox is the accept control
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = `btn btn-outline btn-sm decide-option decide-${option.id}`;
+        button.dataset.option = option.id;
+        button.textContent = fill(t(option.labelKey), { suggestion });
+        button.addEventListener("click", () => chooseDecision(item, option.id));
+        row.append(button);
+      }
+      list.append(row);
+    }
+    card.append(list);
+
+    const actions = doc.createElement("div");
+    actions.className = "decide-actions";
+    for (const { id, key } of [
+      { id: "accept", key: "pp.decide.acceptAll" },
+      { id: "spark", key: "pp.decide.sparkAll" },
+    ]) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = `btn btn-outline btn-sm decide-all decide-all-${id}`;
+      button.textContent = t(key);
+      button.addEventListener("click", () => chooseAllDecisions(id));
+      actions.append(button);
+    }
+    card.append(actions);
+    return card;
+  }
+
+  /**
+   * Show (or refresh) the decision card. One card at a time: the same entry is reused while the
+   * pending list changes, and it leaves the chat once nothing is left to decide.
+   */
+  function showDecisions({ announce = false } = {}) {
+    const pending = collectPending();
+    if (pending.items.length === 0) {
+      if (decisionEntry) {
+        const index = history.indexOf(decisionEntry);
+        if (index !== -1) history.splice(index, 1);
+        decisionEntry = null;
+        renderChat();
+      }
+      if (announce) sayKey("pp.decide.none");
+      return;
+    }
+    if (!decisionEntry || history.indexOf(decisionEntry) === -1) {
+      decisionEntry = { role: "spark", kind: "decisions", items: pending.items, counts: pending.counts };
+      say(decisionEntry);
+      return;
+    }
+    decisionEntry.items = pending.items;
+    decisionEntry.counts = pending.counts;
+    renderChat();
+  }
+
+  /** One clicked choice. Edit/answer are page-local; everything else is the loop's own event. */
+  async function chooseDecision(item, optionId) {
+    if (busy || deciding || !item) return;
+    if (optionId === "edit") {
+      if (item.editField) openRowEditor(item.editField);
+      else setTab("design");
+      return;
+    }
+    if (optionId === "answer") {
+      if (input && input.focus) input.focus();
+      return;
+    }
+    const event = decisions.apply({ spec: session.spec, item, optionId });
+    if (!event) return;
+    deciding = true;
+    busy = true;
+    renderRoadmap();
+    try {
+      const result = loop.step(session, event);
+      session = result.session;
+      trace("decision", { item: item.id, option: optionId, spec: session.spec, ledger: session.ledger });
+      if (result.response && result.response.type === "confirm-offer") {
+        // Accepting the last proposal lands in "confirm" — say so, as the accept button always did.
+        await renderResponse(result.response);
+      }
+      renderRoadmap();
+      scheduleSave();
+      showDecisions({ announce: true });
+    } finally {
+      busy = false;
+      deciding = false;
+      renderRoadmap();
+    }
+  }
+
+  /** "Accept all" / "Let Spark decide all": apply every item that offers the option, one by one. */
+  async function chooseAllDecisions(optionId) {
+    if (busy || deciding) return;
+    deciding = true;
+    busy = true;
+    renderRoadmap();
+    try {
+      let applied = 0;
+      for (const item of collectPending().items) {
+        if (!Array.isArray(item.options) || !item.options.some((option) => option.id === optionId)) continue;
+        const event = decisions.apply({ spec: session.spec, item, optionId });
+        if (!event) continue;
+        session = loop.step(session, event).session;
+        applied += 1;
+      }
+      if (applied === 0) return;
+      trace("decision-all", { option: optionId, count: applied, spec: session.spec, ledger: session.ledger });
+      renderRoadmap();
+      scheduleSave();
+      showDecisions({ announce: true });
+    } finally {
+      busy = false;
+      deciding = false;
+      renderRoadmap();
+    }
+  }
+
+  // ── the thinking indicator & build stages (D58) ──────────────────────────────────────────────────
+  // Waiting used to be a static italic line, or nothing at all during a compile. Every long wait now
+  // shows a spinner and a line that names what is happening; during a compile the line follows the
+  // server's stage events (`stream: true`, NDJSON).
+
+  let typingNode = null;
+  let typingLabel = null;
+
+  /** The user-facing line for one compile stage event. */
+  function stageLabel(event, fallbackKey) {
+    const stage = event && event.stage;
+    const attempt = (event && event.attempt) || 1;
+    switch (stage) {
+      case "restating": return t("pp.think.restating");
+      case "restated": return t("pp.think.restated");
+      case "clarify": return t("pp.think.clarify");
+      case "codegen": return fill(t("pp.think.codegen"), { attempt });
+      case "codegen-done": return fill(t("pp.think.codegenDone"), { attempt });
+      case "validating": return fill(t("pp.think.validating"), { attempt });
+      case "validated": return event.ok
+        ? fill(t("pp.think.validated"), { attempt })
+        : fill(t("pp.think.repair"), { attempt });
+      case "done": return t("pp.think.done");
+      default: return fallbackKey ? t(fallbackKey) : t("pp.thinking");
+    }
+  }
+
+  function setTypingLabel(label) {
+    if (!typing || !typingLabel) return;
+    const next = label || t("pp.thinking");
+    if (typingLabel.textContent !== next) typingLabel.textContent = next;
+  }
+
+  function showTyping(label) {
+    if (typing) {
+      setTypingLabel(label);
+      return;
+    }
     typing = true;
     const node = doc.createElement("p");
     node.className = "chat-line chat-spark chat-typing";
-    node.textContent = t("pp.thinking");
+    node.setAttribute("role", "status");
+    node.setAttribute("aria-live", "polite");
+    const spinner = doc.createElement("span");
+    spinner.className = "typing-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    spinner.textContent = "✦";
+    const text = doc.createElement("span");
+    text.className = "typing-label";
+    text.textContent = label || t("pp.thinking");
+    node.append(spinner, text);
     chatLog.append(node);
     chatLog.scrollTop = chatLog.scrollHeight;
+    typingNode = node;
+    typingLabel = text;
   }
 
   function hideTyping() {
+    if (typingNode && typingNode.parentNode && typingNode.parentNode.removeChild) {
+      typingNode.parentNode.removeChild(typingNode);
+    }
+    typingNode = null;
+    typingLabel = null;
     if (!typing) return;
     typing = false;
-    renderChat();
   }
 
   /**
@@ -412,7 +688,11 @@
     const key = currentFindings.map((finding) => finding.id).join("|");
     if (key === lastReviewKey) return;
     lastReviewKey = key;
-    if (currentFindings.length > 0) sayKey("pp.review.attention", { count: currentFindings.length });
+    if (currentFindings.length > 0) {
+      sayKey("pp.review.attention", { count: currentFindings.length });
+      // The attention line names a count; the card underneath is where the choices actually are.
+      showDecisions();
+    }
   }
 
   // The confirm self-check's memory (D45): the design it last reported, and whether that report was
@@ -486,6 +766,8 @@
     }
     currentFindings = renderReview();
     syncTitle();
+    // Keep an already-open decision card current: accepting one row changes what is still pending.
+    if (decisionEntry && history.indexOf(decisionEntry) !== -1) showDecisions();
     return rm;
   }
 
@@ -966,9 +1248,19 @@
       buildId: result.buildId || null,
       report: result.report || null,
     };
+    // D57/D58: the compile response carries the prompt, the thinking and the restatement.
+    if (result.trace) {
+      traceByBuild[codeSource.buildId || "latest"] = {
+        promptSystem: result.trace.promptSystem || null,
+        promptUser: result.trace.promptUser || null,
+        trace: result.trace,
+      };
+    }
     ensurePlayArea();
     mountedGame = { stop() { postToFrame({ type: "stop" }); } };
     renderCodePanel();
+    // A project's build history is listed next to the code; a legacy draft has no project row.
+    if (currentDesignId) loadBuildHistory();
     // A build that just passed the sandbox opens where it can be played (D54): the canvas switches
     // to Preview, so "build it" never leaves the user looking at an empty pane.
     setTab("preview");
@@ -1257,6 +1549,75 @@
     return row;
   }
 
+  // ── how a build was made (D57/D58) ──────────────────────────────────────────────────────────────
+  // A build now keeps its prompt, the model's reasoning, what it restated and what each attempt hit.
+  // The Code tab shows the current build's trace and the project's build history, so "why is this
+  // game bad?" can be answered from the page instead of guessed.
+
+  /** Fetch the project's build history (newest first) into the Code tab; a legacy draft has none. */
+  async function loadBuildHistory() {
+    if (!currentDesignId) return;
+    try {
+      const response = await fetch(
+        `/api/builds?designId=${encodeURIComponent(currentDesignId)}&all=1`,
+        { credentials: "same-origin" },
+      );
+      if (!response || !response.ok) return;
+      const data = await response.json();
+      buildHistory = Array.isArray(data.builds) ? data.builds : [];
+    } catch {
+      // An unavailable history never takes the code panel down.
+      return;
+    }
+    if (codePanel) renderCodePanel();
+  }
+
+  /** Open (or close) one build's trace; a build older than this session is fetched on demand. */
+  async function toggleTrace(buildId) {
+    if (!buildId) return;
+    if (traceOpen === buildId) {
+      traceOpen = null;
+      renderCodePanel();
+      return;
+    }
+    traceOpen = buildId;
+    renderCodePanel();
+    if (traceByBuild[buildId]) return;
+    try {
+      const response = await fetch(`/api/builds/${encodeURIComponent(buildId)}/trace`, { credentials: "same-origin" });
+      if (response && response.ok) {
+        const data = await response.json();
+        traceByBuild[buildId] = {
+          promptSystem: data.promptSystem || null,
+          promptUser: data.promptUser || null,
+          trace: data.trace || null,
+        };
+      }
+    } catch {
+      // a missing trace leaves the panel with its "nothing recorded" line
+    }
+    if (codePanel) renderCodePanel();
+  }
+
+  /** A labelled, collapsible text block (a button toggling a read-only pre) for a trace section. */
+  function traceBlock(labelKey, text) {
+    const wrap = doc.createElement("div");
+    wrap.className = "build-trace-block";
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-outline btn-sm build-trace-toggle";
+    button.textContent = t(labelKey);
+    const pre = doc.createElement("pre");
+    pre.className = "build-trace-text";
+    pre.hidden = true;
+    pre.textContent = text;
+    button.addEventListener("click", () => {
+      pre.hidden = !pre.hidden;
+    });
+    wrap.append(button, pre);
+    return wrap;
+  }
+
   function renderCodePanel() {
     if (!codeSource) return;
     try {
@@ -1265,6 +1626,121 @@
       // A listing that cannot render must never take the generated game down with it.
       trace("code-panel-error", { message: String((error && error.message) || error) });
     }
+  }
+
+  /** The stored trace of one build: the prompt, the thinking, what it understood, what changed. */
+  function traceSectionFor(buildId) {
+    const entry = traceByBuild[buildId];
+    const wrap = doc.createElement("div");
+    wrap.className = "build-trace";
+    if (!entry) {
+      const loading = doc.createElement("p");
+      loading.className = "generated-hint";
+      loading.textContent = t("pp.build.loading");
+      wrap.append(loading);
+      return wrap;
+    }
+    const trace = entry.trace && typeof entry.trace === "object" ? entry.trace : {};
+    const attempts = Array.isArray(trace.attempts) ? trace.attempts : [];
+    const thinking = attempts
+      .map((attempt) => (typeof attempt.thinking === "string" && attempt.thinking.trim() !== ""
+        ? `#${attempt.attempt}\n${attempt.thinking.trim()}`
+        : ""))
+      .filter(Boolean)
+      .join("\n\n");
+    const prompt = [entry.promptSystem, entry.promptUser]
+      .filter((part) => typeof part === "string" && part !== "")
+      .join("\n\n");
+    const restatement = trace.restatement && trace.restatement.skipped !== true ? trace.restatement : null;
+    const changes = Array.isArray(trace.changes) ? trace.changes : [];
+    const errors = attempts
+      .map((attempt) => (Array.isArray(attempt.errors) && attempt.errors.length > 0
+        ? `#${attempt.attempt}: ${attempt.errors.join("; ")}`
+        : ""))
+      .filter(Boolean)
+      .join("\n");
+    if (!prompt && !thinking && !restatement && changes.length === 0 && !errors) {
+      const none = doc.createElement("p");
+      none.className = "generated-hint";
+      none.textContent = t("pp.build.none");
+      wrap.append(none);
+      return wrap;
+    }
+    const lines = [];
+    if (restatement) {
+      const goal = typeof restatement.goal === "string" ? restatement.goal : "";
+      const assumed = Array.isArray(restatement.assumptions) ? restatement.assumptions : [];
+      const uncertain = (Array.isArray(restatement.uncertainties) ? restatement.uncertainties : [])
+        .map((entry) => (entry && typeof entry.text === "string" ? entry.text : ""))
+        .filter(Boolean);
+      lines.push(`${t("pp.build.restatement")}: ${goal}`);
+      if (assumed.length + uncertain.length > 0) {
+        lines.push(`${t("pp.build.unsure")}: ${[...assumed, ...uncertain].join("; ")}`);
+      }
+    }
+    if (changes.length > 0) lines.push(`${t("pp.build.changes")}: ${changes.join("; ")}`);
+    const summary = doc.createElement("p");
+    summary.className = "build-trace-summary";
+    summary.textContent = lines.join(" · ");
+    wrap.append(summary);
+    if (prompt) wrap.append(traceBlock("pp.build.prompt", prompt));
+    if (thinking) wrap.append(traceBlock("pp.build.thinking", thinking));
+    if (errors) wrap.append(traceBlock("pp.build.attempts", errors));
+    return wrap;
+  }
+
+  /** "How this build was made": the trace the compile response carried for the mounted build. */
+  function buildTraceSection() {
+    const buildId = codeSource && codeSource.buildId;
+    if (!buildId || !traceByBuild[buildId]) return null;
+    const wrap = doc.createElement("div");
+    wrap.className = "build-how";
+    const heading = doc.createElement("h3");
+    heading.className = "design-sub";
+    heading.textContent = t("pp.build.how");
+    wrap.append(heading, traceSectionFor(buildId));
+    return wrap;
+  }
+
+  /** The project's build history: newest first, each row with what it was asked to change. */
+  function buildHistorySection() {
+    if (!Array.isArray(buildHistory) || buildHistory.length === 0) return null;
+    const wrap = doc.createElement("div");
+    wrap.className = "build-history";
+    const heading = doc.createElement("h3");
+    heading.className = "design-sub";
+    heading.textContent = fill(t("pp.build.history"), { count: buildHistory.length });
+    wrap.append(heading);
+    const list = doc.createElement("ul");
+    list.className = "build-history-list";
+    buildHistory.forEach((entry, index) => {
+      const item = doc.createElement("li");
+      item.className = `build-history-item${entry.buildId === (codeSource && codeSource.buildId) ? " is-current" : ""}`;
+      const label = doc.createElement("span");
+      label.className = "build-history-label";
+      const ask = typeof entry.instruction === "string" && entry.instruction.trim() !== ""
+        ? entry.instruction.trim().slice(0, 80)
+        : (Array.isArray(entry.changes) && entry.changes.length > 0
+          ? String(entry.changes[0]).slice(0, 80)
+          : (entry.status || ""));
+      label.textContent = `${fill(t("pp.build.version"), { n: buildHistory.length - index })} · ${ask}`;
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-outline btn-sm build-trace-btn";
+      button.dataset.buildId = entry.buildId;
+      button.textContent = t("pp.build.trace");
+      button.addEventListener("click", () => toggleTrace(entry.buildId));
+      item.append(label, button);
+      list.append(item);
+      if (entry.buildId === traceOpen) {
+        const detail = doc.createElement("li");
+        detail.className = "build-history-trace";
+        detail.append(traceSectionFor(entry.buildId));
+        list.append(detail);
+      }
+    });
+    wrap.append(list);
+    return wrap;
   }
 
   function renderCodePanelNow() {
@@ -1288,6 +1764,7 @@
       codeViewFor(active),
       codeNotesSection(),
       codeReportRow(),
+      ...[buildTraceSection(), buildHistorySection()].filter(Boolean),
     );
   }
 
@@ -1329,6 +1806,68 @@
     } catch {
       return { ok: false, httpStatus: 0, error: "network" };
     }
+  }
+
+  /**
+   * A JSON POST that can also read an NDJSON stage stream (D58). The request asks for a stream; an
+   * older deployment (or a fetch double without a body stream) answers plain JSON, which is read the
+   * same way `postJson` reads it. The contract is unchanged: `{ ok, httpStatus, ...result }`.
+   */
+  async function postStream(path, body, onStage) {
+    let response;
+    try {
+      response = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+        body: JSON.stringify({ ...body, stream: true }),
+      });
+    } catch {
+      return { ok: false, httpStatus: 0, error: "network" };
+    }
+    if (!response) return { ok: false, httpStatus: 0, error: "network" };
+    const reader = response.body && typeof response.body.getReader === "function"
+      ? response.body.getReader()
+      : null;
+    if (!response.ok || !reader) {
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      return { ok: Boolean(response.ok), httpStatus: response.status, ...data };
+    }
+    const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
+    let buffer = "";
+    let result = null;
+    const handleLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let event;
+      try {
+        event = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      if (event.stage === "result") result = event;
+      else if (typeof onStage === "function") onStage(event);
+    };
+    while (!result) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder ? decoder.decode(value, { stream: true }) : String(value);
+      let index = buffer.indexOf("\n");
+      while (index !== -1) {
+        handleLine(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf("\n");
+      }
+    }
+    if (buffer.trim() !== "") handleLine(buffer);
+    if (!result) return { ok: false, httpStatus: 0, error: "stream_closed" };
+    const payload = result.body && typeof result.body === "object" ? result.body : {};
+    return { ok: result.status >= 200 && result.status < 300, httpStatus: result.status, ...payload };
   }
 
   /**
@@ -1473,7 +2012,16 @@
    * carries the current compiled source + the user's instruction/notes; the model revises it and the
    * sandbox decides again. The server is the only path; there is no local fallback.
    */
-  async function compileGame(spec, refinement = {}) {
+  async function compileGame(spec, refinement = {}, onStage = null) {
+    // Flush the debounced save first (D57): the server reads the project's transcript from the
+    // database, so the message that asked for this build must be there before the compiler runs.
+    if (currentDesignId) {
+      if (saveTimer) {
+        win.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      await saveNow();
+    }
     const body = { spec };
     // The project this build belongs to (D54): reopening the project restores its newest build.
     if (currentDesignId) body.designId = currentDesignId;
@@ -1489,7 +2037,7 @@
     if (Array.isArray(refinement.notes) && refinement.notes.length > 0) {
       body.notes = refinement.notes.slice(0, 20);
     }
-    return postJson("/api/design/compile", body);
+    return postStream("/api/design/compile", body, onStage);
   }
 
   function compileErrorText(result) {
@@ -1578,9 +2126,14 @@
     const base = { source: codeSource.source, buildId: codeSource.buildId };
     busy = true;
     renderRoadmap();
-    sayKey("pp.refine.working");
+    showTyping(t("pp.refine.working"));
     try {
-      const result = await compileGame(session.spec, { base, instruction, notes });
+      const result = await compileGame(
+        session.spec,
+        { base, instruction, notes },
+        (event) => setTypingLabel(stageLabel(event, "pp.refine.working")),
+      );
+      hideTyping();
       if (!result || !result.ok) {
         if (result && result.httpStatus === 409 && result.error === "needs_clarification") {
           handleClarification(result);
@@ -1608,6 +2161,7 @@
         report: result.report,
       });
     } finally {
+      hideTyping();
       busy = false;
       renderRoadmap();
     }
@@ -1791,6 +2345,7 @@
         if (!confirmKeepPending()) {
           confirmReport = { fingerprint: designFingerprint(), proposals: pending };
           sayKey("pp.check.proposals", { count: pending.length, fields: fieldList(pending) });
+          showDecisions();
           trace("confirm-proposals", { fields: pending, spec: session.spec, ledger: session.ledger });
           return;
         }
@@ -1815,6 +2370,7 @@
             ...briefOpen.questions.map((entry) => entry.text),
           ];
           for (const item of items.slice(0, 3)) sayText(item);
+          showDecisions();
           trace("confirm-brief", { count: briefOpen.count, spec: session.spec });
           return;
         }
@@ -1850,7 +2406,13 @@
       scheduleSave();
       if (currentFindings.length > 0) sayKey("pp.check.review", { count: currentFindings.length });
       sayKey("pp.confirmGenerating");
-      const compiled = await compileGame(session.spec);
+      showTyping(t("pp.think.start"));
+      let compiled;
+      try {
+        compiled = await compileGame(session.spec, {}, (event) => setTypingLabel(stageLabel(event, "pp.think.start")));
+      } finally {
+        hideTyping();
+      }
       trace("compile", {
         spec: session.spec,
         ledger: session.ledger,
@@ -1966,6 +2528,7 @@
       codeFile = "engine.js";
       confirmReport = null;
       lastReviewKey = "";
+      decisionEntry = null;
       history.length = 0;
       renderChat();
       session = loop.createSession({
@@ -2032,14 +2595,16 @@
         const role = entry.role === "user" ? "user" : "spark";
         const text = entryText(entry);
         if (typeof text !== "string" || text.trim() === "") return null;
-        return { role, text: text.trim().slice(0, 2000) };
+        return { role, text: text.trim().slice(0, 4000) };
       })
       .filter(Boolean)
-      .slice(-60);
+      // The newest lines win (D57), matching the server's cleanTranscript.
+      .slice(-120);
   }
 
   /** Put a stored transcript back into the chat (D55): a reopened project keeps its conversation. */
   function restoreHistory(transcript) {
+    decisionEntry = null;
     history.length = 0;
     for (const entry of Array.isArray(transcript) ? transcript : []) {
       if (!entry || typeof entry.text !== "string" || entry.text.trim() === "") continue;
@@ -2357,12 +2922,16 @@
   /** Forget the open project's in-page state, keeping the DOM shell. */
   function resetLocalSession() {
     codeSource = null;
+    buildHistory = [];
+    traceByBuild = {};
+    traceOpen = null;
     codeNotes = [];
     codeEditing = null;
     codeFile = "engine.js";
     confirmReport = null;
     lastReviewKey = "";
     projectTitleValue = null;
+    decisionEntry = null;
     history.length = 0;
     renderChat();
     session = loop.createSession({

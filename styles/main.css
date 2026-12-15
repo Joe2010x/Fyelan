@@ -2045,9 +2045,36 @@ img {
   border-bottom-left-radius: 0.25rem;
 }
 
+/* The thinking indicator (D58): a rotating mark and a line naming the current stage. */
 .chat-typing {
-  opacity: 0.7;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  opacity: 0.85;
   font-style: italic;
+}
+
+.typing-spinner {
+  display: inline-block;
+  color: var(--accent, #6d5efc);
+  font-size: 0.95rem;
+  line-height: 1;
+  animation: pp-spin 1.1s linear infinite;
+}
+
+.typing-label {
+  font-style: italic;
+}
+
+@keyframes pp-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-spinner {
+    animation: none;
+  }
 }
 
 .design-mode {
@@ -2090,11 +2117,14 @@ img {
   display: flex;
   gap: 0.5rem;
   align-items: flex-end;
+  /* D56: the composer never shrinks inside the fixed-height Studio column — growing the textarea
+     used to squeeze the bar (and the bar the textarea) while typing. */
+  flex: none;
 }
 
 /* A wrapping, auto-growing textarea (D46): Enter sends, Shift+Enter keeps the newline. */
 .chat-bar textarea {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 2.6rem;
   max-height: 10rem;
@@ -2119,6 +2149,79 @@ img {
   gap: 0.5rem;
   margin-top: 0.75rem;
   flex-wrap: wrap;
+}
+
+/* The pending-decisions card (D56): tick what you agree with, or hand a choice to Spark. */
+.chat-decisions {
+  align-self: stretch;
+  max-width: 100%;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(17, 24, 39, 0.04));
+}
+
+.decide-head {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text, #111827);
+}
+
+.decide-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.decide-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.decide-box {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.4rem;
+  background: var(--bg-muted, #f9fafb);
+  color: var(--accent, #6d5efc);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.decide-box:hover,
+.decide-box:focus-visible {
+  border-color: var(--accent, #6d5efc);
+}
+
+.decide-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.decide-option {
+  flex: none;
+}
+
+.decide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
 }
 
 .roadmap {
@@ -2391,6 +2494,79 @@ img {
 .code-readonly {
   font-size: 0.8rem;
   color: var(--muted, #6b7280);
+}
+
+/* How a build was made (D57/D58): the trace and the project's build history in the Code tab. */
+.build-how,
+.build-history {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border, #e5e7eb);
+}
+
+.build-trace-summary {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text, #111827);
+}
+
+.build-trace-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-start;
+  margin-bottom: 0.5rem;
+}
+
+.build-trace-text {
+  width: 100%;
+  max-height: 22rem;
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  overflow: auto;
+  border-radius: 0.5rem;
+  background: var(--bg-muted, #f9fafb);
+  color: var(--text, #111827);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.build-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.build-history-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 0.5rem;
+}
+
+.build-history-item.is-current {
+  border-color: var(--accent, #6d5efc);
+}
+
+.build-history-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.build-history-trace {
+  padding: 0.5rem 0.6rem;
+  border-left: 2px solid var(--border, #e5e7eb);
 }
 
 /* ── The admin page (`/admin/`) ────────────────────────────────────────────────────────────────── */
@@ -2928,7 +3104,8 @@ img {
 .studio-conversation .chat-log {
   height: auto;
   flex: 1;
-  min-height: 0;
+  /* D56: a floor so a growing composer can never squeeze the conversation to nothing. */
+  min-height: 12rem;
   margin-bottom: 0.75rem;
   padding: 0.25rem 0.25rem 0 0;
 }
