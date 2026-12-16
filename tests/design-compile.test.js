@@ -191,6 +191,7 @@ test("compile: three failures return 422 and store no build — there is no fall
 
   const { handleDesignCompile } = await compileModule;
   const env = envWith({
+    EVROC_CODEGEN_MAX_ATTEMPTS: "3",
     compileEngine: async () => "function createState() { return {}; }",
     validateEngine: localValidate,
   });
@@ -599,6 +600,7 @@ test("compile: a blocking review on the last attempt fails the build and stores 
   const { handleDesignCompile } = await compileModule;
   let reviews = 0;
   const env = envWith({
+    EVROC_CODEGEN_MAX_ATTEMPTS: "3",
     compileEngine: async () => contract.REFERENCE_ENGINE,
     reviewEngine: async () => {
       reviews += 1;
@@ -624,6 +626,7 @@ test("compile: a blocking review on the last attempt fails the build and stores 
 test("compile: a truncated model answer is a model_output_truncated error and is recorded (D61)", async () => {
   const { handleDesignCompile } = await compileModule;
   const env = envWith({
+    EVROC_CODEGEN_MAX_ATTEMPTS: "3",
     compileEngine: async () => ({
       text: "function createState() { return {}; }",
       model: "m-1",
@@ -645,6 +648,21 @@ test("compile: a truncated model answer is a model_output_truncated error and is
   const trace = JSON.parse(args[7]);
   assert.equal(trace.attempts[0].finishReason, "length");
   assert.equal(trace.attempts[0].usage.completionTokens, 16000);
+});
+
+test("compile: the default attempt budget is 4 and EVROC_CODEGEN_MAX_ATTEMPTS tunes it (D62)", async () => {
+  const { handleDesignCompile } = await compileModule;
+  let calls = 0;
+  const env = envWith({
+    compileEngine: async () => { calls += 1; return "function createState() { return {}; }"; },
+    validateEngine: localValidate,
+  });
+  const response = await handleDesignCompile(request(schema.sampleDesign()), env);
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.code, "contract_missing_function");
+  assert.equal(calls, 4, "four attempts by default");
+  assert.equal(body.attempts.length, 4);
 });
 
 test("compile: a sandbox failure carries its code/failures into the response and the failure row (D61)", async () => {

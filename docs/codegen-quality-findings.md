@@ -162,3 +162,48 @@ review_blocked code, `compile_failures` row), `tests/sandbox.test.js` (verb + li
 `tests/promptplay-recipes.test.js` (replay order/error label, flat and escaped plan parsing,
 inspect-builds failure helpers), `tests/promptplay-design-page.test.js` (code + de-duplicated reasons).
 
+## Fourth pass (D62): the system, not one bug — host contract, ui kit, deterministic checks
+
+The next compile failed with `review_blocked` on "3×3 groups do not have a thicker border". The
+trace (`compile_failures` / `inspect:builds --latest-failure`) showed **three root causes**, not one
+bad rule:
+
+| # | Root cause | Evidence |
+| --- | --- | --- |
+| 1 | **Host DOM contract was implicit and the test double diverged from the real frame.** The iframe provides only `#game-surface`, `#game-score`, `#game-restart` (`scripts/game-frame.js`), but all three attempts queried `doc.getElementById("difficulty-selector")` and `#game-message` — null in production, so the difficulty selector and the win/lose message never existed. The fake DOM also had an extra `#game-status` and lacked `classList`, so attempt 1 failed on `popover.classList.add("hidden")` (valid browser code) and the model removed `classList` from later attempts. | `att1..3.js` lines ~265 `getElementById('difficulty-selector')`; attempt 1 error `mount: Cannot read properties of undefined (reading 'add') (engine line 424)` |
+| 2 | **The spec knowledge was not reusable.** The hand-written Sudoku baseline already draws box borders correctly (`generate.js:1049-1056`) and the model was shown only a 3×3 tap `REFERENCE_ENGINE` plus a vague "border on the box edges" sentence. All three attempts wrote `border:2px` on every cell. | `att1.js:293`, `att2.js:290`, `att3.js:297` |
+| 3 | **Verification was generic and the LLM review was serial/unreliable.** No deterministic check read the DOM, so a missing difficulty control passed mount smoke (`if (diffContainer)` guard) and review missed it. Review attempt 2 reported only `lose-rule`; the border finding surfaced on attempt 3 — the last one — so the writer never received it. | trace attempts #2/#3 reviews, both 1 finding each |
+
+What changed:
+
+- **One host contract, one DOM.** `promptplay/contract.js` states the document holds ONLY the three
+  ids and names the `ui` kit as `mount`'s 4th argument; `promptplay/mountsmoke.js` now creates
+  exactly those three elements (no `#game-status`) and implements `classList`, `dataset`,
+  `offset*`, `getBoundingClientRect`, `getComputedStyle`, `parentElement`, `closest/matches`,
+  `insertBefore`, `window.innerWidth/Height`, … — and records every `getElementById` lookup so an
+  unknown host id that the engine never built becomes a failure.
+- **Pre-installed ui kit** (`promptplay/uikit.js`): `ui.grid` (correct thick box edges + shade),
+  `ui.difficultyBar`, `ui.popover` (hidden by default, positioned under the anchor), `ui.status`,
+  `ui.rng`, `ui.shuffle`. It is loaded by the sandbox runner and injected into the iframe
+  (`scripts/game-frame.js` serializes the factory into the init message; CSP allows `blob:` imports),
+  so browser and tests run the same code. The pages (`account/studio/index.html`, `g/index.html`)
+  load `/promptplay/uikit.js`.
+- **Deterministic convention checks** (`promptplay/uichecks.js`), run by the sandbox right after
+  mount and before any click: `unknown_host_element`, `ui_grid_missing`, `ui_difficulty_missing`,
+  `ui_difficulty_not_on_top`, `ui_pad_missing`, `ui_popover_visible_initially`,
+  `convention_group_border_missing` (flat identical borders / thin box edge),
+  `convention_group_shade_missing`. Failures already carry codes and go into the writer's next
+  attempt.
+- **A complete cell-game reference** (`REFERENCE_CELL_ENGINE`, included in CONTRACT_TEXT) that
+  uses the kit and passes validate + mount smoke + convention checks in the tests.
+- **Review prompt**: must report EVERY finding in one pass, gets the conventions list and the host
+  DOM / kit rules, and the repair list was widened to 6; attempts default to **4**
+  (`EVROC_CODEGEN_MAX_ATTEMPTS`, max 6) so a finding first seen on attempt 3 still gets a repair.
+
+Regression proof: running the three real failed engines through the new sandbox rejects each with
+`unknown_host_element` ×2, `ui_difficulty_missing`, `convention_group_border_missing`; attempt 1 no
+longer fails on `classList`. Guards: `tests/promptplay-mountsmoke.test.js` (DOM APIs, lookups),
+`tests/sandbox.test.js` (reference cell engine passes; unknown host id / flat border rejected),
+`tests/promptplay-recipes.test.js` (ui kit, contract text, review prompt),
+`tests/game-frame.test.js` (kit source in init), `tests/design-compile.test.js` (attempt budget 4).
+

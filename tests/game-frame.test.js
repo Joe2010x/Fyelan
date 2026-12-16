@@ -97,6 +97,22 @@ test("start posts the engine only after the frame loads, then immediately", () =
   assert.deepEqual(doc.node.contentWindow.messages[4], { type: "stop" });
 });
 
+test("the ui kit source travels with init when the page loaded the kit (D62)", () => {
+  const doc = fakeDoc();
+  const win = fakeWin();
+  win.FyelanPromptPlayUI = require("../promptplay/uikit.js");
+  const mount = frame.create(doc, win, {});
+  mount.start("code");
+  doc.node.listeners.load();
+  const init = doc.node.contentWindow.messages[0];
+  assert.equal(init.type, "init");
+  assert.equal(init.source, "code");
+  assert.match(init.kit, /^export default \(/);
+  assert.match(init.kit, /difficultyBar/);
+  assert.match(frame.DOCUMENT, /data\.kit/);
+  assert.match(frame.DOCUMENT, /mod\.mount\(document, window, data\.labels \|\| \{\}, ui\)/);
+});
+
 test("only the frame's own messages reach the callbacks", () => {
   const doc = fakeDoc();
   const win = fakeWin();

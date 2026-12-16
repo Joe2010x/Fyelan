@@ -20,7 +20,7 @@
     "</head><body>",
     "<div id=\"game-surface\"></div><div id=\"game-score\"></div><button id=\"game-restart\" type=\"button\">Restart</button>",
     "<script>",
-    "var handle = null; var url = null;",
+    "var handle = null; var url = null; var kitUrl = null;",
     "document.addEventListener('pointerdown', function () { try { window.focus(); } catch (error) {} });",
     "function post(type, payload) { parent.postMessage(Object.assign({ type: type }, payload || {}), '*'); }",
     "addEventListener('message', function (event) {",
@@ -28,16 +28,23 @@
     "  var data = event.data || {};",
     "  if (data.type === 'init') { init(data); }",
     "  else if (data.type === 'restart') { try { if (handle && handle.restart) handle.restart(); } catch (error) { post('error', { message: String(error && error.message || error) }); } }",
-    "  else if (data.type === 'stop') { try { if (handle && handle.stop) handle.stop(); } catch (error) {} if (url) { URL.revokeObjectURL(url); url = null; } }",
+    "  else if (data.type === 'stop') { try { if (handle && handle.stop) handle.stop(); } catch (error) {} if (url) { URL.revokeObjectURL(url); url = null; } if (kitUrl) { URL.revokeObjectURL(kitUrl); kitUrl = null; } }",
     "});",
     "function init(data) {",
     "  try {",
     "    if (url) { URL.revokeObjectURL(url); url = null; }",
+    "    if (kitUrl) { URL.revokeObjectURL(kitUrl); kitUrl = null; }",
     "    var restart = document.getElementById('game-restart');",
     "    if (restart) restart.textContent = (data.labels && data.labels.restart) || 'Restart';",
     "    url = URL.createObjectURL(new Blob([String(data.source || '')], { type: 'text/javascript' }));",
-    "    import(url).then(function (mod) {",
-    "      handle = mod.mount(document, window, data.labels || {}) || {};",
+    "    var kitPromise = Promise.resolve(null);",
+    "    if (data.kit) {",
+    "      kitUrl = URL.createObjectURL(new Blob([String(data.kit)], { type: 'text/javascript' }));",
+    "      kitPromise = import(kitUrl).then(function (loaded) { return loaded.default || loaded; }).catch(function () { return null; });",
+    "    }",
+    "    Promise.all([import(url), kitPromise]).then(function (loaded) {",
+    "      var mod = loaded[0]; var ui = loaded[1];",
+    "      handle = mod.mount(document, window, data.labels || {}, ui) || {};",
     "      try { window.focus(); } catch (error) {}",
     "      post('ready', { manifest: mod.manifest });",
     "    }).catch(function (error) { post('error', { message: String(error && error.message || error) }); });",
@@ -45,6 +52,22 @@
     "}",
     "</script></body></html>",
   ].join("");
+
+  /**
+   * The UI kit module source for the frame (D62): the loaded kit's factory, serialized as an ES
+   * module. The frame imports it from a blob URL (CSP allows `blob:`) and passes the result to
+   * `mount(doc, win, labels, ui)`. When the page did not load the kit the message stays kit-less,
+   * exactly like before the kit existed.
+   */
+  function kitModuleSource(win) {
+    try {
+      const api = win && win.FyelanPromptPlayUI;
+      if (!api || typeof api.factory !== "function") return "";
+      return `export default (${String(api.factory)})();`;
+    } catch {
+      return "";
+    }
+  }
 
   /** The labels a mounted engine may render; `t` is the page's translate function. */
   function labels(t) {
@@ -82,7 +105,12 @@
       const target = frame.contentWindow;
       if (target && typeof target.postMessage === "function") target.postMessage(message, "*");
     };
-    const init = () => post({ type: "init", source, labels: docLabels });
+    const init = () => {
+      const message = { type: "init", source, labels: docLabels };
+      const kit = (typeof options.kit === "string" && options.kit !== "") ? options.kit : kitModuleSource(win);
+      if (kit) message.kit = kit;
+      post(message);
+    };
     const onMessage = (event) => {
       if (!frame.contentWindow || event.source !== frame.contentWindow) return;
       const data = (event && event.data) || {};

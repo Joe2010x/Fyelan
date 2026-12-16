@@ -57,6 +57,8 @@
     // D61: the gateway ignores enable_thinking:false for gpt-oss-120b, so the budget covers both
     // the reasoning trace and the engine body; `complete()` retries once at double the budget.
     "EVROC_CODEGEN_MAX_TOKENS": "16000",
-    "EVROC_CODEGEN_MAX_TOKENS_CAP": "32000"
+    "EVROC_CODEGEN_MAX_TOKENS_CAP": "32000",
+    // D62: plan → write → validate (replay + mount smoke + ui convention checks) → review → repair.
+    "EVROC_CODEGEN_MAX_ATTEMPTS": "4"
   }
 }

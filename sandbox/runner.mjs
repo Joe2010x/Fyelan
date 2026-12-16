@@ -41,7 +41,9 @@ function loadContract() {
       const generate = require(`${base}generate.js`);
       const mountSmoke = require(`${base}mountsmoke.js`);
       const errcodes = require(`${base}errcodes.js`);
-      return { contract, generate, mountSmoke, errcodes };
+      const uikit = require(`${base}uikit.js`);
+      const uichecks = require(`${base}uichecks.js`);
+      return { contract, generate, mountSmoke, errcodes, uikit, uichecks };
     } catch (error) {
       lastError = error;
     }
@@ -116,7 +118,7 @@ if (request.mode === "validate") {
     return at ? `${message} (engine line ${at.line}: ${JSON.stringify(at.snippet || "")})` : message;
   };
   try {
-    const { contract, generate, mountSmoke, errcodes } = loadContract();
+    const { contract, generate, mountSmoke, errcodes, uikit, uichecks } = loadContract();
     const C = errcodes && errcodes.CODES ? errcodes.CODES : null;
     const code = (key, fallback) => (C && C[key]) || fallback;
     const check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
@@ -170,7 +172,13 @@ if (request.mode === "validate") {
     let smoke = null;
     if (failures.length === 0 && mod && typeof mod.mount === "function" && mountSmoke && typeof mountSmoke.run === "function") {
       try {
-        smoke = mountSmoke.run(mod, request.manifest || mod.manifest || null);
+        smoke = mountSmoke.run(mod, request.manifest || mod.manifest || null, {
+          ui: uikit,
+          config: mod.config || null,
+          checks: uichecks && typeof uichecks.run === "function"
+            ? (ctx) => uichecks.run({ ...ctx, engine: mod })
+            : null,
+        });
       } catch (error) {
         smoke = {
           ok: false,
@@ -183,10 +191,12 @@ if (request.mode === "validate") {
         const smokeErrors = Array.isArray(smoke.errors) ? smoke.errors : [];
         const smokeDetails = Array.isArray(smoke.details) ? smoke.details : [];
         smokeErrors.forEach((message, index) => {
-          const stack = smokeDetails[index] && smokeDetails[index].stack;
+          const detail = smokeDetails[index] || {};
+          const stack = detail.stack;
           const full = withLine(String(message), stack);
           errors.push(full);
-          addFailure(code("MOUNT_SMOKE_FAILED", E.MOUNT_SMOKE_FAILED), full, {
+          const failureCode = detail.code || code("MOUNT_SMOKE_FAILED", E.MOUNT_SMOKE_FAILED);
+          addFailure(failureCode, full, {
             ...(locOf(stack) || { line: null, snippet: null }),
           });
         });

@@ -99,6 +99,7 @@ test("the sandbox runs a Sudoku build and its hash matches the build", async () 
 
 test("the sandbox validates a compiled engine with the canonical hash", async () => {
   const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "tap"; // REFERENCE_ENGINE is a tap game; grid checks are tested elsewhere
   const manifest = generate.buildManifest(spec);
   const config = generate.engineConfig(spec);
   const source = contract.wrapEngineSource({ manifest, config, body: contract.REFERENCE_ENGINE });
@@ -120,6 +121,7 @@ test("the sandbox validates a compiled engine with the canonical hash", async ()
 
 test("the sandbox replay exercises the exported cell verbs (D59)", async () => {
   const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "tap"; // the tap reference stays valid; only the replay cell verbs matter here
   const manifest = generate.buildManifest(spec);
   const config = generate.engineConfig(spec);
   const body = `${contract.REFERENCE_ENGINE}
@@ -134,6 +136,72 @@ function withDifficulty(state, level) { return { ...state, difficulty: level }; 
   const run = await runEngine({ source, script: "compiled-v1" });
   assert.equal(run.ok, true, run.detail);
   assert.equal(run.result.hash, result.result.hash, "the build and the run agree");
+});
+
+test("the reference cell engine passes the sandbox, the mount smoke and the convention checks (D62)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const source = contract.wrapEngineSource({ manifest, config, body: contract.REFERENCE_CELL_ENGINE });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, true, (result.result.errors || []).join("; "));
+  assert.equal(result.result.cellVerbs, true);
+  assert.ok(result.result.mount && result.result.mount.stopped === true);
+  assert.deepEqual(result.result.codes, []);
+});
+
+test("a cell engine that queries a host id it never builds is rejected (D62)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = contract.REFERENCE_CELL_ENGINE.replace(
+    "function mount(doc, win, labels, ui) {",
+    'function mount(doc, win, labels, ui) {\n  doc.getElementById("difficulty-selector");',
+  );
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("unknown_host_element"), JSON.stringify(result.result.codes));
+  assert.match(
+    (result.result.failures || []).map((entry) => entry.message).join("; "),
+    /#difficulty-selector.*does not provide/,
+  );
+});
+
+test("a flat grid whose cells all share the group border width is rejected (D62)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    'function tap(state, x, y) { return state; }',
+    'function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }',
+    'function isFinished(state) { return state.phase === "over"; }',
+    'function score(state) { return 0; }',
+    'function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }',
+    'function mount(doc, win, labels, ui) {',
+    '  const surface = doc.getElementById("game-surface");',
+    '  const diff = ui.difficultyBar({ doc, levels: config.difficulty, onChange() {} });',
+    '  const pad = ui.popover({ doc });',
+    '  const grid = doc.createElement("div");',
+    '  for (let y = 0; y < 9; y += 1) for (let x = 0; x < 9; x += 1) { const cell = doc.createElement("button"); cell.setAttribute("data-cell", x + "," + y); cell.setAttribute("style", "border:2px solid #000;width:36px;height:36px;"); grid.appendChild(cell); }',
+    '  const status = ui.status({ doc });',
+    '  grid.appendChild(pad.root);',
+    '  surface.append(diff.root, grid, status.root);',
+    '  let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });',
+    '  return { getState: () => createState(), restart() {}, stop() { win.cancelAnimationFrame(raf); } };',
+    '}',
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("convention_group_border_missing"), JSON.stringify(result.result.codes));
+  const failure = (result.result.failures || []).find((entry) => entry.code === "convention_group_border_missing");
+  assert.match(failure.message, /3×3 boxes are not separated by a thicker border/);
 });
 
 test("the sandbox names the failing cell verb and its generated line (D61)", async () => {
@@ -322,6 +390,7 @@ test("the sandbox service requires its token and returns the build's replay", as
     assert.equal(body.result.hash, built.report.replay.hash);
 
     const compiledSpec = schema.sampleDesign();
+    compiledSpec.rules.mechanicKind = "tap";
     const compiledManifest = generate.buildManifest(compiledSpec);
     const compiledConfig = generate.engineConfig(compiledSpec);
     const compiledSource = contract.wrapEngineSource({

@@ -26,6 +26,8 @@ PLAY_URL=http://localhost:8123
 # EVROC_CODEGEN_MAX_TOKENS_CAP=32000
 # The codegen call timeout in ms (default 180000 — a bigger game takes longer to write).
 # EVROC_CODEGEN_TIMEOUT_MS=180000
+# The plan → write → validate → review → repair attempts per compile (D62; default 4, max 6).
+# EVROC_CODEGEN_MAX_ATTEMPTS=4
 # The codegen loop (D60): plan → write → validate → self-review → repair. Set to "off" to fall back
 # to the one-shot restate → write → validate loop.
 # EVROC_CODEGEN_LOOP=on

@@ -96,6 +96,55 @@ test("the mount smoke rejects a stop() that leaves the frame loop running", () =
   assert.ok(result.errors.some((line) => /did not stop the frame loop/.test(line)), result.errors.join("; "));
 });
 
+test("the fake host supports the DOM APIs generated engines commonly use (D62)", () => {
+  const engine = {
+    mount(doc, win) {
+      const surface = doc.getElementById("game-surface");
+      const node = doc.createElement("button");
+      node.classList.add("cell", "selected");
+      node.classList.remove("selected");
+      node.classList.toggle("flagged", true);
+      node.dataset.col = "3";
+      node.setAttribute("data-row", "4");
+      assert.equal(node.getAttribute("data-row"), "4");
+      assert.equal(node.dataset.col, "3");
+      const rect = node.getBoundingClientRect();
+      assert.equal(rect.width, 0);
+      assert.equal(node.offsetLeft, 0);
+      assert.equal(typeof win.getComputedStyle(node).getPropertyValue, "function");
+      surface.append(node);
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return { getState: () => ({}), restart: () => {}, stop: () => { win.cancelAnimationFrame(raf); } };
+    },
+  };
+  const result = mountSmoke.run(engine, {});
+  assert.equal(result.ok, true, result.errors.join("; "));
+  // The fake host has exactly the three real document ids — no #game-status.
+  const host = mountSmoke.makeDocument();
+  assert.equal(host.document.getElementById("game-status"), null);
+  assert.equal(host.document.getElementById("game-surface") !== null, true);
+  assert.deepEqual(host.lookups.map((entry) => entry.id), ["game-status", "game-surface"]);
+});
+
+test("the mount smoke records host id lookups for the convention checks (D62)", () => {
+  const engine = {
+    mount(doc, win) {
+      doc.getElementById("difficulty-selector");
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return { getState: () => ({}), restart: () => {}, stop: () => { win.cancelAnimationFrame(raf); } };
+    },
+  };
+  let seen = null;
+  const result = mountSmoke.run(engine, {}, {
+    checks: (ctx) => {
+      seen = ctx.host.lookups;
+      return { failures: [] };
+    },
+  });
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.deepEqual(seen, [{ id: "difficulty-selector", found: false }]);
+});
+
 test("the reference shape passes the mount smoke and the contract version moved to v4", () => {
   assert.equal(contract.CONTRACT_VERSION, "engine-contract-4");
   assert.match(contract.CONTRACT_TEXT, /build the nodes ONCE inside mount\(\)/);

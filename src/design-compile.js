@@ -25,7 +25,7 @@ import errcodes from "../promptplay/errcodes.js";
 const E = errcodes.CODES;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 512 * 1024;
-const MAX_ATTEMPTS = 3;
+const DEFAULT_MAX_ATTEMPTS = 4;
 const SANDBOX_TIMEOUT_MS = 20_000;
 // Token/size budgets (measured on evroc gpt-oss-120b, 2026-12-16): the gateway ignores
 // `enable_thinking:false` for this model, so reasoning competes with the answer; codegen gets
@@ -450,14 +450,14 @@ async function planOnce(env, { spec, briefText, acceptance, understanding, conve
 }
 
 /** The review call (D60): check the engine against the brief before accepting it. */
-async function reviewOnce(env, { spec, briefText, acceptance, source, plan, understanding, manifest = null, config = null }) {
+async function reviewOnce(env, { spec, briefText, acceptance, conventions = [], source, plan, understanding, manifest = null, config = null }) {
   const ask = async (maxTokens) => {
     const prompt = contract.buildReviewPrompt({
-      spec, brief: briefText, acceptance, source, plan, understanding, manifest, config,
+      spec, brief: briefText, acceptance, conventions, source, plan, understanding, manifest, config,
     });
     if (typeof env.reviewEngine === "function") {
       const result = await env.reviewEngine({
-        ...prompt, spec, brief: briefText, acceptance, source, plan, understanding, manifest, config,
+        ...prompt, spec, brief: briefText, acceptance, conventions, source, plan, understanding, manifest, config,
       });
       return typeof result === "string" ? result : (result?.text ?? "");
     }
@@ -728,6 +728,9 @@ async function compileDesign(env, userId, body, emit) {
   // skips the plan and review calls, leaving the original restate → write → validate loop.
   const buildNotes = recipes && typeof recipes.forCodegen === "function" ? recipes.forCodegen(spec) : "";
   const loopEnabled = String(env.EVROC_CODEGEN_LOOP || "").toLowerCase() !== "off";
+  const conventions = brief && typeof brief.conventionsFor === "function" ? brief.conventionsFor(spec, "en") : [];
+  const attemptsValue = Number(env.EVROC_CODEGEN_MAX_ATTEMPTS);
+  const maxAttempts = Number.isInteger(attemptsValue) && attemptsValue > 0 ? Math.min(attemptsValue, 6) : DEFAULT_MAX_ATTEMPTS;
   let plan = null;
   let planThinking = null;
   let planRaw = null;
@@ -754,7 +757,7 @@ async function compileDesign(env, userId, body, emit) {
   let lastReview = null;
   let lastReviewRaw = null;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     send({ stage: "codegen", attempt });
     let compiled;
     try {
@@ -858,7 +861,7 @@ async function compileDesign(env, userId, body, emit) {
     if (loopEnabled) {
       send({ stage: "reviewing", attempt });
       const reviewed = await reviewOnce(env, {
-        spec, briefText, acceptance, source: extracted.body, plan, understanding, manifest, config,
+        spec, briefText, acceptance, conventions, source: extracted.body, plan, understanding, manifest, config,
       });
       review = reviewed.review;
       lastReview = review;
@@ -869,7 +872,7 @@ async function compileDesign(env, userId, body, emit) {
         send({ stage: "reviewed", pass: review.pass, findings: review.findings.length });
         const block = review.findings.filter((finding) => finding.severity === "block");
         if (review.pass === false || block.length > 0) {
-          const chosen = (block.length > 0 ? block : review.findings).slice(0, 4);
+          const chosen = (block.length > 0 ? block : review.findings).slice(0, 6);
           const findings = chosen.map((finding) => (
             `self-review${finding.acceptanceId ? ` (${finding.acceptanceId})` : ""}: ${finding.issue}${finding.fix ? ` — fix: ${finding.fix}` : ""}`
           ));
@@ -877,7 +880,7 @@ async function compileDesign(env, userId, body, emit) {
             findings.push("self-review: the reviewer marked the engine as failing without a concrete finding");
           }
           traceAttempts[traceAttempts.length - 1].review = review;
-          if (attempt < MAX_ATTEMPTS) {
+          if (attempt < maxAttempts) {
             errors = findings;
             previous = extracted.body;
             send({ stage: "repair", attempt: attempt + 1, errors });

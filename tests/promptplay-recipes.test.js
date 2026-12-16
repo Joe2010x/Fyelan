@@ -68,6 +68,50 @@ test("the canonical replay gives a cell game a puzzle first and names the failin
   assert.throws(() => contract.replayCompiled(badReturn), /tap\(state, 0, 0\) returned undefined/);
 });
 
+test("the ui kit builds grouped grids with thick box edges, difficulty bar, popover and status (D62)", () => {
+  const ui = require("../promptplay/uikit.js");
+  const mountSmoke = require("../promptplay/mountsmoke.js");
+  const host = mountSmoke.makeDocument();
+  const grid = ui.grid({ doc: host.document, rows: 9, cols: 9, groupCols: 3, groupRows: 3, cellPx: 36, gapPx: 2, groupBorderPx: 2, shade: true });
+  assert.equal(grid.cells.length, 81);
+  assert.match(grid.cells[3].getAttribute("style"), /border-left:2px solid/);
+  assert.match(grid.cells[1].getAttribute("style"), /border-left:1px solid/);
+  assert.equal(grid.cells[0].getAttribute("data-cell"), "0,0");
+  const diff = ui.difficultyBar({ doc: host.document, levels: ["easy", "medium", "hard"], onChange: () => {} });
+  assert.equal(diff.buttons.length, 3);
+  assert.equal(diff.buttons[0].getAttribute("data-level"), "easy");
+  const pad = ui.popover({ doc: host.document });
+  assert.equal(pad.isOpen(), false);
+  assert.equal(pad.root.getAttribute("data-open"), "false");
+  pad.show(grid.cells[0]);
+  assert.equal(pad.isOpen(), true);
+  pad.hide();
+  assert.equal(pad.isOpen(), false);
+  const status = ui.status({ doc: host.document });
+  status.set("Solved!");
+  assert.equal(status.root.textContent, "Solved!");
+  const rng = ui.rng(7);
+  const value = rng();
+  assert.ok(value >= 0 && value <= 1);
+  assert.equal(ui.shuffle([1, 2, 3, 4], 7).length, 4);
+});
+
+test("the contract tells the writer the host DOM, the ui kit and the grouped-border rule (D62)", () => {
+  assert.match(contract.CONTRACT_TEXT, /ONLY three elements: #game-surface, #game-score and #game-restart/);
+  assert.match(contract.CONTRACT_TEXT, /ui\.grid\(/);
+  assert.match(contract.CONTRACT_TEXT, /never give every cell the group border width/i);
+  assert.match(contract.CONTRACT_TEXT, /REFERENCE CELL GAME/);
+  assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.difficultyBar("));
+  assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.popover("));
+  const notes = recipes.forCodegen(schema.sampleDesign());
+  assert.match(notes, /ui\.grid/);
+  assert.match(notes, /never give every cell the group border width/);
+  const review = contract.buildReviewPrompt({ spec: schema.sampleDesign(), conventions: ["boxes are bordered"], source: "x" });
+  assert.match(review.system, /EVERY finding/);
+  assert.match(review.system, /#difficulty-selector/);
+  assert.match(review.user, /"conventions":\["boxes are bordered"\]/);
+});
+
 test("the build inspector flags the old per-frame rebuild and reports the Sudoku verbs (D59)", () => {
   const inspect = require("../scripts/inspect-builds.js");
   const old = `
