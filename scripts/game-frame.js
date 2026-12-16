@@ -9,10 +9,24 @@
  * UMD so `node --test` can read the document without a DOM.
  */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanGameFrame = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
+  // Pages deployed before the uikit script tag (cached HTML, older /g pages) still need the kit for
+  // engines that call ui.*: load it on demand when the global is missing. The kit source is read
+  // at init time, so a late load still reaches the next frame init.
+  if (root && root.document && !root.FyelanPromptPlayUI && typeof root.document.createElement === "function") {
+    try {
+      const script = root.document.createElement("script");
+      script.src = "/promptplay/uikit.js";
+      script.async = true;
+      const host = root.document.head || root.document.documentElement;
+      if (host && typeof host.appendChild === "function") host.appendChild(script);
+    } catch {
+      // the kit stays optional; the convention checks / frame error explain a missing ui
+    }
+  }
   const DOCUMENT = [
     "<!doctype html><html><head><meta charset=\"utf-8\">",
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">",

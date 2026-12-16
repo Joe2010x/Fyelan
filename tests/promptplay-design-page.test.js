@@ -422,6 +422,9 @@ function boot({
   context.FyelanPromptPlayGenerate = generate;
   context.FyelanPromptPlayCodeview = codeview;
   context.FyelanGameFrame = require("../scripts/game-frame.js");
+  // D62: the real Studio HTML loads /promptplay/uikit.js before game-frame.js; the frame helper
+  // serializes its factory into the init message so mount(doc, win, labels, ui) receives the kit.
+  context.FyelanPromptPlayUI = require("../promptplay/uikit.js");
   context.FyelanI18n = i18n;
 
   vm.createContext(context);
@@ -719,6 +722,8 @@ test("a confirmed design compiles and mounts the model engine in a sandboxed fra
   assert.equal(frame.messages.length, 1, "the frame receives the compiled source");
   assert.equal(frame.messages[0].type, "init");
   assert.equal(frame.messages[0].source, COMPILED_SOURCE);
+  assert.match(frame.messages[0].kit, /^export default \(/, "the frame init carries the ui kit (D62)");
+  assert.match(frame.messages[0].kit, /difficultyBar/);
 
   page.context.dispatchMessage({ type: "ready" }, frame.contentWindow);
   assert.match(page.dom.getElementById("generated-status").textContent, /Compiled and running/);

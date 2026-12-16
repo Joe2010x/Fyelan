@@ -1084,6 +1084,9 @@
   // the old mount is stopped and its section removed, so a fixed design can be played again.
   let playArea = null;
   let mountedGame = null;
+  // The shared frame handle (D51/D62): created through FyelanGameFrame.create so the init message
+  // carries the ui kit; see ensurePlayArea.
+  let frameHandle = null;
 
   /** Read a dotted path from the spec (undefined when it is absent). */
   function getPath(spec, path) {
@@ -1187,15 +1190,16 @@
     hint.className = "generated-hint";
     hint.textContent = t("pp.play.compiledHint");
 
-    const frame = doc.createElement("iframe");
-    frame.id = "generated-frame";
-    frame.className = "generated-frame";
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("title", t("pp.play.heading"));
-    frame.setAttribute("srcdoc", gameFrame.DOCUMENT);
-    frame.addEventListener("load", () => {
-      postToFrame({ type: "init", source: codeSource ? codeSource.source : "", labels: playLabels() });
+    // Use the shared frame helper (D51/D62), not a hand-rolled init: it injects the ui kit with the
+    // init message so `mount(doc, win, labels, ui)` receives it. A hand-rolled init here lacked
+    // `kit`, so `ui.difficultyBar(...)` threw in the frame and the Preview stayed blank.
+    frameHandle = gameFrame.create(doc, win, {
+      id: "generated-frame",
+      className: "generated-frame",
+      title: t("pp.play.heading"),
+      labels: playLabels(),
     });
+    const frame = frameHandle.frame;
 
     const status = doc.createElement("p");
     status.id = "generated-status";
@@ -1231,6 +1235,9 @@
     if (host) host.append(section);
     if (previewEmpty) previewEmpty.hidden = true;
     playArea = section;
+    // The frame's load listener (registered by gameFrame.create) posts the init message; start()
+    // sets the source it will send, and immediately posts when the frame has already loaded.
+    frameHandle.start(codeSource ? codeSource.source : "");
     return section;
   }
 
@@ -1261,7 +1268,7 @@
       };
     }
     ensurePlayArea();
-    mountedGame = { stop() { postToFrame({ type: "stop" }); } };
+    mountedGame = { stop() { if (frameHandle) frameHandle.stop(); else postToFrame({ type: "stop" }); } };
     renderCodePanel();
     // A project's build history is listed next to the code; a legacy draft has no project row.
     if (currentDesignId) loadBuildHistory();
@@ -1276,6 +1283,11 @@
   function unmountGame() {
     if (mountedGame && typeof mountedGame.stop === "function") mountedGame.stop();
     mountedGame = null;
+    if (frameHandle) {
+      // Stop the loop, revoke the blob URLs and remove the frame's window listener.
+      try { frameHandle.destroy(); } catch { /* already gone */ }
+      frameHandle = null;
+    }
     removeCodePanel();
     if (playArea) {
       if (playArea.parentNode && playArea.parentNode.removeChild) playArea.parentNode.removeChild(playArea);
