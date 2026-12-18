@@ -307,148 +307,6 @@ function traceAttempt(attempt, compiled, errors) {
   };
 }
 
-/**
- * The restatement call (D55): before writing any code the implementation model says what it
- * understood — or says it does not understand and asks. Returns
- * `{ status: "ok", restatement } | { status: "clarify", verdict, restatement } | { status: "skipped", reason }`.
- * A transport/parse failure is *skipped* (the compiler still runs, as before D55); a model that
- * answers `understood: false`, misses an acceptance id or raises a question is *clarify* — no code.
- */
-async function restateOnce(env, { spec, briefText, acceptance, conversation, previousRevisions = [], specChanges = [] }) {
-  const prompt = contract.buildRestatePrompt({
-    spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
-  });
-  // One JSON verdict, retried once when the answer was cut off by the token budget. Before this,
-  // `complete` returned truncated text with a non-empty `content`, so the parse failure was stored
-  // as "unreadable restatement" every time (no understanding reached the codegen call).
-  const ask = async (maxTokens) => {
-    if (typeof env.restateEngine === "function") {
-      const result = await env.restateEngine({
-        ...prompt, spec, brief: briefText, acceptance, conversation, previousRevisions, specChanges,
-      });
-      return {
-        text: typeof result === "string" ? result : (result?.text ?? ""),
-        reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
-        finishReason: result && typeof result.finishReason === "string" ? result.finishReason : null,
-        usage: result && typeof result.usage === "object" ? result.usage : null,
-      };
-    }
-    return complete(env, {
-      ...prompt,
-      temperature: 0,
-      maxTokens,
-      timeoutMs: HELPER_TIMEOUT_MS,
-      thinking: false,
-      reasoningEffort: HELPER_REASONING_EFFORT,
-    });
-  };
-  let text = "";
-  let reasoning = null;
-  let finishReason = null;
-  let usage = null;
-  try {
-    const first = await ask(HELPER_DEFAULT_MAX_TOKENS);
-    text = first.text || "";
-    reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
-    finishReason = first.finishReason || null;
-    usage = first.usage || null;
-  } catch (error) {
-    return { status: "skipped", reason: String((error && error.message) || error) };
-  }
-  let restatement = contract.parseRestatement(text);
-  if (!restatement) {
-    // Retry once with more room: a cut-off JSON answer is the common failure; junk gets one chance
-    // to answer again too, and the raw text of the last answer still travels with the trace.
-    try {
-      const retry = await ask(HELPER_RETRY_MAX_TOKENS);
-      if (retry.text) {
-        text = retry.text;
-        finishReason = retry.finishReason || null;
-        usage = retry.usage || usage;
-        restatement = contract.parseRestatement(text);
-      }
-    } catch {
-      // keep the first answer as the raw trace
-    }
-  }
-  if (!restatement) {
-    return {
-      status: "skipped",
-      reason: finishReason === "length" ? "restatement truncated" : "unreadable restatement",
-      raw: text,
-      reasoning,
-      finishReason,
-      usage,
-    };
-  }
-  const verdict = contract.checkRestatement(restatement, acceptance);
-  if (!verdict.ok) return { status: "clarify", verdict, restatement, reasoning, raw: text, finishReason, usage };
-  return { status: "ok", restatement, reasoning, raw: text, finishReason, usage };
-}
-
-/** The plan call (D60): a short JSON implementation plan before the engine is written. */
-async function planOnce(env, { spec, briefText, acceptance, understanding, conversation, buildNotes }) {
-  const prompt = contract.buildPlanPrompt({
-    spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
-  });
-  const ask = async (maxTokens) => {
-    if (typeof env.planEngine === "function") {
-      const result = await env.planEngine({
-        ...prompt, spec, brief: briefText, acceptance, understanding, conversation, buildNotes,
-      });
-      return {
-        text: typeof result === "string" ? result : (result?.text ?? ""),
-        reasoning: typeof result?.reasoning === "string" ? result.reasoning : null,
-        finishReason: result && typeof result.finishReason === "string" ? result.finishReason : null,
-        usage: result && typeof result.usage === "object" ? result.usage : null,
-      };
-    }
-    return complete(env, {
-      ...prompt,
-      temperature: 0.2,
-      maxTokens,
-      timeoutMs: HELPER_TIMEOUT_MS,
-      thinking: false,
-      reasoningEffort: HELPER_REASONING_EFFORT,
-    });
-  };
-  let text = "";
-  let reasoning = null;
-  let finishReason = null;
-  let usage = null;
-  try {
-    const first = await ask(HELPER_DEFAULT_MAX_TOKENS);
-    text = first.text || "";
-    reasoning = typeof first.reasoning === "string" ? first.reasoning : null;
-    finishReason = first.finishReason || null;
-    usage = first.usage || null;
-  } catch {
-    return { plan: null, reasoning: null, raw: "", finishReason: null, usage: null };
-  }
-  let plan = contract.parsePlan(text);
-  if (!plan) {
-    try {
-      const retry = await ask(HELPER_RETRY_MAX_TOKENS);
-      if (retry.text) {
-        text = retry.text;
-        if (typeof retry.reasoning === "string") reasoning = retry.reasoning;
-        finishReason = retry.finishReason || null;
-        usage = retry.usage || usage;
-        plan = contract.parsePlan(text);
-      }
-    } catch {
-      // keep the first answer as the raw trace
-    }
-  }
-  return {
-    plan,
-    reasoning: reasoning ? reasoning.slice(0, MAX_TRACE_THINKING) : null,
-    raw: text.slice(0, MAX_TRACE_RAW),
-    finishReason,
-    usage,
-  };
-}
-
 /** The review call (D60): check the engine against the brief before accepting it. */
 async function reviewOnce(env, { spec, briefText, acceptance, conventions = [], source, plan, understanding, manifest = null, config = null }) {
   const ask = async (maxTokens) => {
@@ -682,72 +540,28 @@ async function compileDesign(env, userId, body, emit) {
   const specChanges = specChangesFromChain(chain, spec);
   const changes = [...new Set([...cleanChanges(body && body.changes), ...specChanges])].slice(0, 20);
 
-  // The restatement gate (D55): the implementation model says what it understood first — or says it
-  // does not understand and asks. A question/conflict/missing acceptance id refuses to compile (409)
-  // and no build is stored; a failed or unreadable call is skipped so the compiler still runs.
-  send({ stage: "restating" });
-  const restated = await restateOnce(env, {
-    spec, briefText, acceptance, conversation: transcript, previousRevisions, specChanges,
-  });
-  if (restated.status === "clarify") {
-    send({ stage: "clarify", reason: restated.verdict.reason, questions: restated.verdict.questions.length });
-    return {
-      status: 409,
-      body: {
-        error: "needs_clarification",
-        reason: restated.verdict.reason,
-        questions: restated.verdict.questions,
-        conflicts: restated.verdict.conflicts,
-        missing: restated.verdict.missing,
-        restatement: restated.restatement,
-        restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
-        restateRaw: typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null,
-      },
-    };
-  }
-  if (restated.status === "ok") {
-    send({
-      stage: "restated",
-      goal: restated.restatement.goal,
-      assumptions: restated.restatement.assumptions,
-    });
-  }
-  const understanding = restated.status === "ok" ? restated.restatement : null;
-  const restatementRecord = restated.status === "ok"
-    ? restated.restatement
-    : { skipped: true, reason: restated.reason };
-  const restateThinking = typeof restated.reasoning === "string"
-    ? restated.reasoning.slice(0, MAX_TRACE_THINKING)
-    : null;
-  // D57: the raw answer is kept so an "unreadable restatement" can be diagnosed instead of guessed.
-  const restateRaw = typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null;
-  const restateFinishReason = restated.finishReason || null;
-  const restateUsage = restated.usage || null;
+  // Spark has already completed and confirmed the design. The confirmed spec and its normative
+  // brief go directly to codegen; do not make a second model restate them or let a separate planner
+  // introduce another interpretation. Keep old trace fields populated with explicit skipped values
+  // so existing build readers remain compatible.
+  const restatementRecord = { skipped: true, reason: "confirmed spec is the source of truth" };
+  const restateThinking = null;
+  const restateRaw = null;
+  const restateFinishReason = null;
+  const restateUsage = null;
+  const understanding = null;
 
-  // The build loop (D59/D60): plan → write → validate → review → repair. `EVROC_CODEGEN_LOOP=off`
-  // skips the plan and review calls, leaving the original restate → write → validate loop.
+  // The build loop: write → validate → review → repair. `EVROC_CODEGEN_LOOP=off` skips review.
   const buildNotes = recipes && typeof recipes.forCodegen === "function" ? recipes.forCodegen(spec) : "";
   const loopEnabled = String(env.EVROC_CODEGEN_LOOP || "").toLowerCase() !== "off";
   const conventions = brief && typeof brief.conventionsFor === "function" ? brief.conventionsFor(spec, "en") : [];
   const attemptsValue = Number(env.EVROC_CODEGEN_MAX_ATTEMPTS);
   const maxAttempts = Number.isInteger(attemptsValue) && attemptsValue > 0 ? Math.min(attemptsValue, 6) : DEFAULT_MAX_ATTEMPTS;
-  let plan = null;
-  let planThinking = null;
-  let planRaw = null;
-  let planFinishReason = null;
-  let planUsage = null;
-  if (loopEnabled) {
-    send({ stage: "planning" });
-    const planned = await planOnce(env, {
-      spec, briefText, acceptance, understanding, conversation: transcript, buildNotes,
-    });
-    plan = planned.plan;
-    planThinking = planned.reasoning || null;
-    planRaw = typeof planned.raw === "string" && planned.raw !== "" ? planned.raw.slice(0, MAX_TRACE_RAW) : null;
-    planFinishReason = planned.finishReason || null;
-    planUsage = planned.usage || null;
-    if (plan) send({ stage: "planned", layout: plan.layout });
-  }
+  const plan = null;
+  const planThinking = null;
+  const planRaw = null;
+  const planFinishReason = null;
+  const planUsage = null;
 
   let previous = null;
   let errors = [];
@@ -763,8 +577,8 @@ async function compileDesign(env, userId, body, emit) {
     try {
       compiled = await compileOnce(env, {
         spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-        briefText, conversation: transcript, changes, understanding, previousRevisions, specChanges,
-        buildNotes, plan,
+        briefText, conversation: transcript, changes, previousRevisions, specChanges,
+        buildNotes,
       });
     } catch (error) {
       const reason = String((error && error.message) || error);
@@ -869,27 +683,10 @@ async function compileDesign(env, userId, body, emit) {
         lastReviewRaw = reviewed.raw.slice(0, MAX_TRACE_RAW);
       }
       if (review) {
-        send({ stage: "reviewed", pass: review.pass, findings: review.findings.length });
-        const block = review.findings.filter((finding) => finding.severity === "block");
-        if (review.pass === false || block.length > 0) {
-          const chosen = (block.length > 0 ? block : review.findings).slice(0, 6);
-          const findings = chosen.map((finding) => (
-            `self-review${finding.acceptanceId ? ` (${finding.acceptanceId})` : ""}: ${finding.issue}${finding.fix ? ` — fix: ${finding.fix}` : ""}`
-          ));
-          if (findings.length === 0) {
-            findings.push("self-review: the reviewer marked the engine as failing without a concrete finding");
-          }
-          traceAttempts[traceAttempts.length - 1].review = review;
-          if (attempt < maxAttempts) {
-            errors = findings;
-            previous = extracted.body;
-            send({ stage: "repair", attempt: attempt + 1, errors });
-            continue;
-          }
-          errors = findings;
-          failureCode = E.REVIEW_BLOCKED;
-          break;
-        }
+        // The reviewer is a second model reading code, not an executable acceptance test. Keep its
+        // findings for the user and trace, but never let a subjective finding override a successful
+        // sandbox result or send the engine through another interpretation loop.
+        send({ stage: "reviewed", pass: review.pass, findings: review.findings.length, advisory: true });
       }
     }
 
@@ -918,6 +715,7 @@ async function compileDesign(env, userId, body, emit) {
       planUsage,
       review,
       reviewRaw: lastReviewRaw,
+      reviewMode: "advisory",
       // D57: everything the refinement prompt needs from this build, and everything a later
       // "why is this game bad?" question needs to read back.
       instruction,
@@ -957,6 +755,7 @@ async function compileDesign(env, userId, body, emit) {
         restatement: restatementRecord,
         plan,
         review,
+        reviewMode: "advisory",
         changes,
         specChanges,
         // D57: what this build was asked for — the next refinement's chain reads it back.
