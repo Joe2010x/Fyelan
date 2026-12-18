@@ -64,6 +64,63 @@ test("the mount smoke accepts an engine that builds its DOM once and stops its l
   assert.ok(result.stats.nodes > 0);
 });
 
+test("the mount smoke rejects a click-input game whose controls do nothing", () => {
+  const engine = {
+    mount(doc, win) {
+      const button = doc.createElement("button");
+      button.textContent = "Play";
+      doc.getElementById("game-surface").append(button);
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return { getState: () => ({ started: false }), restart() {}, stop() { win.cancelAnimationFrame(raf); } };
+    },
+  };
+  const result = mountSmoke.run(engine, {}, { config: { input: "click" } });
+  assert.equal(result.ok, false);
+  assert.equal(result.stats.interactive, false);
+  assert.ok(result.errors.some((line) => /click input did not change/.test(line)), result.errors.join("; "));
+});
+
+test("the mount smoke can exercise click handlers attached to the game surface", () => {
+  const engine = {
+    mount(doc, win) {
+      let taps = 0;
+      const surface = doc.getElementById("game-surface");
+      surface.addEventListener("click", () => { taps += 1; });
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return { getState: () => ({ taps }), restart() {}, stop() { win.cancelAnimationFrame(raf); } };
+    },
+  };
+  const result = mountSmoke.run(engine, {}, { config: { input: "click" } });
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.equal(result.stats.interactive, true);
+});
+
+test("the mount smoke drives and verifies a keyboard-input game", () => {
+  const engine = {
+    mount(doc, win) {
+      let moves = 0;
+      const label = doc.createElement("div");
+      label.textContent = "0";
+      doc.getElementById("game-surface").append(label);
+      win.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") {
+          moves += 1;
+          label.textContent = String(moves);
+        }
+      });
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return {
+        getState: () => ({ moves }),
+        restart() { moves = 0; label.textContent = "0"; },
+        stop() { win.cancelAnimationFrame(raf); },
+      };
+    },
+  };
+  const result = mountSmoke.run(engine, {}, { config: { input: "keyboard" } });
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.equal(result.stats.interactive, true);
+});
+
 test("the mount smoke rejects the per-frame DOM rebuild the old reference shape taught", () => {
   const result = mountSmoke.run(rebuildingEngine(), {});
   assert.equal(result.ok, false);
@@ -145,10 +202,11 @@ test("the mount smoke records host id lookups for the convention checks (D62)", 
   assert.deepEqual(seen, [{ id: "difficulty-selector", found: false }]);
 });
 
-test("the reference shape passes the mount smoke and the contract version moved to v4", () => {
-  assert.equal(contract.CONTRACT_VERSION, "engine-contract-4");
+test("the reference shape passes the mount smoke and the contract version moved to v5", () => {
+  assert.equal(contract.CONTRACT_VERSION, "engine-contract-5", "the generic input smoke is part of the engine contract");
   assert.match(contract.CONTRACT_TEXT, /build the nodes ONCE inside mount\(\)/);
   assert.match(contract.CONTRACT_TEXT, /place\(state, value\)/);
+  assert.match(contract.CONTRACT_TEXT, /respond to the configured click or keyboard input/);
   // The reference engine is a module body (no exports); evaluate it with the two constants the
   // server prepends in the real build and take its mount.
   const factory = new Function(

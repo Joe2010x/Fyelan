@@ -14,8 +14,8 @@
  *     attached three frames later — i.e. the engine updates its nodes instead of re-creating them);
  *   - `stop()` must stop the frame loop from scheduling more frames.
  *
- * It also reports (as stats, not failures) whether a click changed the state or the DOM, so a
- * "nothing responds" engine is visible in the report. Pure and dependency-free: it ships with the
+ * For declared click/keyboard inputs it also drives the input and rejects a game that does not
+ * respond, so a rendered but inert game cannot pass as runnable. Pure and dependency-free: it ships with the
  * contract inside the sandbox image and is unit-tested with plain fixtures.
  */
 (function (root, factory) {
@@ -191,6 +191,21 @@
 
   function makeDocument() {
     const lookups = [];
+    const documentListeners = new Map();
+    const addListener = (listeners, type, callback) => {
+      if (typeof callback !== "function") return;
+      const key = String(type);
+      if (!listeners.has(key)) listeners.set(key, new Set());
+      listeners.get(key).add(callback);
+    };
+    const removeListener = (listeners, type, callback) => {
+      const entries = listeners.get(String(type));
+      if (entries) entries.delete(callback);
+    };
+    const dispatch = (listeners, event) => {
+      if (!event || !event.type) return;
+      for (const callback of [...(listeners.get(String(event.type)) || [])]) callback(event);
+    };
     const document = {
       createElement(tag) { return makeNode(tag, document); },
       createElementNS(namespace, tag) { return makeNode(tag, document); },
@@ -206,8 +221,8 @@
         return null;
       },
       querySelectorAll() { return []; },
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, callback) { addListener(documentListeners, type, callback); },
+      removeEventListener(type, callback) { removeListener(documentListeners, type, callback); },
       body: null,
       documentElement: null,
     };
@@ -225,6 +240,7 @@
     root.append(surface, score, restart);
     let nextFrameId = 1;
     const pending = new Map();
+    const windowListeners = new Map();
     const window = {
       requestAnimationFrame(callback) {
         const id = nextFrameId;
@@ -233,8 +249,9 @@
         return id;
       },
       cancelAnimationFrame(id) { pending.delete(id); },
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, callback) { addListener(windowListeners, type, callback); },
+      removeEventListener(type, callback) { removeListener(windowListeners, type, callback); },
+      dispatchEvent(event) { dispatch(windowListeners, event); return true; },
       document,
       devicePixelRatio: 1,
       innerWidth: 800,
@@ -254,6 +271,7 @@
       Math,
       Date,
     };
+    document.dispatchEvent = (event) => { dispatch(documentListeners, event); return true; };
     return { document, window, root, surface, score, restart, lookups, pending };
   }
 
@@ -410,19 +428,46 @@
       }
     }
 
-    // Interact: click something and see whether the state or the DOM reacts (reported, not failed).
+    // Exercise the declared input mode. A game with click/keyboard input but no response should not
+    // be marked runnable merely because mount() returned a handle and drew some nodes.
     if (errors.length === 0) {
-      const target = firstInteractive(dom.root);
-      if (target) {
+      const input = String((options.config && options.config.input) || (engine.config && engine.config.input) || "").toLowerCase();
+      if (input === "keyboard") {
         const beforeState = safeState(handle);
         const beforeDom = snapshot(dom.root);
-        try {
-          target.click();
-        } catch (error) {
-          fail(`click: ${String((error && error.message) || error)}`, error);
+        const keys = ["ArrowRight", "ArrowUp", "Space", "Enter", " ", "w", "a", "s", "d"];
+        for (const key of keys) {
+          const event = { type: "keydown", key, code: key === " " ? "Space" : key, preventDefault() {}, stopPropagation() {} };
+          try {
+            dom.document.dispatchEvent(event);
+            dom.window.dispatchEvent(event);
+          } catch (error) {
+            fail(`keyboard input: ${String((error && error.message) || error)}`, error);
+            break;
+          }
+          if (safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom) break;
         }
-        pump();
         stats.interactive = safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom;
+        if (!stats.interactive) fail("input: keyboard input did not change game state or visible DOM");
+      } else {
+        const target = firstInteractive(dom.surface) || (
+          dom.surface.listeners && dom.surface.listeners.click && dom.surface.listeners.click.length > 0
+            ? dom.surface
+            : null
+        );
+        if (target) {
+          const beforeState = safeState(handle);
+          const beforeDom = snapshot(dom.root);
+          try {
+            target.click();
+          } catch (error) {
+            fail(`click: ${String((error && error.message) || error)}`, error);
+          }
+          stats.interactive = safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom;
+        }
+        if (input === "click" && !stats.interactive) {
+          fail("input: click input did not change game state or visible DOM");
+        }
       }
     }
 

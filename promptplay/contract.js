@@ -15,7 +15,7 @@
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayContract = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (generate) {
-  const CONTRACT_VERSION = "engine-contract-4";
+  const CONTRACT_VERSION = "engine-contract-5";
 
   const REQUIRED_EXPORTS = [
     "createState",
@@ -293,6 +293,7 @@ function mount(doc, win, labels, ui) {
     "Time: state.maxSeconds must equal config.maxSeconds (a finite positive number). step adds Math.min(dt, 0.05) to state.elapsed, clamps at maxSeconds and accepts the seeded rng as its third argument (ignore it when the game has no randomness).",
     "score(state) returns a number; summary(state) returns an OBJECT such as { gameId: state.gameId, score: score(state), won: false, durationMs: Math.round(state.elapsed * 1000) }.",
     "mount(doc, win, labels, ui): start the game immediately (state = start(createState())) and begin the frame loop; render into doc.getElementById('game-surface'), update doc.getElementById('game-score'), wire doc.getElementById('game-restart') if present, and return { getState, restart, stop }.",
+    "Interaction: respond to the configured click or keyboard input from `config.input`. The sandbox sends a synthetic click inside #game-surface for click games, or common keydown inputs for keyboard games; at least one such input must change the game state or visible DOM.",
     "Host document: the iframe contains ONLY three elements: #game-surface, #game-score and #game-restart. Anything else must be created inside mount() and appended to #game-surface. doc.getElementById('anything-else') returns null in the real frame — never assume a host element like #difficulty-selector or #game-message exists.",
     "UI kit (`ui`, the 4th argument of mount): ui.grid({doc, rows, cols, groupCols, groupRows, cellPx, gapPx, groupBorderPx, shade, maxWidthPx, onCell(x, y, node)}) -> { root, cells } — a static grid whose box edges are thick and whose cells alternate shade (use it for EVERY grid); ui.difficultyBar({doc, levels, value, onChange}) -> { root, buttons, setValue } — the top difficulty selector; ui.popover({doc, digits, onDigit, onErase}) -> { root, show(anchor), hide(), isOpen() } — a square digit pad that starts hidden and floats under a selected cell; ui.status({doc}) -> { root, set(text) } — win/lose messages; ui.rng(seed), ui.shuffle(list, seed). Append the kit roots to #game-surface (the difficulty bar BEFORE the grid). Prefer the kit over hand-rolled CSS for all of these.",
     "Rendering: inline styles, text and simple shapes only. No external images, fonts, audio, network requests or fetch. Do not rely on any page globals.",
