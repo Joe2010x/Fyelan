@@ -1707,7 +1707,8 @@
         : findings
           .map((finding) => `${finding.issue}${finding.fix ? ` → ${finding.fix}` : ""}`)
           .join("; ");
-      lines.push(`${t("pp.build.review")}: ${reviewText || t("pp.build.reviewPass")}`);
+      const reviewLabel = trace.reviewMode === "advisory" ? t("pp.build.reviewAdvisory") : t("pp.build.review");
+      lines.push(`${reviewLabel}: ${reviewText || t("pp.build.reviewPass")}`);
     }
     if (changes.length > 0) lines.push(`${t("pp.build.changes")}: ${changes.join("; ")}`);
     const summary = doc.createElement("p");
