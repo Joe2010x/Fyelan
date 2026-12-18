@@ -825,27 +825,10 @@ async function compileDesign(env, userId, body, emit) {
         lastReviewRaw = reviewed.raw.slice(0, MAX_TRACE_RAW);
       }
       if (review) {
-        send({ stage: "reviewed", pass: review.pass, findings: review.findings.length });
-        const block = review.findings.filter((finding) => finding.severity === "block");
-        if (review.pass === false || block.length > 0) {
-          const chosen = (block.length > 0 ? block : review.findings).slice(0, 6);
-          const findings = chosen.map((finding) => (
-            `self-review${finding.acceptanceId ? ` (${finding.acceptanceId})` : ""}: ${finding.issue}${finding.fix ? ` — fix: ${finding.fix}` : ""}`
-          ));
-          if (findings.length === 0) {
-            findings.push("self-review: the reviewer marked the engine as failing without a concrete finding");
-          }
-          traceAttempts[traceAttempts.length - 1].review = review;
-          if (attempt < maxAttempts) {
-            errors = findings;
-            previous = extracted.body;
-            send({ stage: "repair", attempt: attempt + 1, errors });
-            continue;
-          }
-          errors = findings;
-          failureCode = E.REVIEW_BLOCKED;
-          break;
-        }
+        // The reviewer is a second model reading code, not an executable acceptance test. Keep its
+        // findings for the user and trace, but never let a subjective finding override a successful
+        // sandbox result or send the engine through another interpretation loop.
+        send({ stage: "reviewed", pass: review.pass, findings: review.findings.length, advisory: true });
       }
     }
 
@@ -874,6 +857,7 @@ async function compileDesign(env, userId, body, emit) {
       planUsage,
       review,
       reviewRaw: lastReviewRaw,
+      reviewMode: "advisory",
       // D57: everything the refinement prompt needs from this build, and everything a later
       // "why is this game bad?" question needs to read back.
       instruction,
@@ -913,6 +897,7 @@ async function compileDesign(env, userId, body, emit) {
         restatement: restatementRecord,
         plan,
         review,
+        reviewMode: "advisory",
         changes,
         specChanges,
         // D57: what this build was asked for — the next refinement's chain reads it back.

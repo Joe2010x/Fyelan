@@ -522,7 +522,7 @@ test("compile: a streamed request reports each stage and ends with the same resu
   assert.equal(env.DB.rows.length, 1, "the streamed compile still stores the build");
 });
 
-test("compile: codegen consumes the spec directly and can repair a review finding (D60)", async () => {
+test("compile: a model review finding is retained as advice and does not rewrite sandbox-passing code", async () => {
   const { handleDesignCompile } = await compileModule;
   const seen = [];
   let reviews = 0;
@@ -546,18 +546,20 @@ test("compile: codegen consumes the spec directly and can repair a review findin
   const response = await handleDesignCompile(request(schema.sampleDesign()), env);
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.equal(seen.length, 2, "the failing review sent the engine back to the writer");
+  assert.equal(seen.length, 1, "a model-only finding does not trigger another codegen interpretation");
   assert.equal(plans, 0);
   assert.equal(seen[0].plan, null);
   assert.match(seen[0].buildNotes, /place\(state, digit\)/, "the Sudoku build notes travelled with the prompt");
-  assert.ok(seen[1].errors.some((line) => /self-review \(board\): the clock never paints/.test(line)));
-  assert.equal(reviews, 2);
-  assert.equal(body.report.compile.review.pass, true);
+  assert.equal(reviews, 1);
+  assert.equal(seen[0].errors.length, 0, "review text is not mixed with objective sandbox errors");
+  assert.equal(body.report.compile.review.pass, false);
+  assert.equal(body.report.compile.reviewMode, "advisory");
+  assert.equal(body.report.compile.review.findings[0].severity, "block");
   assert.equal(body.report.compile.plan, null);
-  assert.equal(body.trace.review.pass, true);
+  assert.equal(body.trace.review.pass, false);
 });
 
-test("compile: a block finding repairs even when the review says pass:true, and the review sees config (D60)", async () => {
+test("compile: a block finding stays advisory even when the review says pass:true (D60)", async () => {
   const { handleDesignCompile } = await compileModule;
   const seenReviews = [];
   let reviews = 0;
@@ -581,13 +583,15 @@ test("compile: a block finding repairs even when the review says pass:true, and 
   const response = await handleDesignCompile(request(schema.sampleDesign()), env);
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.equal(reviews, 2, "the block finding sent the engine back even with pass:true");
+  assert.equal(reviews, 1, "a model review runs once after sandbox validation");
   assert.ok(seenReviews[0].config && seenReviews[0].config.look, "the review receives the server-generated config");
   assert.ok(seenReviews[0].manifest && seenReviews[0].manifest.mechanic, "the review receives the manifest");
   assert.equal(body.report.compile.review.pass, true);
+  assert.equal(body.report.compile.review.findings[0].severity, "block");
+  assert.equal(body.report.compile.reviewMode, "advisory");
 });
 
-test("compile: a blocking review on the last attempt fails the build and stores nothing (D60)", async () => {
+test("compile: a blocking review cannot reject a sandbox-passing build (D60)", async () => {
   const { handleDesignCompile } = await compileModule;
   let reviews = 0;
   const env = envWith({
@@ -604,14 +608,13 @@ test("compile: a blocking review on the last attempt fails the build and stores 
   });
   const response = await handleDesignCompile(request(schema.sampleDesign()), env);
   const body = await response.json();
-  assert.equal(response.status, 422, JSON.stringify(body));
-  assert.equal(body.error, "compile_failed");
-  assert.equal(reviews, 3, "all three attempts ran");
-  assert.ok(body.errors.some((line) => /self-review \(bounds\): the clock never ends the match/.test(line)));
-  assert.equal(body.code, "review_blocked", "the 422 carries the failure code");
-  assert.equal(env.DB.rows.length, 0, "a known-failing build is never stored as tested");
-  assert.equal(env.DB.failures.length, 1, "the failure is persisted for inspection (0014)");
-  assert.equal(env.DB.failures[0].args[4], "review_blocked");
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.ok, true);
+  assert.equal(reviews, 1, "the reviewer runs once, after the engine passes the sandbox");
+  assert.equal(body.report.compile.review.pass, false);
+  assert.equal(body.report.compile.reviewMode, "advisory");
+  assert.equal(env.DB.rows.length, 1, "the sandbox-passing build is stored with review findings");
+  assert.equal(env.DB.failures.length, 0, "a subjective review is not recorded as a compile failure");
 });
 
 test("compile: a truncated model answer is a model_output_truncated error and is recorded (D61)", async () => {
