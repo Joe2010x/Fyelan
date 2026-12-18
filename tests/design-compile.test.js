@@ -310,7 +310,7 @@ test("compile: a build remembers its project, and another user's project is refu
   assert.equal(denied.status, 404, "a project that is not the caller's is a 404");
 });
 
-test("compile: the brief, the conversation and the restatement reach the compiler (D55)", async () => {
+test("compile: the confirmed spec reaches codegen without a second restatement or plan", async () => {
   const { handleDesignCompile } = await compileModule;
   const spec = schema.sampleDesign();
   spec.rules.mechanicKind = "grid-deduction";
@@ -318,7 +318,8 @@ test("compile: the brief, the conversation and the restatement reach the compile
   spec.brief.assumptions = [{ text: "Played on a phone", about: "audience", confidence: 0.7 }];
   spec.brief.quotes = [{ text: "做个数独，在地铁上玩" }];
   const seen = [];
-  const restated = [];
+  let restateCalls = 0;
+  let planCalls = 0;
   const db = fakeDb();
   // The transcript lives with the project: the server reads it itself (D55).
   db.designs.set("d-1", {
@@ -328,10 +329,8 @@ test("compile: the brief, the conversation and the restatement reach the compile
   });
   const env = envWith({
     DB: db,
-    restateEngine: async ({ acceptance }) => {
-      restated.push(acceptance);
-      return { text: JSON.stringify({ understood: true, goal: "A calm Sudoku", acceptanceIds: acceptance.map((e) => e.id) }) };
-    },
+    restateEngine: async () => { restateCalls += 1; throw new Error("must not reinterpret a confirmed spec"); },
+    planEngine: async () => { planCalls += 1; throw new Error("must not create a competing interpretation"); },
     compileEngine: async (ctx) => {
       seen.push(ctx);
       return contract.REFERENCE_ENGINE;
@@ -347,20 +346,23 @@ test("compile: the brief, the conversation and the restatement reach the compile
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.ok, true);
 
-  // The restatement call saw the acceptance criteria and the conversation; the compiler saw the
-  // brief, the conversation, the changes and what the restatement understood.
-  assert.ok(restated[0].some((entry) => entry.id === "bounds"));
+  assert.equal(restateCalls, 0, "Spark already completed the design and obtained confirmation");
+  assert.equal(planCalls, 0, "codegen consumes the confirmed design directly");
+  assert.deepEqual(seen[0].spec, spec);
   assert.match(seen[0].brief, /Audience: Commuters/);
   assert.match(seen[0].brief, /3×3 boxes are separated by a thicker border/);
   assert.match(seen[0].brief, /\[board\] Board: grid × 9/);
   assert.equal(seen[0].conversation[0].text, "做个数独，在地铁上玩");
   assert.deepEqual(seen[0].changes, ["cell.px 36→30"]);
-  assert.equal(seen[0].understanding.goal, "A calm Sudoku");
+  assert.equal(seen[0].understanding, null);
+  assert.equal(seen[0].plan, null);
+  assert.match(seen[0].system, /SOURCE OF TRUTH/);
   assert.match(seen[0].user, /DESIGN BRIEF/);
   assert.match(seen[0].system, /design's base information/);
   assert.match(seen[0].system, /config\.look/);
   // The build report records what was understood and what scale it compiled against.
-  assert.equal(body.report.compile.restatement.understood, true);
+  assert.equal(body.report.compile.restatement.reason, "confirmed spec is the source of truth");
+  assert.equal(body.report.compile.plan, null);
   assert.deepEqual(body.report.compile.changes, ["cell.px 36→30"]);
   assert.equal(body.report.compile.base.cell.px, 36);
   assert.equal(body.report.compile.base.group.cols, 3);
@@ -371,7 +373,7 @@ function briefAcceptanceIds(spec) {
   return require("../promptplay/brief.js").acceptanceFor(spec).map((entry) => entry.id);
 }
 
-test("compile: the restatement gate refuses to guess — 409 needs_clarification, no build (D55)", async () => {
+test("compile: a restatement cannot block or override an already confirmed spec", async () => {
   const { handleDesignCompile } = await compileModule;
   const spec = schema.sampleDesign();
   let compiled = 0;
@@ -389,12 +391,9 @@ test("compile: the restatement gate refuses to guess — 409 needs_clarification
 
   const response = await handleDesignCompile(request(spec), asking);
   const body = await response.json();
-  assert.equal(response.status, 409);
-  assert.equal(body.error, "needs_clarification");
-  assert.equal(body.questions[0].text, "How big should the cells be?");
-  assert.equal(body.questions[0].about, "brief.base.cell");
-  assert.equal(compiled, 0, "no code is written when the compiler does not understand");
-  assert.equal(asking.DB.rows.length, 0, "and no build is stored");
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(compiled, 1, "the confirmed spec is sufficient for compilation");
+  assert.equal(asking.DB.rows.length, 1);
 
   // A restatement that understood but skipped an acceptance criterion is refused too.
   const partial = envWith({
@@ -404,12 +403,9 @@ test("compile: the restatement gate refuses to guess — 409 needs_clarification
   });
   const missing = await handleDesignCompile(request(spec), partial);
   const missingBody = await missing.json();
-  assert.equal(missing.status, 409);
-  assert.equal(missingBody.error, "needs_clarification");
-  assert.equal(missingBody.reason, "acceptance_missing");
-  assert.ok(missingBody.missing.includes("bounds"));
-  assert.equal(compiled, 0);
-  assert.equal(partial.DB.rows.length, 0);
+  assert.equal(missing.status, 200);
+  assert.equal(compiled, 2);
+  assert.equal(partial.DB.rows.length, 1);
 
   // A conflict is a question too.
   const conflicting = envWith({
@@ -424,11 +420,11 @@ test("compile: the restatement gate refuses to guess — 409 needs_clarification
     validateEngine: localValidate,
   });
   const conflict = await handleDesignCompile(request(spec), conflicting);
-  assert.equal(conflict.status, 409);
-  assert.equal(compiled, 0);
+  assert.equal(conflict.status, 200);
+  assert.equal(compiled, 3);
 });
 
-test("compile: an unavailable restatement is skipped, never fatal — the compiler still runs (D55)", async () => {
+test("compile: compile trace records the confirmed spec as its source", async () => {
   const { handleDesignCompile } = await compileModule;
   const env = envWith({
     restateEngine: async () => { throw new Error("model down"); },
@@ -439,8 +435,7 @@ test("compile: an unavailable restatement is skipped, never fatal — the compil
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.ok, true);
-  assert.equal(body.report.compile.restatement.skipped, true);
-  assert.equal(body.report.compile.restatement.reason, "model down");
+  assert.equal(body.report.compile.restatement.reason, "confirmed spec is the source of truth");
 });
 
 test("contract: restatement parsing is tolerant and the verdict checks acceptance coverage (D55)", () => {
@@ -513,7 +508,8 @@ test("compile: a streamed request reports each stage and ends with the same resu
   const events = text.trim().split("\n").map((line) => JSON.parse(line));
   const stages = events.map((event) => event.stage);
   assert.equal(stages[0], "started");
-  assert.ok(stages.includes("restating"), `restating: ${stages.join(",")}`);
+  assert.ok(!stages.includes("restating"), "Spark's confirmed design is not reinterpreted at compile time");
+  assert.ok(!stages.includes("planning"), "the compiler does not add a competing plan stage");
   assert.ok(stages.includes("codegen"));
   assert.ok(stages.includes("validating"));
   assert.ok(stages.includes("validated"));
@@ -526,20 +522,14 @@ test("compile: a streamed request reports each stage and ends with the same resu
   assert.equal(env.DB.rows.length, 1, "the streamed compile still stores the build");
 });
 
-test("compile: the build loop plans, writes, self-reviews and repairs a failing review (D60)", async () => {
+test("compile: codegen consumes the spec directly and can repair a review finding (D60)", async () => {
   const { handleDesignCompile } = await compileModule;
   const seen = [];
   let reviews = 0;
+  let plans = 0;
   const env = envWith({
     compileEngine: async (ctx) => { seen.push(ctx); return contract.REFERENCE_ENGINE; },
-    planEngine: async () => JSON.stringify({
-      layout: "one static 3×3 grid",
-      state: "board",
-      interactions: "tap",
-      rendering: "text only",
-      acceptancePlan: [],
-      risks: [],
-    }),
+    planEngine: async () => { plans += 1; throw new Error("planner should not run"); },
     reviewEngine: async () => {
       reviews += 1;
       if (reviews === 1) {
@@ -557,12 +547,13 @@ test("compile: the build loop plans, writes, self-reviews and repairs a failing 
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(seen.length, 2, "the failing review sent the engine back to the writer");
-  assert.match(seen[0].plan.layout, /static 3×3 grid/);
+  assert.equal(plans, 0);
+  assert.equal(seen[0].plan, null);
   assert.match(seen[0].buildNotes, /place\(state, digit\)/, "the Sudoku build notes travelled with the prompt");
   assert.ok(seen[1].errors.some((line) => /self-review \(board\): the clock never paints/.test(line)));
   assert.equal(reviews, 2);
   assert.equal(body.report.compile.review.pass, true);
-  assert.equal(body.report.compile.plan.layout, "one static 3×3 grid");
+  assert.equal(body.report.compile.plan, null);
   assert.equal(body.trace.review.pass, true);
 });
 
@@ -708,28 +699,17 @@ test("compile: EVROC_CODEGEN_LOOP=off keeps the original restate → write → v
   assert.equal(body.report.compile.review, null);
 });
 
-test("compile: the build keeps the prompt, the model's thinking and the restatement trace (D57/D58)", async () => {
+test("compile: the build keeps the prompt and the confirmed-spec trace (D57/D58)", async () => {
   const { handleDesignCompile } = await compileModule;
-  const briefModule = require("../promptplay/brief.js");
   const spec = schema.sampleDesign();
-  const acceptanceIds = briefModule.acceptanceFor(spec).map((entry) => entry.id);
   const env = envWith({
     compileEngine: async () => ({
       text: contract.REFERENCE_ENGINE,
       model: "code-1",
       reasoning: "I planned the grid, the clock and the pad before writing.",
     }),
-    restateEngine: async () => ({
-      text: JSON.stringify({
-        understood: true,
-        goal: "Tap a 3×3 board to score before the clock runs out.",
-        rules: ["tap scores one point"],
-        nonGoals: [],
-        assumptions: [],
-        acceptanceIds,
-      }),
-      reasoning: "Read the brief and the acceptance list.",
-    }),
+    restateEngine: async () => { throw new Error("must not run"); },
+    planEngine: async () => { throw new Error("must not run"); },
     validateEngine: localValidate,
   });
 
@@ -740,16 +720,16 @@ test("compile: the build keeps the prompt, the model's thinking and the restatem
   assert.match(body.trace.promptUser, /"spec"/, "the user prompt too");
   assert.equal(body.trace.attempts[0].thinking, "I planned the grid, the clock and the pad before writing.");
   assert.equal(body.trace.attempts[0].raw, contract.REFERENCE_ENGINE);
-  assert.equal(body.trace.restatement.goal, "Tap a 3×3 board to score before the clock runs out.");
-  assert.equal(body.trace.restateThinking, "Read the brief and the acceptance list.");
-  assert.match(body.trace.restateRaw, /"understood":true/, "the raw restatement answer is kept for diagnosis");
+  assert.equal(body.trace.restatement.reason, "confirmed spec is the source of truth");
+  assert.equal(body.trace.restateThinking, null);
+  assert.equal(body.trace.plan, null);
 
   const stored = env.DB.rows[0].args;
   assert.match(stored[12], /ENGINE CONTRACT/, "prompt_system is stored");
   assert.match(stored[13], /"spec"/, "prompt_user is stored");
   const trace = JSON.parse(stored[14]);
   assert.equal(trace.attempts[0].thinking, "I planned the grid, the clock and the pad before writing.");
-  assert.equal(trace.restatement.goal, "Tap a 3×3 board to score before the clock runs out.");
+  assert.equal(trace.restatement.reason, "confirmed spec is the source of truth");
   assert.equal(trace.instruction, "");
 });
 

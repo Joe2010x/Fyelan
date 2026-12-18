@@ -682,72 +682,28 @@ async function compileDesign(env, userId, body, emit) {
   const specChanges = specChangesFromChain(chain, spec);
   const changes = [...new Set([...cleanChanges(body && body.changes), ...specChanges])].slice(0, 20);
 
-  // The restatement gate (D55): the implementation model says what it understood first — or says it
-  // does not understand and asks. A question/conflict/missing acceptance id refuses to compile (409)
-  // and no build is stored; a failed or unreadable call is skipped so the compiler still runs.
-  send({ stage: "restating" });
-  const restated = await restateOnce(env, {
-    spec, briefText, acceptance, conversation: transcript, previousRevisions, specChanges,
-  });
-  if (restated.status === "clarify") {
-    send({ stage: "clarify", reason: restated.verdict.reason, questions: restated.verdict.questions.length });
-    return {
-      status: 409,
-      body: {
-        error: "needs_clarification",
-        reason: restated.verdict.reason,
-        questions: restated.verdict.questions,
-        conflicts: restated.verdict.conflicts,
-        missing: restated.verdict.missing,
-        restatement: restated.restatement,
-        restateThinking: typeof restated.reasoning === "string" ? restated.reasoning.slice(0, MAX_TRACE_THINKING) : null,
-        restateRaw: typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null,
-      },
-    };
-  }
-  if (restated.status === "ok") {
-    send({
-      stage: "restated",
-      goal: restated.restatement.goal,
-      assumptions: restated.restatement.assumptions,
-    });
-  }
-  const understanding = restated.status === "ok" ? restated.restatement : null;
-  const restatementRecord = restated.status === "ok"
-    ? restated.restatement
-    : { skipped: true, reason: restated.reason };
-  const restateThinking = typeof restated.reasoning === "string"
-    ? restated.reasoning.slice(0, MAX_TRACE_THINKING)
-    : null;
-  // D57: the raw answer is kept so an "unreadable restatement" can be diagnosed instead of guessed.
-  const restateRaw = typeof restated.raw === "string" ? restated.raw.slice(0, MAX_TRACE_RAW) : null;
-  const restateFinishReason = restated.finishReason || null;
-  const restateUsage = restated.usage || null;
+  // Spark has already completed and confirmed the design. The confirmed spec and its normative
+  // brief go directly to codegen; do not make a second model restate them or let a separate planner
+  // introduce another interpretation. Keep old trace fields populated with explicit skipped values
+  // so existing build readers remain compatible.
+  const restatementRecord = { skipped: true, reason: "confirmed spec is the source of truth" };
+  const restateThinking = null;
+  const restateRaw = null;
+  const restateFinishReason = null;
+  const restateUsage = null;
+  const understanding = null;
 
-  // The build loop (D59/D60): plan → write → validate → review → repair. `EVROC_CODEGEN_LOOP=off`
-  // skips the plan and review calls, leaving the original restate → write → validate loop.
+  // The build loop: write → validate → review → repair. `EVROC_CODEGEN_LOOP=off` skips review.
   const buildNotes = recipes && typeof recipes.forCodegen === "function" ? recipes.forCodegen(spec) : "";
   const loopEnabled = String(env.EVROC_CODEGEN_LOOP || "").toLowerCase() !== "off";
   const conventions = brief && typeof brief.conventionsFor === "function" ? brief.conventionsFor(spec, "en") : [];
   const attemptsValue = Number(env.EVROC_CODEGEN_MAX_ATTEMPTS);
   const maxAttempts = Number.isInteger(attemptsValue) && attemptsValue > 0 ? Math.min(attemptsValue, 6) : DEFAULT_MAX_ATTEMPTS;
-  let plan = null;
-  let planThinking = null;
-  let planRaw = null;
-  let planFinishReason = null;
-  let planUsage = null;
-  if (loopEnabled) {
-    send({ stage: "planning" });
-    const planned = await planOnce(env, {
-      spec, briefText, acceptance, understanding, conversation: transcript, buildNotes,
-    });
-    plan = planned.plan;
-    planThinking = planned.reasoning || null;
-    planRaw = typeof planned.raw === "string" && planned.raw !== "" ? planned.raw.slice(0, MAX_TRACE_RAW) : null;
-    planFinishReason = planned.finishReason || null;
-    planUsage = planned.usage || null;
-    if (plan) send({ stage: "planned", layout: plan.layout });
-  }
+  const plan = null;
+  const planThinking = null;
+  const planRaw = null;
+  const planFinishReason = null;
+  const planUsage = null;
 
   let previous = null;
   let errors = [];
@@ -763,8 +719,8 @@ async function compileDesign(env, userId, body, emit) {
     try {
       compiled = await compileOnce(env, {
         spec, manifest, config, attempt, previous, errors, baseSource, instruction, notes,
-        briefText, conversation: transcript, changes, understanding, previousRevisions, specChanges,
-        buildNotes, plan,
+        briefText, conversation: transcript, changes, previousRevisions, specChanges,
+        buildNotes,
       });
     } catch (error) {
       const reason = String((error && error.message) || error);

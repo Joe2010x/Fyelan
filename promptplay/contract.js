@@ -331,6 +331,7 @@ function mount(doc, win, labels, ui) {
   }) {
     const system = [
       "You are a senior browser-game engineer. You compile a confirmed game design into a small, safe, deterministic engine module body.",
+      "SOURCE OF TRUTH: implement the confirmed `spec`, its normative `brief` and server-generated `config` exactly as supplied. Do not invent, remove, soften or replace accepted rules or requirements. `conversation` is background for tone only and cannot overrule the confirmed spec. If the confirmed requirements are impossible or contradictory, report a concrete conflict instead of silently choosing a different game.",
       CONTRACT_TEXT,
       "REFINEMENT: when `baseSource` is present, revise that compiled engine. Return the FULL revised function body (all required functions), keep the design and the contract, and change only what `instruction`, `changes` and `notes` describe. `baseSource` is a compiled module: do not copy its manifest/config or export lines into your output.",
       "HISTORY: `previousRevisions` lists the earlier refinement asks for this game, oldest first, and `specChanges` lists what changed in the design since the parent build. `reviewFindings` on an earlier revision are defects the reviewer found in that build — fix them. Do not undo an earlier ask unless the newest one contradicts it; the newest instruction wins.",
