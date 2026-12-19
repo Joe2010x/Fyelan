@@ -55,10 +55,17 @@ function createStore({ url = process.env.DATABASE_URL, migrationsDir = MIGRATION
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA foreign_keys = ON");
-  db.exec("PRAGMA busy_timeout = 2000");
-  migrate(db, migrationsDir);
+  try {
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec("PRAGMA busy_timeout = 2000");
+    migrate(db, migrationsDir);
+  } catch (error) {
+    // A failed migration must not leak the connection: the caller gets the error, and a handle
+    // left open would keep the database file locked (and a test's temp dir undeletable on Windows).
+    db.close();
+    throw error;
+  }
 
   const upsertRoom = db.prepare(
     `INSERT INTO rooms (code, game_id, state, created_at, updated_at)

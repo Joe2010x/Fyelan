@@ -172,16 +172,20 @@ test("a broken migration fails loudly instead of half-applying", (t) => {
 test("a finished match keeps the signed-in player's account id", (t) => {
   const path = tempDb(t);
   const store = createStore({ url: path });
-  t.after(() => store.close());
-
   store.recordMatch(finishedMatch("ABCDE-1", "ABCDEp1"), PLAYERS, 2000);
 
   const db = new DatabaseSync(path);
-  t.after(() => db.close());
-  const rows = db.prepare("SELECT player_id, user_id FROM match_players ORDER BY position").all();
-  assert.deepEqual(
-    rows.map((row) => [row.player_id, row.user_id]),
-    [["ABCDEp1", "user-ann"], ["ABCDEp2", null]],
-    "M1-5: a signed-in player is attributable, a guest stays NULL",
-  );
+  // Closed in the body, not in t.after: the temp dir's cleanup hook is registered first and runs
+  // first, and on Windows it cannot delete files while these handles are still open.
+  try {
+    const rows = db.prepare("SELECT player_id, user_id FROM match_players ORDER BY position").all();
+    assert.deepEqual(
+      rows.map((row) => [row.player_id, row.user_id]),
+      [["ABCDEp1", "user-ann"], ["ABCDEp2", null]],
+      "M1-5: a signed-in player is attributable, a guest stays NULL",
+    );
+  } finally {
+    db.close();
+    store.close();
+  }
 });

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const { WebSocket } = require("ws");
 
 const { createGameServer, BOARD_ROW_LIMIT } = require("../game/server.js");
@@ -13,10 +13,21 @@ const registry = require("../game/registry.js");
 const ORIGIN = "https://fyelan.test";
 const GAME = registry.loadGame("mastermind");
 
-function tempDb(t) {
-  const dir = mkdtempSync(join(tmpdir(), "fyelan-persist-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return join(dir, "fyelan.db");
+function tempDb() {
+  return join(mkdtempSync(join(tmpdir(), "fyelan-persist-")), "fyelan.db");
+}
+
+/**
+ * Removes a test database directory. Called after `server.close()` (which closes the store):
+ * on Windows an open SQLite handle makes `rmSync` throw EPERM and the leaked handle then keeps
+ * the test process alive, so the directory has to go last, once every store has let go of it.
+ */
+function removeTempDb(dbPath) {
+  try {
+    rmSync(dirname(dbPath), { recursive: true, force: true });
+  } catch {
+    // a temp dir we cannot remove is not worth failing the test
+  }
 }
 
 /** Boots a server against a real database file, exactly like the container does. */
@@ -31,6 +42,7 @@ async function boot(t, dbPath) {
   const { port, url } = await server.listen(0, "127.0.0.1");
   t.after(async () => {
     await server.close();
+    removeTempDb(dbPath);
   });
   return { server, store, port, url, wsUrl: url.replace("http://", "ws://") };
 }
@@ -57,7 +69,7 @@ function connect(wsUrl, code) {
 }
 
 test("a room with players survives a restart", async (t) => {
-  const db = tempDb(t);
+  const db = tempDb();
 
   const first = await boot(t, db);
   const { code } = first.server.newRoom("mastermind");
@@ -85,7 +97,7 @@ test("a room with players survives a restart", async (t) => {
 });
 
 test("a finished match is written down and shows on the room board", async (t) => {
-  const db = tempDb(t);
+  const db = tempDb();
   const { server, store, url, wsUrl } = await boot(t, db);
 
   const { code } = server.newRoom("mastermind");
@@ -125,7 +137,7 @@ test("a finished match is written down and shows on the room board", async (t) =
 });
 
 test("the board route honours minMatches and caps its rows", async (t) => {
-  const db = tempDb(t);
+  const db = tempDb();
   const { server, store, url } = await boot(t, db);
   const { code } = server.newRoom("mastermind");
 
@@ -171,7 +183,7 @@ test("the board route honours minMatches and caps its rows", async (t) => {
 });
 
 test("a room that is reaped is removed from the database too", async (t) => {
-  const db = tempDb(t);
+  const db = tempDb();
   const { server, store } = await boot(t, db);
 
   const { code } = server.newRoom("mastermind");
