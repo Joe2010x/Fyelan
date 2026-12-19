@@ -3,5 +3,11 @@
 node_modules/
 .DS_Store
 
+# Local handoff archives and their extracted credentials must stay out of version control.
+/fyelan-HANDOFF.md
+/fyelan-dev-bundle-*.tar.gz
+/.handoff-tmp/
+/.npm-cache/
+
 # VM secrets: written on the server, never committed
 /docker/.env

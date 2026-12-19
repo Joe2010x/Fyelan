@@ -1,0 +1,6 @@
+# scripts/games/<id>/<id>.js is hashed byte-for-byte into scripts/games/catalog.generated.js
+# (scripts/games/catalog-build.js -> checksumOf) and the generated catalogue is compared
+# byte-for-byte by tests/catalog-build.test.js. Both must check out with LF on every platform, so
+# a Windows checkout with core.autocrlf=true cannot make `npm run build:catalogue` dirty the tree.
+scripts/games/**/*.js text eol=lf
+scripts/games/catalog.generated.js text eol=lf
