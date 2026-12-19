@@ -145,6 +145,8 @@
       className: "generated-frame",
       title: game.title || t("g.play"),
       labels: frameModule.labels(t),
+      // D64: the frame mirrors the page theme and follows toggles through its MutationObserver.
+      theme: typeof frameModule.themeOf === "function" ? frameModule.themeOf(doc, win) : "light",
       onReady: () => setStatus("g.ready"),
       onError: () => setStatus("g.error"),
     });
