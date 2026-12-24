@@ -95,6 +95,9 @@ function createRoom({ game, code, now }) {
     idleSince: now,
     minPlayers: game.manifest.players.min,
     maxPlayers: game.manifest.players.max,
+    // The room's own copy of the game settings, so a host can change the board between matches
+    // without touching the package. JSON only (D12) and seeded from the manifest.
+    config: { ...game.manifest.config },
     version: 1,
   };
 }
@@ -276,7 +279,12 @@ function beginMatch(room, game, now, rng) {
   room.match = {
     id: `${room.code}-${index}`,
     index,
-    state: game.engine.createState({ manifest: game.manifest, playerIds, rng, now }),
+    state: game.engine.createState({
+      manifest: { ...game.manifest, config: room.config || game.manifest.config },
+      playerIds,
+      rng,
+      now,
+    }),
   };
   room.nextMatchAt = null;
   return { type: "match_started", index, playerIds };
@@ -291,6 +299,46 @@ function startMatch(room, { game, now, rng }) {
 
   const next = structuredClone(room);
   const event = beginMatch(next, game, now, rng);
+  next.version += 1;
+  return { room: next, events: [event] };
+}
+
+/**
+ * Change the room's game settings (board shape, win length, …). Host only, and only while no
+ * match is running: a board that changed under a half-played round would not be replayable, so
+ * the change takes effect at the next `beginMatch`.
+ */
+function updateConfig(room, { game, playerId, patch }) {
+  if (room.hostId !== playerId) return fail("not_host", "only the host can change the settings");
+  if (room.match && !game.engine.isFinished(room.match.state)) {
+    return fail("match_running", "settings can only be changed between matches");
+  }
+  if (typeof game.engine.normaliseConfig !== "function") {
+    return fail("no_settings", `${room.gameId} has no settings to change`);
+  }
+
+  const result = game.engine.normaliseConfig(room.config || game.manifest.config, patch);
+  if (result.error) return { error: result.error };
+
+  const next = structuredClone(room);
+  next.config = result.config;
+  next.version += 1;
+  return { room: next, events: [{ type: "settings_changed", config: { ...result.config } }] };
+}
+
+/**
+ * Skip the rest of the wait and deal a new match with the current settings. Host only, and only
+ * between matches — the same condition the scheduler uses, just without the `rematchSeconds` pause.
+ */
+function rematch(room, { game, playerId, now, rng }) {
+  if (room.hostId !== playerId) return fail("not_host", "only the host can start a rematch");
+  if (room.match && !game.engine.isFinished(room.match.state)) {
+    return fail("match_running", "the current match is still running");
+  }
+
+  const next = structuredClone(room);
+  const event = beginMatch(next, game, now, rng);
+  if (!event) return fail("not_enough_players", `this game needs ${room.minPlayers} player(s)`);
   next.version += 1;
   return { room: next, events: [event] };
 }
@@ -387,6 +435,9 @@ function snapshot(room, { game, viewerId = null }) {
     idleSince: room.idleSince,
     matchIndex: room.matchIndex,
     nextMatchAt: room.nextMatchAt,
+    // The settings the next match will be dealt with, so the room page can show them before a
+    // match exists and re-show them after one ends.
+    config: { ...(room.config || game.manifest.config) },
     phase,
     you: viewer
       ? { id: viewer.id, name: viewer.name, presence: viewer.presence, wins: viewer.wins }
@@ -445,6 +496,8 @@ module.exports = {
   leave,
   startMatch,
   submitMove,
+  updateConfig,
+  rematch,
   tick,
   snapshot,
 };

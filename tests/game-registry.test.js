@@ -25,10 +25,11 @@ test("the bundled gomoku package loads with a turn-based engine and no colour sl
 
   assert.equal(game.id, "gomoku");
   assert.equal(game.manifest.runtime, registry.RUNTIME_API);
-  assert.equal(game.manifest.config.size, 15);
+  assert.equal(game.manifest.config.shape, "square-15");
   assert.equal(game.manifest.config.win, 5);
   assert.equal(game.manifest.config.slots, undefined, "gomoku has no colour slots");
   assert.equal(game.manifest.players.min, 2);
+  assert.equal(game.manifest.players.max, 4, "gomoku seats up to four players");
   for (const name of registry.REQUIRED_ENGINE_EXPORTS) {
     assert.equal(typeof game.engine[name], "function", `gomoku engine.${name} is missing`);
   }

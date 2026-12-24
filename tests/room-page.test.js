@@ -230,3 +230,47 @@ test("the gomoku status projection describes turn, colour and result", () => {
   );
 });
 
+test("a gomoku seat names one of four stone colours, and a spectator has none", () => {
+  assert.equal(room.gomokuColorKey(1), "room.gomokuYouAreBlack");
+  assert.equal(room.gomokuColorKey(2), "room.gomokuYouAreWhite");
+  assert.equal(room.gomokuColorKey(3), "room.gomokuYouAreRed");
+  assert.equal(room.gomokuColorKey(4), "room.gomokuYouAreBlue");
+  assert.equal(room.gomokuColorKey(0), null, "colour 0 is a spectator");
+  assert.equal(room.gomokuColorKey(undefined), null);
+});
+
+test("the gomoku grid comes from the match shape, not a fixed square", () => {
+  assert.deepEqual(room.gomokuBoardSize({ rows: 17, cols: 23 }), { rows: 17, cols: 23 });
+  assert.deepEqual(room.gomokuBoardSize({ rows: 15, cols: 15 }), { rows: 15, cols: 15 });
+  assert.deepEqual(room.gomokuBoardSize({}), { rows: 15, cols: 15 }, "an old snapshot falls back to 15x15");
+  assert.deepEqual(room.gomokuBoardSize(null), { rows: 15, cols: 15 });
+});
+
+test("only the host gets settings and a rematch, and only between matches", () => {
+  const host = { id: "p1" };
+  const guest = { id: "p2" };
+  assert.deepEqual(room.hostControls(null), { settings: false, rematch: false });
+  assert.deepEqual(
+    room.hostControls({ hostId: "p1", you: null, phase: "waiting" }),
+    { settings: false, rematch: false },
+    "a spectator has no controls",
+  );
+  assert.deepEqual(
+    room.hostControls({ hostId: "p1", you: guest, phase: "waiting" }),
+    { settings: false, rematch: false },
+  );
+  assert.deepEqual(
+    room.hostControls({ hostId: "p1", you: host, phase: "playing" }),
+    { settings: false, rematch: false },
+    "nothing changes while a match runs",
+  );
+  assert.deepEqual(room.hostControls({ hostId: "p1", you: host, phase: "finished" }), {
+    settings: true,
+    rematch: true,
+  });
+  assert.deepEqual(room.hostControls({ hostId: "p1", you: host, phase: "waiting" }), {
+    settings: true,
+    rematch: true,
+  });
+});
+

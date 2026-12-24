@@ -278,7 +278,8 @@ on every state change so a late frame can be dropped.
 { t: "hello", playerId, token }  // resume after a reload or a dropped socket
 { t: "guess", move }             // shape defined by the game's manifest
 { t: "leave" }
-{ t: "rematch" }                 // host only (reserved: the scheduler auto-rematches)
+{ t: "settings", config }        // host only, between matches: the game's normaliseConfig decides
+{ t: "rematch" }                 // host only, once a match is over: deals the next one at once
 { t: "ping",  seq }
 
 // server -> client
@@ -290,8 +291,9 @@ on every state change so a late frame can be dropped.
 { t: "left" }                                   // your own leave was accepted
 ```
 
-`snapshot` is `room.snapshot()`: room metadata, the player list, `you`, and `match` (`engine.view()`,
-which is where the secret is redacted). Clients are reducers over `version`; `events` is a hint for
+`snapshot` is `room.snapshot()`: room metadata (including `config`, the host's settings), the
+player list, `you`, and `match` (`engine.view()`, which is where the secret is redacted). Clients are
+reducers over `version`; `events` is a hint for
 animations and logs, never a source of truth.
 
 Nothing in the protocol is Mastermind-specific: `move` is opaque to the transport and
@@ -394,6 +396,8 @@ Each step ends with a reviewable diff and a command that proves it works.
 | Build trace & history | every build keeps its prompt, the model's thinking and the restatement (`builds.prompt_system/prompt_user/trace`, migration 0013); the compiler keeps the newest conversation lines, flushes the save first, and a refinement carries the earlier asks + the spec diff; `/api/builds/<id>/trace` and `?designId=&all=1`; the Code tab shows "How this build was made" and the project's build history (D57) | `npm test` (642) · build a game → Code tab shows the prompt/thinking toggles and the history; click Trace on an older build → its prompt and thinking load | **ready (tests green)** |
 | Thinking & stage stream | an animated thinking bubble (rotating mark + label) for every wait; `/api/design/compile` streams NDJSON stage events (`stream: true`, JSON path unchanged); code generation thinks by default and its reasoning is kept; non-blocking restatement `uncertainties` (D58) | `npm test` (646) · build a game → the bubble walks restating → writing → validating → done; the Code tab shows the thinking; a long reply shows the spinner until it lands | **ready (tests green)** |
 | Codegen quality | `engine-contract-4`: static-DOM reference, `place/erase/withDifficulty` for cell games in the contract + canonical replay, per-mechanic build notes, and a mount smoke in the sandbox (rejects per-frame DOM rebuilds, a missing handle, a `stop()` that does not stop); the code agent loops plan → write → validate → self-review → repair (`EVROC_CODEGEN_LOOP=off` restores one-shot) (D59/D60) | `npm test` (658) · `tests/sandbox.test.js` rejects a rebuilding engine; `tests/design-compile.test.js` repairs a failing review; `npm run inspect:builds -- --latest grid-deduction` dumps prompt/trace/analysis | **ready (tests green)** |
+| Gomoku room game — 28 masked board shapes (up to 23×23, a hole is `-1` so no line crosses it), 2–4 seated colours (black / white / red / blue), host-only settings between matches (`{ t: "settings", config }`, refused while a match runs) and an immediate rematch (`{ t: "rematch" }`); `/catalogue` exposes `options` (null for games with nothing to pick) | `npm test` (706, incl. `game-gomoku-shapes.test.js`, `game-presence.test.js`, `game-server.test.js`, `room-page.test.js`) · `npm run game`: a 4-player diamond-19 room, the host switches to `win: 4` between matches and starts the next one at once (D65) | **ready (tests green)** |
+
 
 
 

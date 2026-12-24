@@ -84,11 +84,11 @@ function client(url, { origin = ORIGIN, headers } = {}) {
   };
 }
 
-async function newRoomCode(url) {
+async function newRoomCode(url, gameId) {
   const response = await fetch(`${url}/rooms`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({}),
+    body: JSON.stringify(gameId ? { gameId } : {}),
   });
   assert.equal(response.status, 201);
   return (await response.json()).code;
@@ -178,6 +178,89 @@ test("the catalogue exposes the ui description the room page renders from", asyn
   assert.equal(mastermind.ui.palette.length, mastermind.config.colors);
   assert.equal(mastermind.ui.slots, mastermind.config.slots);
   assert.equal(mastermind.ui.feedback.exact.color, "#111111");
+});
+
+test("the catalogue carries the choices a host may pick from, and null for games without any", async (t) => {
+  const { url } = await start(t, { games: registry.loadCatalogue().games });
+
+  const { games } = await (await fetch(`${url}/catalogue`)).json();
+  const mastermind = games.find((game) => game.id === "mastermind");
+  const gomoku = games.find((game) => game.id === "gomoku");
+
+  assert.equal(mastermind.options, null, "mastermind has nothing to configure");
+  assert.equal(gomoku.options.defaults.shape, "square-15");
+  assert.deepEqual(gomoku.options.wins, [4, 5, 6]);
+  assert.ok(gomoku.options.shapes.length >= 20, "every masked board shape is offered");
+  assert.ok(gomoku.options.shapes.some((shape) => shape.id === "square-15" && shape.rows === 15));
+  assert.ok(gomoku.ui.red && gomoku.ui.blue, "the page colours four seats");
+});
+
+test("a host changes the settings between matches and the next board follows", async (t) => {
+  const gomoku = registry.loadGame("gomoku");
+  const { url, wsUrl } = await start(t, { games: [gomoku] });
+  const code = await newRoomCode(url, "gomoku");
+
+  // One player is not enough for gomoku, so the room sits between matches and the host may edit.
+  const ann = await joined(t, wsUrl, code, "ann");
+  ann.send({ t: "settings", config: { shape: "diamond-19", win: 4 } });
+  const changed = await ann.next(
+    (message) =>
+      message.t === "state" &&
+      (message.events || []).some((event) => event.type === "settings_changed"),
+  );
+  assert.deepEqual(changed.snapshot.config, { shape: "diamond-19", win: 4 });
+
+  const bob = await joined(t, wsUrl, code, "bob");
+  const playing = await bob.next(
+    (message) => message.t === "state" && message.snapshot.match?.phase === "playing",
+  );
+  const match = playing.snapshot.match;
+  assert.equal(match.shape, "diamond-19");
+  assert.equal(match.win, 4);
+  assert.equal(match.board.length, match.rows * match.cols, "the board is a flat rectangle");
+  assert.equal(
+    match.board.filter((cell) => cell === -1).length,
+    match.rows * match.cols - match.playable,
+    "the holes in the diamond arrive as blocked cells",
+  );
+
+  // Settings stay put under a running match, and only the host may send them.
+  bob.send({ t: "settings", config: { win: 6 } });
+  assert.equal((await bob.next("error")).code, "not_host");
+  ann.send({ t: "settings", config: { win: 6 } });
+  assert.equal((await ann.next("error")).code, "match_running");
+  ann.send({ t: "rematch" });
+  assert.equal((await ann.next("error")).code, "match_running");
+});
+
+test("the host deals the next match at once with a rematch frame", async (t) => {
+  const { url, wsUrl, server } = await start(t);
+  const code = await newRoomCode(url);
+
+  const ann = await joined(t, wsUrl, code, "ann");
+  const bob = await joined(t, wsUrl, code, "bob");
+  await ann.next((message) => message.t === "state" && message.snapshot.phase === "playing");
+
+  // White box: the page never sees the secret, but the test may, so the win is real.
+  const secret = server.rooms.get(code).room.match.state.secret;
+  ann.send({ t: "guess", move: secret });
+  bob.send({ t: "guess", move: secret });
+  await ann.next(
+    (message) =>
+      message.t === "state" && (message.events || []).some((e) => e.type === "match_finished"),
+  );
+
+  bob.send({ t: "rematch" });
+  assert.equal((await bob.next("error")).code, "not_host");
+
+  ann.send({ t: "rematch" });
+  const restarted = await ann.next(
+    (message) => message.t === "state" && message.snapshot.matchIndex === 2,
+  );
+  assert.equal(restarted.snapshot.phase, "playing");
+  assert.equal(restarted.snapshot.nextMatchAt, null, "the pause is off, not merely shortened");
+  assert.ok((restarted.events || []).some((event) => event.type === "match_started"));
+  await bob.next((message) => message.t === "state" && message.snapshot.matchIndex === 2);
 });
 
 test("a finished match is announced to every socket, which is what refreshes the board", async (t) => {

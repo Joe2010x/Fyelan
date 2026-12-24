@@ -1,7 +1,7 @@
 {
   "layout": "grid",
-  "size": 15,
-  "win": 5,
   "black": { "label": "black", "color": "#141922" },
-  "white": { "label": "white", "color": "#f7f8fb" }
+  "white": { "label": "white", "color": "#f7f8fb" },
+  "red": { "label": "red", "color": "#e0453a" },
+  "blue": { "label": "blue", "color": "#2f6fe4" }
 }
