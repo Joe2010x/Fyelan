@@ -13,6 +13,9 @@
   const STORAGE_PREFIX = "fyelan:room:";
   const CODE_PATTERN = /^\/r\/([0-9A-Za-z]{5})\/?$/;
 
+  /** Cell class per stone value, matching the engine's colour order (0 empty, -1 blocked). */
+  const STONE_CLASS = ["", "cell-black", "cell-white", "cell-red", "cell-blue"];
+
   /** `/r/AB12c` → `AB12c`; anything else → null. */
   function parseRoomCode(pathname) {
     const match = CODE_PATTERN.exec(pathname || "");
@@ -203,6 +206,40 @@
     return { key: match.turn === match.yourColor ? "room.gomokuYourTurn" : "room.gomokuWaitTurn" };
   }
 
+  /**
+   * The i18n key naming the stone colour a seat plays, or null for a spectator (colour 0).
+   * Gomoku rooms seat up to four players: black, white, red, then blue.
+   */
+  function gomokuColorKey(color) {
+    if (color === 1) return "room.gomokuYouAreBlack";
+    if (color === 2) return "room.gomokuYouAreWhite";
+    if (color === 3) return "room.gomokuYouAreRed";
+    if (color === 4) return "room.gomokuYouAreBlue";
+    return null;
+  }
+
+  /**
+   * The grid a gomoku match is played on. Shaped boards carry their own `rows`/`cols`; the
+   * fallback keeps a snapshot from an older server (which only sent `size`) readable.
+   */
+  function gomokuBoardSize(match) {
+    const rows = match && Number.isFinite(match.rows) && match.rows > 0 ? match.rows : 15;
+    const cols = match && Number.isFinite(match.cols) && match.cols > 0 ? match.cols : 15;
+    return { rows, cols };
+  }
+
+  /**
+   * Which host-only controls the page should offer. Both the settings picker and the rematch
+   * button only make sense between matches, which is exactly when the scheduler is idle too.
+   */
+  function hostControls(snapshot) {
+    const off = { settings: false, rematch: false };
+    if (!snapshot || !snapshot.you) return off;
+    if (snapshot.hostId !== snapshot.you.id) return off;
+    if (snapshot.phase === "playing") return off;
+    return { settings: true, rematch: true };
+  }
+
   /** The only part that needs a DOM: rendering, wiring and reconnection. */
   function mount(doc, win) {
     const i18n = win.FyelanI18n;
@@ -235,6 +272,13 @@
     const gomokuColor = byId("gomoku-color");
     const gomokuResult = byId("gomoku-result");
     const gomokuResultText = byId("gomoku-result-text");
+    const gomokuMeta = byId("gomoku-meta");
+    const gomokuHost = byId("gomoku-host");
+    const gomokuShapeSelect = byId("gomoku-shape");
+    const gomokuWinSelect = byId("gomoku-win");
+    const gomokuApply = byId("gomoku-apply");
+    const gomokuRematchRow = byId("gomoku-rematch-row");
+    const gomokuRematch = byId("gomoku-rematch");
 
     const code = parseRoomCode(win.location.pathname);
     let state = initialState();
@@ -244,7 +288,8 @@
     let slots = 4;
     let catalogue = [];
     let uiGameId = "mastermind";
-    let gridSize = 0;
+    let gridKey = "";
+    let gomokuOptions = { shapes: [], wins: [] };
     let socket = null;
     let retryMs = 0;
     let playUrl = null;
@@ -422,13 +467,15 @@
       });
     }
 
-    /** Build the square grid once; later renders only toggle cell classes. */
-    function buildGrid(size) {
+    /** Build the grid once per shape; later renders only toggle cell classes. */
+    function buildGrid(rows, cols) {
       if (!gomokuGrid) return;
-      if (gridSize === size && gomokuGrid.childElementCount === size * size) return;
-      gomokuGrid.style.setProperty("--gomoku-size", String(size));
+      const key = `${rows}x${cols}`;
+      if (gridKey === key && gomokuGrid.childElementCount === rows * cols) return;
+      gomokuGrid.style.setProperty("--gomoku-cols", String(cols));
+      gomokuGrid.style.setProperty("--gomoku-rows", String(rows));
       gomokuGrid.replaceChildren();
-      for (let i = 0; i < size * size; i += 1) {
+      for (let i = 0; i < rows * cols; i += 1) {
         const cell = doc.createElement("button");
         cell.type = "button";
         cell.className = "room-gomoku-cell";
@@ -437,7 +484,7 @@
         cell.addEventListener("click", () => submitGomoku(i));
         gomokuGrid.append(cell);
       }
-      gridSize = size;
+      gridKey = key;
     }
 
     function submitGomoku(index) {
@@ -454,41 +501,90 @@
       const winSet = new Set(match.winLine || []);
       for (let i = 0; i < cells.length; i += 1) {
         const value = match.board[i];
+        const cell = cells[i];
+        if (value === -1) {
+          // Outside the board shape: nothing can be played here.
+          cell.className = "room-gomoku-cell cell-blocked";
+          cell.disabled = true;
+          continue;
+        }
+        cell.disabled = false;
         let className = "room-gomoku-cell";
-        if (value === 1) className += " cell-black";
-        else if (value === 2) className += " cell-white";
+        if (STONE_CLASS[value]) className += ` ${STONE_CLASS[value]}`;
         if (match.lastMove === i) className += " cell-last";
         if (winSet.has(i)) className += " cell-win";
-        cells[i].className = className;
+        cell.className = className;
       }
+    }
+
+    /** Fill the host's pickers from the catalogue once; the snapshot supplies the current value. */
+    function fillGomokuOptions() {
+      if (gomokuShapeSelect) {
+        gomokuShapeSelect.replaceChildren();
+        gomokuOptions.shapes.forEach((shape) => {
+          const option = doc.createElement("option");
+          option.value = shape.id;
+          option.textContent = shape.name || shape.id;
+          gomokuShapeSelect.append(option);
+        });
+      }
+      if (gomokuWinSelect) {
+        gomokuWinSelect.replaceChildren();
+        gomokuOptions.wins.forEach((win) => {
+          const option = doc.createElement("option");
+          option.value = String(win);
+          option.textContent = String(win);
+          gomokuWinSelect.append(option);
+        });
+      }
+    }
+
+    /** Show the settings the next match will use, and the host's pickers only between matches. */
+    function renderGomokuSettings(snapshot) {
+      const config = snapshot.config || {};
+      const shape = gomokuOptions.shapes.find((entry) => entry.id === config.shape);
+      const shapeName = shape ? shape.name || shape.id : config.shape;
+
+      if (gomokuMeta) {
+        const bits = [];
+        if (config.shape) bits.push(`${t("room.gomokuShape")}: ${shapeName}`);
+        if (config.win) bits.push(`${t("room.gomokuWinLength")}: ${config.win}`);
+        gomokuMeta.textContent = bits.join(" · ");
+      }
+
+      const controls = hostControls(snapshot);
+      const hasOptions = gomokuOptions.shapes.length > 0 || gomokuOptions.wins.length > 0;
+      if (gomokuHost) gomokuHost.hidden = !(controls.settings && hasOptions);
+      if (gomokuShapeSelect && config.shape) gomokuShapeSelect.value = config.shape;
+      if (gomokuWinSelect && config.win) gomokuWinSelect.value = String(config.win);
+      if (gomokuRematchRow) gomokuRematchRow.hidden = !controls.rematch;
     }
 
     function renderGomoku(snapshot) {
       const match = snapshot.match;
-      buildGrid(match.size || 15);
-      updateGrid(match);
+      open(gomokuGrid, Boolean(match));
+      if (match) {
+        const { rows, cols } = gomokuBoardSize(match);
+        buildGrid(rows, cols);
+        updateGrid(match);
+      }
 
+      const colourKey = match ? gomokuColorKey(match.yourColor) : null;
       if (gomokuColor) {
-        if (match.yourColor === 1) {
-          gomokuColor.dataset.i18n = "room.gomokuYouAreBlack";
-          gomokuColor.textContent = t("room.gomokuYouAreBlack");
-        } else if (match.yourColor === 2) {
-          gomokuColor.dataset.i18n = "room.gomokuYouAreWhite";
-          gomokuColor.textContent = t("room.gomokuYouAreWhite");
-        } else {
-          gomokuColor.textContent = "";
-        }
+        gomokuColor.dataset.i18n = colourKey || "";
+        gomokuColor.textContent = colourKey ? t(colourKey) : "";
       }
 
       const status = gomokuStatus(snapshot);
+      const statusKey = status ? status.key : match ? "" : "room.gomokuWaiting";
       if (gomokuTurn) {
-        gomokuTurn.dataset.i18n = status ? status.key : "";
-        gomokuTurn.textContent = status ? t(status.key) : "";
+        gomokuTurn.dataset.i18n = statusKey;
+        gomokuTurn.textContent = statusKey ? t(statusKey) : "";
       }
 
       if (gomokuResult) {
-        const finishedNow = match.phase === "finished";
-        const won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
+        const finishedNow = Boolean(match) && match.phase === "finished";
+        const won = Boolean(match && match.yourColor) && match.winnerColor === match.yourColor;
         gomokuResult.hidden = !finishedNow;
         gomokuResult.classList.toggle("is-win", finishedNow && won);
         if (finishedNow && status && gomokuResultText) {
@@ -496,6 +592,8 @@
           gomokuResultText.textContent = t(status.key);
         }
       }
+
+      renderGomokuSettings(snapshot);
     }
 
     function renderResult() {
@@ -577,7 +675,9 @@
     function render() {
       const playerId = state.identity ? state.identity.playerId : null;
       const snapshot = state.snapshot;
-      const isGomoku = Boolean(snapshot && snapshot.match && snapshot.match.gameId === "gomoku");
+      // The room's game decides the panel, not the running match: a gomoku room between matches
+      // has no match yet, and it still owns the board panel (and the host's settings).
+      const isGomoku = Boolean(snapshot && snapshot.gameId === "gomoku");
 
       open(gomokuPanel, isGomoku);
       open(mastermindBoard, !isGomoku);
@@ -748,6 +848,13 @@
       if (!game) return;
       slots = (game.config && game.config.slots) || slots;
       palette = (game.ui && game.ui.palette) || [];
+      // Optional engine hook: the shape and win-length choices a host may pick from.
+      const options = game.options || {};
+      gomokuOptions = {
+        shapes: Array.isArray(options.shapes) ? options.shapes : [],
+        wins: Array.isArray(options.wins) ? options.wins : [],
+      };
+      fillGomokuOptions();
     }
 
     async function loadCatalogue() {
@@ -830,6 +937,26 @@
         });
       }
 
+      // Host-only, and only while no match runs: the server refuses anything else with an error.
+      if (gomokuApply) {
+        gomokuApply.addEventListener("click", () => {
+          const config = {};
+          if (gomokuShapeSelect && gomokuShapeSelect.value) config.shape = gomokuShapeSelect.value;
+          if (gomokuWinSelect && gomokuWinSelect.value) config.win = Number(gomokuWinSelect.value);
+          send({ t: "settings", config });
+          setMessage("");
+        });
+      }
+
+      if (gomokuRematch) {
+        gomokuRematch.addEventListener("click", () => {
+          if (audio) audio.unlock();
+          playCue("pick");
+          send({ t: "rematch" });
+          setMessage("");
+        });
+      }
+
       if (soundBtn) {
         updateSoundButton();
         soundBtn.addEventListener("click", () => {
@@ -871,6 +998,9 @@
     initialState,
     describeFinish,
     gomokuStatus,
+    gomokuColorKey,
+    gomokuBoardSize,
+    hostControls,
     mount,
   };
 });

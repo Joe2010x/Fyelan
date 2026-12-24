@@ -83,6 +83,23 @@
             <div class="room-result" id="gomoku-result" hidden>
               <p id="gomoku-result-text"></p>
             </div>
+            <div class="room-gomoku-settings" id="gomoku-settings">
+              <p class="room-gomoku-meta" id="gomoku-meta"></p>
+              <div class="room-gomoku-host" id="gomoku-host" hidden>
+                <label>
+                  <span data-i18n="room.gomokuShape">Board shape</span>
+                  <select id="gomoku-shape"></select>
+                </label>
+                <label>
+                  <span data-i18n="room.gomokuWinLength">Stones in a row to win</span>
+                  <select id="gomoku-win"></select>
+                </label>
+                <button class="btn btn-outline" id="gomoku-apply" type="button" data-i18n="room.gomokuApply">Apply settings</button>
+              </div>
+              <div class="room-gomoku-host" id="gomoku-rematch-row" hidden>
+                <button class="btn btn-primary" id="gomoku-rematch" type="button" data-i18n="room.gomokuRematch">Start rematch</button>
+              </div>
+            </div>
           </section>
 
           <section class="card room-board" id="mastermind-board">

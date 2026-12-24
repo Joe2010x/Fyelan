@@ -328,3 +328,132 @@ test("room codes avoid characters that are easy to misread", () => {
     assert.ok(!room.CODE_ALPHABET.includes(confusing), `${confusing} should not be in the alphabet`);
   }
 });
+
+/** A gomoku room with `names` joined, all online, before any match has started. */
+function gomokuRoom(names = ["ann", "bob"]) {
+  const gomoku = registry.loadGame("gomoku");
+  let state = room.createRoom({ game: gomoku, code: "GOM55", now: T0 });
+  const players = [];
+  names.forEach((name, index) => {
+    const joined = room.join(state, {
+      game: gomoku,
+      name,
+      connectionId: `g-${name}-${index}`,
+      now: T0,
+      rng: createRng(31 + index),
+    });
+    assert.equal(joined.error, undefined, `join failed: ${JSON.stringify(joined.error)}`);
+    state = joined.room;
+    players.push(joined.player);
+  });
+  return { gomoku, state, players, host: state.hostId };
+}
+
+test("a room is born with its game's manifest config and the snapshot exposes it", () => {
+  const { gomoku, state } = gomokuRoom();
+  assert.deepEqual(state.config, gomoku.manifest.config);
+  assert.deepEqual(state.config, { shape: "square-15", win: 5 });
+
+  const snap = room.snapshot(state, { game: gomoku, viewerId: state.hostId });
+  assert.deepEqual(snap.config, { shape: "square-15", win: 5 }, "the page can show the settings");
+
+  const mastermind = room.createRoom({ game, code: "MM123", now: T0 });
+  assert.deepEqual(mastermind.config, game.manifest.config, "any game seeds the config");
+});
+
+test("the host changes the settings between matches and the next match uses them", () => {
+  const { gomoku, state, players, host } = gomokuRoom();
+
+  const changed = room.updateConfig(state, { game: gomoku, playerId: host, patch: { shape: "diamond-19" } });
+  assert.deepEqual(changed.room.config, { shape: "diamond-19", win: 5 }, "one field at a time");
+  assert.deepEqual(changed.events, [
+    { type: "settings_changed", config: { shape: "diamond-19", win: 5 } },
+  ]);
+  assert.equal(state.config.shape, "square-15", "the old room object is untouched");
+
+  const both = room.updateConfig(changed.room, {
+    game: gomoku,
+    playerId: host,
+    patch: { shape: "square-15", win: 4 },
+  });
+  assert.deepEqual(both.room.config, { shape: "square-15", win: 4 });
+
+  const started = room.tick(both.room, gomoku, T0 + 1000, createRng(23));
+  const event = started.events.find((entry) => entry.type === "match_started");
+  assert.ok(event, "the next tick deals a match");
+  assert.equal(started.room.match.state.shape, "square-15");
+  assert.equal(started.room.match.state.win, 4, "the new win length reaches the engine");
+  assert.equal(started.room.players.length, players.length);
+});
+
+test("settings changes are refused for anyone but the host, and while a match runs", () => {
+  const { gomoku, state, players, host } = gomokuRoom();
+
+  const guest = room.updateConfig(state, {
+    game: gomoku,
+    playerId: players[1].id,
+    patch: { win: 6 },
+  });
+  assert.equal(guest.error.code, "not_host");
+
+  const bad = room.updateConfig(state, { game: gomoku, playerId: host, patch: { win: 9 } });
+  assert.equal(bad.error.code, "bad_settings");
+
+  const playing = room.tick(state, gomoku, T0 + 1000, createRng(23)).room;
+  assert.equal(playing.match.state.phase, "playing");
+  const locked = room.updateConfig(playing, { game: gomoku, playerId: host, patch: { win: 6 } });
+  assert.equal(locked.error.code, "match_running");
+
+  const mastermind = room.createRoom({ game, code: "MM456", now: T0 });
+  const joined = addPlayer(mastermind, "ann", { connectionId: "c9" }).room;
+  const noSettings = room.updateConfig(joined, {
+    game,
+    playerId: joined.hostId,
+    patch: { slots: 5 },
+  });
+  assert.equal(noSettings.error.code, "no_settings", "mastermind has no settings to change");
+});
+
+test("the host can start a rematch without waiting out the pause", () => {
+  const { gomoku, state, players, host } = gomokuRoom();
+  let current = room.tick(state, gomoku, T0 + 1000, createRng(23)).room;
+  assert.equal(current.match.index, 1);
+
+  const early = room.rematch(current, {
+    game: gomoku,
+    playerId: players[1].id,
+    now: T0 + 2000,
+    rng: createRng(41),
+  });
+  assert.equal(early.error.code, "not_host");
+
+  const running = room.rematch(current, {
+    game: gomoku,
+    playerId: host,
+    now: T0 + 2000,
+    rng: createRng(42),
+  });
+  assert.equal(running.error.code, "match_running", "the first match is still being played");
+
+  // Finish the first match by deadline, then deal the next one immediately.
+  current = room
+    .tick(current, gomoku, T0 + 1000 + gomoku.manifest.limits.matchSeconds * 1000, createRng(43))
+    .room;
+  assert.equal(current.match.state.phase, "finished");
+
+  const next = room.rematch(current, {
+    game: gomoku,
+    playerId: host,
+    now: T0 + 999_999,
+    rng: createRng(44),
+  });
+  assert.equal(next.events[0].type, "match_started");
+  assert.equal(next.room.match.index, 2);
+  assert.equal(next.room.match.state.phase, "playing");
+  assert.equal(next.room.nextMatchAt, null);
+  assert.equal(
+    next.room.match.id,
+    "GOM55-2",
+    "the rematch is a normal match, so history and ids stay consistent",
+  );
+});

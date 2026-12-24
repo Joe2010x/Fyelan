@@ -1522,7 +1522,8 @@ img {
 
 .room-gomoku-grid {
   display: grid;
-  grid-template-columns: repeat(var(--gomoku-size, 15), 1fr);
+  grid-template-columns: repeat(var(--gomoku-cols, 15), 1fr);
+  grid-template-rows: repeat(var(--gomoku-rows, 15), 1fr);
   width: 100%;
   max-width: 560px;
   margin: 8px auto 0;
@@ -1541,8 +1542,18 @@ img {
   cursor: pointer;
 }
 
+/* A cell outside the board shape: the page shows through, and nothing can be played there. */
+.room-gomoku-cell.cell-blocked {
+  background: var(--bg);
+  border-color: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
 .room-gomoku-cell.cell-black::after,
-.room-gomoku-cell.cell-white::after {
+.room-gomoku-cell.cell-white::after,
+.room-gomoku-cell.cell-red::after,
+.room-gomoku-cell.cell-blue::after {
   content: "";
   position: absolute;
   inset: 7%;
@@ -1556,6 +1567,54 @@ img {
 
 .room-gomoku-cell.cell-white::after {
   background: radial-gradient(circle at 35% 35%, #ffffff, #cbd3e0);
+}
+
+.room-gomoku-cell.cell-red::after {
+  background: radial-gradient(circle at 35% 35%, #ff8b7d, #e0453a);
+}
+
+.room-gomoku-cell.cell-blue::after {
+  background: radial-gradient(circle at 35% 35%, #7fabff, #2f6fe4);
+}
+
+/* Host settings: the shape and win length live under the board, only editable between matches. */
+.room-gomoku-settings {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.room-gomoku-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.room-gomoku-host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+
+.room-gomoku-host[hidden] {
+  display: none;
+}
+
+.room-gomoku-host label {
+  display: grid;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.room-gomoku-host select {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
 }
 
 .room-gomoku-cell.cell-win::after {

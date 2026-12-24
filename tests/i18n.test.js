@@ -106,6 +106,32 @@ test("each language pack contains every English translation key", () => {
   }
 });
 
+test("the gomoku room copy covers four seats and host settings in every language", () => {
+  const { messages } = require("../scripts/i18n.js");
+  const keys = [
+    "room.gomokuYouAreRed",
+    "room.gomokuYouAreBlue",
+    "room.gomokuWaiting",
+    "room.gomokuShape",
+    "room.gomokuWinLength",
+    "room.gomokuApply",
+    "room.gomokuRematch",
+  ];
+  for (const key of keys) {
+    assert.ok(messages.en[key], `en is missing ${key}`);
+    for (const language of ["sv", "no", "zh-CN"]) {
+      assert.ok(messages[language][key], `${language} is missing ${key}`);
+      assert.notEqual(
+        messages[language][key],
+        messages.en[key],
+        `${language} ${key} is still the English sentence`,
+      );
+    }
+  }
+  assert.match(messages.en["room.gomokuYouAreRed"], /red/i);
+  assert.match(messages.en["room.gomokuYouAreBlue"], /blue/i);
+});
+
 test("the current brand name is used in page titles and no string still says Forever Young", () => {
   const { messages } = require("../scripts/i18n.js");
   for (const language of ["en", "sv", "no", "zh-CN"]) {

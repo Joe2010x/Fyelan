@@ -358,6 +358,39 @@ function createGameServer({
     commit(session.roomCode, entry, result.events);
   }
 
+  /** Host-only settings change (`{ t: "settings", config: { shape, win } }`), between matches. */
+  function handleSettings(session, message) {
+    if (!session.playerId) return sendError(session.ws, "not_joined", "join the room first");
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.updateConfig(entry.room, {
+      game: entry.game,
+      playerId: session.playerId,
+      patch: message.config,
+    });
+    if (result.error) return sendError(session.ws, result.error.code, result.error.message);
+
+    entry.room = result.room;
+    commit(session.roomCode, entry, result.events);
+  }
+
+  /** Host-only `{ t: "rematch" }`: deal the next match now instead of waiting out the pause. */
+  function handleRematch(session) {
+    if (!session.playerId) return sendError(session.ws, "not_joined", "join the room first");
+
+    const entry = rooms.get(session.roomCode);
+    const result = room.rematch(entry.room, {
+      game: entry.game,
+      playerId: session.playerId,
+      now: now(),
+      rng,
+    });
+    if (result.error) return sendError(session.ws, result.error.code, result.error.message);
+
+    entry.room = result.room;
+    commit(session.roomCode, entry, result.events);
+  }
+
   function handleLeave(session) {
     if (!session.playerId) return;
 
@@ -399,6 +432,10 @@ function createGameServer({
         return handleHello(session, message);
       case "guess":
         return handleGuess(session, message);
+      case "settings":
+        return handleSettings(session, message);
+      case "rematch":
+        return handleRematch(session);
       case "leave":
         return handleLeave(session);
       case "ping":
@@ -528,6 +565,9 @@ function createGameServer({
             players: game.manifest.players,
             config: game.manifest.config,
             limits: game.manifest.limits,
+            // Optional engine hook: the choices a host may pick from (gomoku's shapes and win
+            // lengths). Games without settings answer null and the page shows no picker.
+            options: typeof game.engine.options === "function" ? game.engine.options() : null,
             ui: game.ui,
           })),
         },
