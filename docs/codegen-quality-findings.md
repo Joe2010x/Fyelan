@@ -207,3 +207,81 @@ longer fails on `classList`. Guards: `tests/promptplay-mountsmoke.test.js` (DOM 
 `tests/promptplay-recipes.test.js` (ui kit, contract text, review prompt),
 `tests/game-frame.test.js` (kit source in init), `tests/design-compile.test.js` (attempt budget 4).
 
+## Follow-up (D63): the static DOM is not enough — a click script and the other mechanics
+
+The D62 checks read the mounted DOM but never clicked it, and only for `grid-deduction`. Two holes
+were left:
+
+| # | Hole | Effect |
+| --- | --- | --- |
+| 1 | Convention checks only inspected the static DOM. | A mount that built the kit (grid, pad, difficulty bar) but wired `onCell`/`onDigit` to nothing looked perfect — and was unplayable. |
+| 2 | `sliding-blocks` and `falling-blocks` had no deterministic check at all (only buildNotes prose). | An engine that mounted an empty surface, or a falling-blocks board with no visible score, passed validate + mount smoke. |
+| 3 | The fake DOM dispatched a click only to the target's own `click` listeners, with no `target` and no bubbling, and `matchesSelector` knew no attribute selectors. | An engine that delegated clicks (`board.addEventListener("click", (e) => e.target.closest("[data-cell]"))`) would fail a click script even though it works in the frame. |
+
+What changed:
+
+- **`promptplay/uichecks.js` → `interact(ctx)`**, run by the mount smoke right after `run()` passed
+  and before the generic click: on a `grid-deduction` board it clicks a **given** cell (the pad must
+  stay hidden), an **editable** cell (the pad must open), then the pad's **digit** (the cell's text
+  must become that digit). Failures carry `ui_cell_interaction_failed` and a message naming the
+  wiring (`ui.grid`'s `onCell` → `tap` + `show`, `ui.popover`'s `onDigit` → `place` + re-render).
+- **`run()` covers the other mechanics**: `sliding-blocks` must render at least the 20 cells of the
+  4×5 board, `falling-blocks` at least the 200 cells of the 10×20 well (the same fixed board the
+  platform's own falling-blocks engine renders; the spec's `board.size` is a column count there and
+  a cell count for sliding, so it is not the expected node count), and a falling-blocks `#game-score`
+  that is empty after mount fails with `ui_score_missing`. Both reuse `ui_grid_missing` for a blank
+  surface. The checks count element leaves inside `#game-surface`, so `ui.grid` (row-major
+  `[data-cell]` buttons), a flat list of cells, or nested row containers all pass.
+- **`promptplay/mountsmoke.js`**: `run()` calls `options.interact` (passing `pump`) once the
+  convention checks are clean; `node.click()` now bubbles a `click` with `target`/`currentTarget`,
+  honours `stopPropagation()` and `onclick`, `matchesSelector` supports `tag`, `#id`, `.class`,
+  `[attr]` and `[attr="value"]` parts, and nodes have a real `querySelector` / `querySelectorAll`.
+- **`sandbox/runner.mjs`** passes `interact: uichecks.interact` along with `checks`.
+- **Prompts**: `CONTRACT_TEXT` gained a "Click script" line and the `sliding-blocks` /
+  `falling-blocks` build notes state the rendered-board and `#game-score` obligations.
+- **`promptplay/errcodes.js`**: `ui_cell_interaction_failed`, `ui_score_missing`.
+
+Guards: `tests/promptplay-mountsmoke.test.js` (reference cell engine passes the click script;
+unwired `onCell`, unwired `onDigit` and pad-on-given-cell each rejected; sliding/falling blank board
+and empty score rejected; bubbled click + `closest("[data-cell]")` + `stopPropagation`),
+`tests/sandbox.test.js` (the unwired digit click is rejected end-to-end with
+`ui_cell_interaction_failed`; a sliding-blocks engine that mounts an empty surface is rejected with
+`ui_grid_missing`; a pure verb calling the mount-only `ui` is a structured `contract_invalid`).
+
+### Live A/B (same model, same specs)
+
+`npm run ab:codegen` (`scripts/codegen-ab.js`) runs one design through the real
+`handleDesignCompile` twice — the loop on (default) and `EVROC_CODEGEN_LOOP=off` — against the real
+model (`openai/gpt-oss-120b`) and a sandbox running this contract (D63). It uses an in-memory DB
+stub, so nothing is written to `builds` or `compile_failures`.
+
+| Spec | Arm | Attempts | Result | Time | Tokens |
+| --- | --- | --- | --- | --- | --- |
+| sample Sudoku (`schema.sampleDesign()`) | loop-on | 1 | ok; review pass, 0 findings; mount 102 nodes; cellVerbs | 29.6 s | 17.8k |
+| sample Sudoku | loop-off | 1 | ok; mount 102 nodes; cellVerbs | 19.2 s | 13.2k |
+| Falling Blocks (catalogue preset) | loop-on | 2 | ok: attempt 1 `sandbox_internal_error` (`ui is not defined` in a pure verb), attempt 2 repaired; review pass; mount 227 nodes | 46.6 s | 32.2k |
+| Falling Blocks | loop-off | 1 | ok; mount 227 nodes | 28.3 s | 15.1k |
+
+What this says, and what it does not: both arms now produce engines that pass the contract, the
+replay, the mount smoke and the D62/D63 checks — the largest quality jump came from the
+contract/kit/checks, not from the loop's extra calls. On these single samples the loop cost
+~35–55% more tokens and ~50–65% more time; its measurable value showed on falling-blocks, where
+attempt 1 failed and the loop repaired it on attempt 2 (the loop-off sample happened to pass on its
+first attempt). One sample per arm is noise-sensitive: the restatement gate itself can answer 409
+`needs_clarification` (seen on an inconsistent hand-edited spec), and `EVROC_CODEGEN_LOOP=off`
+still runs the same sandbox checks — this is a loop A/B, not a before/after of the whole D59–D63
+series.
+
+Found while running it: `generate.validatePackage` runs the engine's pure verbs outside the
+runner's try/catch, so a pure verb that used the mount-only `ui` (falling-blocks attempt 1) surfaced
+as `sandbox_internal_error: ui is not defined`. The runner wraps it now and reports
+`contract_invalid` with the generated line (`validatePackage threw: … (engine line N: …)`), so the
+writer's next attempt and `compile_failures` get the true code. Guard:
+`tests/sandbox.test.js` (a pure verb calling `ui.rng(1)`).
+
+Still open: `interact` clicks only a cell game's grid/pad (sliding/falling interaction — a piece
+click or a keyboard drop — is not scripted yet), and the `sliding-blocks` / `falling-blocks` checks
+only prove the board is rendered, not that a move changes it. `scripts/inspect-builds.js`'s
+`suggestsPerFrameRebuild` heuristic still flags both falling-blocks engines' `render()` because it
+clears the status line with `textContent = ""`; the mount smoke is the authority on a real rebuild.
+

@@ -17,7 +17,12 @@
 /wrangler.jsonc
 /.dev.vars.example
 /.dev.vars
+/.handoff-tmp/
+/.npm-cache/
+/fyelan-HANDOFF.md
+/fyelan-dev-bundle-*.tar.gz
 /.env*
 /.gitignore
+/.gitattributes
 /.assetsignore
 /.dockerignore

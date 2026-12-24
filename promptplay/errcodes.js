@@ -34,6 +34,8 @@
     UI_POPOVER_VISIBLE: "ui_popover_visible_initially",
     CONVENTION_GROUP_BORDER_MISSING: "convention_group_border_missing",
     CONVENTION_GROUP_SHADE_MISSING: "convention_group_shade_missing",
+    UI_CELL_INTERACTION_FAILED: "ui_cell_interaction_failed",
+    UI_SCORE_MISSING: "ui_score_missing",
     SANDBOX_INTERNAL: "sandbox_internal_error",
     RESTATEMENT_UNREADABLE: "restatement_unreadable",
     PLAN_UNREADABLE: "plan_unreadable",

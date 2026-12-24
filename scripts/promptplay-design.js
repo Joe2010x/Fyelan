@@ -1198,6 +1198,9 @@
       className: "generated-frame",
       title: t("pp.play.heading"),
       labels: playLabels(),
+      // D64: the frame mirrors the page theme (`documentElement[data-theme]`) and follows toggles
+      // through its own guarded MutationObserver.
+      theme: gameFrame.themeOf(doc, win),
     });
     const frame = frameHandle.frame;
 

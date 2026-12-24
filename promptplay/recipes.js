@@ -23,12 +23,12 @@
       rendering: "Keep the ui.grid cells and ui.popover buttons; render() only updates textContent, style and visibility. Highlight the selected cell, style given digits and entered digits differently, show mistakes and time in #game-score, and show an explicit win/lose message via ui.status. Build the DOM once in mount() with the ui kit — never inside requestAnimationFrame and never by clearing/re-creating nodes; restart() and a difficulty change must keep the frame loop running after a finished match.",
     },
     "sliding-blocks": {
-      layout: "A 4×5 board from config.look.cell.px: one 2×2 goal block, four 1×2 pieces, one 2×1 piece, four 1×1 pieces and two empty cells; mark the exit at the bottom middle two cells with config.look.labels.exit.",
+      layout: "A 4×5 board from config.look.cell.px: one 2×2 goal block, four 1×2 pieces, one 2×1 piece, four 1×1 pieces and two empty cells; mark the exit at the bottom middle two cells with config.look.labels.exit. Build the 20 board cells and the pieces in mount (ui.grid({ rows: 5, cols: 4, onCell }) or 20+ cell nodes) — the sandbox checks that the surface really holds the rendered board.",
       interaction: "tap(state, x, y) moves the piece at (x, y) when exactly one legal step exists, or pulls the only piece that can slide into an empty cell; a drag maps to one step. move(state, pieceId, dx, dy) is the pure step; the 2×2 block reaching the exit wins (phase 'over', won: true).",
       rendering: "Build the cell and piece nodes once and update their style/text per state; the frame loop only repaints.",
     },
     "falling-blocks": {
-      layout: "A grid from config.board.size and config.look.cell.px with a next-piece preview and the score.",
+      layout: "A grid from config.board.size and config.look.cell.px with a next-piece preview and the score. Render the 10×20 board in mount — ui.grid({ rows: 20, cols: 10, ... }) or 200 cell nodes — and write the lines/score into #game-score on the first render: the sandbox rejects a blank surface (ui_grid_missing) or an empty score line (ui_score_missing).",
       interaction: "softDrop(state), move(state, dx) and rotate(state) are the pure verbs; a completed row clears and scores; the match ends at maxSeconds.",
       rendering: "One fixed grid of cell nodes; render() recolours cells only — never re-creates them per frame.",
     },

@@ -2,6 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mountSmoke = require("../promptplay/mountsmoke.js");
 const contract = require("../promptplay/contract.js");
+const uikit = require("../promptplay/uikit.js");
+const uichecks = require("../promptplay/uichecks.js");
+const schema = require("../promptplay/schema.js");
+const generate = require("../promptplay/generate.js");
 
 /**
  * The mount smoke (D59): mount an engine in a tiny fake DOM, pump frames and reject the defects the
@@ -218,3 +222,185 @@ test("the reference shape passes the mount smoke and the contract version moved 
   const result = mountSmoke.run(engine, { name: "ref" });
   assert.equal(result.ok, true, result.errors.join("; "));
 });
+
+/** The reference cell engine evaluated with the real manifest/config, plus the two checks (D63). */
+function cellEngine(body = contract.REFERENCE_CELL_ENGINE) {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const factory = new Function(
+    "config",
+    "manifest",
+    `${body}\nreturn { mount, createState, start, tap, place, erase, withDifficulty, step, isFinished, score, summary };`,
+  );
+  return { engine: factory(config, manifest), manifest, config };
+}
+
+function runCellSmoke(body) {
+  const { engine, manifest, config } = cellEngine(body);
+  return mountSmoke.run(engine, manifest, {
+    ui: uikit,
+    config,
+    checks: uichecks.run,
+    interact: uichecks.interact,
+  });
+}
+
+test("the click script opens the pad on an editable cell and writes the digit (D63)", () => {
+  const result = runCellSmoke();
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.equal(result.stats.stopped, true);
+});
+
+test("the click script rejects an engine whose onCell never shows the pad (D63)", () => {
+  const body = contract.REFERENCE_CELL_ENGINE.replace("else pad.show(node);", "else pad.hide();");
+  assert.notEqual(body, contract.REFERENCE_CELL_ENGINE, "the fixture was patched");
+  const result = runCellSmoke(body);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((line) => /ui_cell_interaction_failed/.test(line) && /did not open the digit pad/.test(line)),
+    result.errors.join("; "),
+  );
+});
+
+test("the click script rejects a pad whose digit click writes nothing (D63)", () => {
+  const body = contract.REFERENCE_CELL_ENGINE.replace(
+    "onDigit(digit) { state = place(state, Number(digit)); pad.hide(); render(); },",
+    "onDigit(digit) { pad.hide(); },",
+  );
+  assert.notEqual(body, contract.REFERENCE_CELL_ENGINE, "the fixture was patched");
+  const result = runCellSmoke(body);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((line) => /ui_cell_interaction_failed/.test(line) && /did not write it into the selected cell/.test(line)),
+    result.errors.join("; "),
+  );
+});
+
+test("the click script rejects a pad that opens on a given cell (D63)", () => {
+  const body = contract.REFERENCE_CELL_ENGINE.replace(
+    "return state.givens[index] ? { ...state, selected: null } : { ...state, selected: index };",
+    "return { ...state, selected: index };",
+  );
+  assert.notEqual(body, contract.REFERENCE_CELL_ENGINE, "the fixture was patched");
+  const result = runCellSmoke(body);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((line) => /ui_cell_interaction_failed/.test(line) && /given cell opened the digit pad/.test(line)),
+    result.errors.join("; "),
+  );
+});
+
+test("a click script that saw the game react covers the generic click-input check (D63 + v5)", () => {
+  const engine = {
+    mount(doc, win) {
+      const button = doc.createElement("button");
+      button.textContent = "Given";
+      doc.getElementById("game-surface").append(button);
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      let taps = 0;
+      return {
+        getState: () => ({ taps }),
+        restart() {},
+        stop() { win.cancelAnimationFrame(raf); },
+        tap() { taps += 1; },
+      };
+    },
+  };
+
+  // The inert button still fails the click-input check when nothing scripted replaced it …
+  const inert = mountSmoke.run(engine, {}, { config: { input: "click" } });
+  assert.equal(inert.ok, false);
+  assert.ok(inert.errors.some((line) => /click input did not change/.test(line)), inert.errors.join("; "));
+
+  // … but a script that reported no failures and did nothing is not coverage either.
+  const silent = mountSmoke.run(engine, {}, { config: { input: "click" }, interact: () => ({ failures: [] }) });
+  assert.equal(silent.ok, false);
+  assert.ok(silent.errors.some((line) => /click input did not change/.test(line)), silent.errors.join("; "));
+
+  // A script that clicked real nodes and changed the state proves the click input on its own.
+  const scripted = mountSmoke.run(engine, {}, {
+    config: { input: "click" },
+    interact: ({ handle }) => { handle.tap(); return { failures: [] }; },
+  });
+  assert.equal(scripted.ok, true, scripted.errors.join("; "));
+  assert.equal(scripted.stats.interactive, true);
+});
+
+/** A minimal engine that renders `cells` board nodes and an optional score line. */
+function boardEngine({ cells, score }) {
+  return {
+    mount(doc, win) {
+      const surface = doc.getElementById("game-surface");
+      const scoreEl = doc.getElementById("game-score");
+      for (let index = 0; index < cells; index += 1) surface.append(doc.createElement("div"));
+      if (score) scoreEl.textContent = score;
+      let raf = win.requestAnimationFrame(function loop() {
+        raf = win.requestAnimationFrame(loop);
+      });
+      return { getState: () => ({}), restart: () => {}, stop: () => { win.cancelAnimationFrame(raf); } };
+    },
+  };
+}
+
+test("the convention checks require a rendered board for sliding-blocks and falling-blocks (D63)", () => {
+  const falling = { mechanic: "falling-blocks" };
+  const fallingConfig = { board: { size: 200 } };
+
+  const blank = mountSmoke.run(boardEngine({ cells: 1, score: "" }), falling, { config: fallingConfig, checks: uichecks.run });
+  assert.equal(blank.ok, false);
+  assert.ok(
+    blank.errors.some((line) => /ui_grid_missing/.test(line) && /falling-blocks board of 10×20 = 200 cells/.test(line)),
+    blank.errors.join("; "),
+  );
+
+  const noScore = mountSmoke.run(boardEngine({ cells: 200, score: "" }), falling, { config: fallingConfig, checks: uichecks.run });
+  assert.equal(noScore.ok, false);
+  assert.ok(noScore.errors.some((line) => /ui_score_missing/.test(line)), noScore.errors.join("; "));
+
+  const good = mountSmoke.run(boardEngine({ cells: 200, score: "Lines: 0 · Score: 0" }), falling, {
+    config: fallingConfig,
+    checks: uichecks.run,
+  });
+  assert.equal(good.ok, true, good.errors.join("; "));
+
+  const sliding = mountSmoke.run(boardEngine({ cells: 25, score: "" }), { mechanic: "sliding-blocks" }, {
+    config: { board: { size: 20 } },
+    checks: uichecks.run,
+  });
+  assert.equal(sliding.ok, true, sliding.errors.join("; "));
+
+  const thin = mountSmoke.run(boardEngine({ cells: 10, score: "" }), { mechanic: "sliding-blocks" }, {
+    config: { board: { size: 20 } },
+    checks: uichecks.run,
+  });
+  assert.equal(thin.ok, false);
+  assert.ok(thin.errors.some((line) => /sliding-blocks board of at least 20 cells/.test(line)), thin.errors.join("; "));
+});
+
+test("the fake DOM bubbles a click and matches [data-cell] in closest() (D63)", () => {
+  const host = mountSmoke.makeDocument();
+  const board = host.document.createElement("div");
+  const cell = host.document.createElement("button");
+  cell.setAttribute("data-cell", "1,0");
+  const seen = [];
+  board.addEventListener("click", (event) => {
+    seen.push({ target: event.target === cell, current: event.currentTarget === board });
+    const found = event.target.closest("[data-cell]");
+    if (found) found.textContent = "5";
+  });
+  board.append(cell);
+  host.surface.append(board);
+  cell.click();
+  assert.equal(cell.textContent, "5", "the delegated handler found the cell through the bubbled event");
+  assert.deepEqual(seen, [{ target: true, current: true }]);
+  assert.equal(board.querySelector("[data-cell]"), cell);
+  assert.equal(board.querySelectorAll("button[data-cell]").length, 1);
+
+  let rootSaw = false;
+  host.surface.addEventListener("click", () => { rootSaw = true; });
+  cell.addEventListener("click", (event) => event.stopPropagation());
+  cell.click();
+  assert.equal(rootSaw, false, "stopPropagation ends the bubble");
+});
+

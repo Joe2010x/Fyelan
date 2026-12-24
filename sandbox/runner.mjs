@@ -121,7 +121,21 @@ if (request.mode === "validate") {
     const { contract, generate, mountSmoke, errcodes, uikit, uichecks } = loadContract();
     const C = errcodes && errcodes.CODES ? errcodes.CODES : null;
     const code = (key, fallback) => (C && C[key]) || fallback;
-    const check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
+    let check = { ok: true, errors: [] };
+    try {
+      check = generate.validatePackage({ manifest: request.manifest || mod.manifest, engine: mod });
+    } catch (error) {
+      // validatePackage runs the engine's pure verbs (createState/start/step). A generated engine
+      // that uses a mount-only name (`ui`, `doc`, `win`) in one of them throws here — that is a
+      // contract failure with a generated line, not a sandbox malfunction (`sandbox_internal_error`).
+      const raw = String((error && error.message) || error);
+      const message = withLine(`validatePackage threw: ${raw}`, error && error.stack);
+      errors.push(message);
+      addFailure(code("CONTRACT_INVALID", E.CONTRACT_INVALID), message, {
+        ...(locOf(error && error.stack) || { line: null, snippet: null }),
+      });
+      check = { ok: false, errors: [] };
+    }
     for (const message of check.errors || []) {
       const kind = /not a function/.test(message)
         ? code("CONTRACT_MISSING_FUNCTION", E.CONTRACT_MISSING_FUNCTION)
@@ -177,6 +191,11 @@ if (request.mode === "validate") {
           config: mod.config || null,
           checks: uichecks && typeof uichecks.run === "function"
             ? (ctx) => uichecks.run({ ...ctx, engine: mod })
+            : null,
+          // The click script (D63) runs after the convention checks passed: an editable cell opens
+          // the pad, a digit click writes the digit, a given cell never opens the pad.
+          interact: uichecks && typeof uichecks.interact === "function"
+            ? (ctx) => uichecks.interact({ ...ctx, engine: mod })
             : null,
         });
       } catch (error) {

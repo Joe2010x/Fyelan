@@ -7,6 +7,13 @@
  * checks look at the mounted DOM directly and return structured failures with codes the writer
  * sees on its next attempt and the user sees in the Studio.
  *
+ * D63 adds two things the static DOM could not see:
+ *   - a rendered-board check for the other mechanics (`sliding-blocks`, `falling-blocks`): the
+ *     surface must actually hold a board of cell nodes, and the falling-blocks score must show;
+ *   - `interact()`, a click script for `grid-deduction` run after `run()`: a given cell never opens
+ *     the digit pad, an editable cell opens it, and a digit click writes that digit into the cell.
+ *     A mount whose clicks are wired to nothing used to pass every check.
+ *
  * UMD; depends on errcodes.js.
  */
 (function (root, factory) {
@@ -23,8 +30,14 @@
     UI_POPOVER_VISIBLE: "ui_popover_visible_initially",
     CONVENTION_GROUP_BORDER_MISSING: "convention_group_border_missing",
     CONVENTION_GROUP_SHADE_MISSING: "convention_group_shade_missing",
+    UI_CELL_INTERACTION_FAILED: "ui_cell_interaction_failed",
+    UI_SCORE_MISSING: "ui_score_missing",
   };
-  const HOST_IDS = ["game-surface", "game-score", "game-restart"];
+  const HOST_IDS = [
+    "game-surface", "game-score", "game-restart",
+    "pp-shell", "pp-top", "pp-difficulty", "pp-hud", "pp-footer", "pp-status", "pp-controls",
+    "pp-overlay", "pp-overlay-title", "pp-overlay-detail", "pp-again",
+  ];
 
   function collect(node, out) {
     const list = out || [];
@@ -80,6 +93,102 @@
     return 1;
   }
 
+  /**
+   * Element leaves inside `scope`: the nodes a rendered board is made of. Text nodes are skipped;
+   * a nested board (a row per row, or `ui.grid`) is flattened to the same count.
+   */
+  function boardLeaves(scope) {
+    const out = [];
+    const walk = (node) => {
+      for (const child of node.children || []) {
+        const kids = child.children || [];
+        if (kids.length === 0) {
+          if (child.nodeType === 3 || !tagOf(child)) continue; // a text node is not a cell
+          out.push(child);
+          continue;
+        }
+        walk(child);
+      }
+    };
+    if (scope) walk(scope);
+    return out;
+  }
+
+  /** The board cells: `[data-cell]` markers (the kit), else the largest same-parent button group. */
+  function cellNodes(scopeNodes, size) {
+    let cells = scopeNodes.filter((node) => attr(node, "data-cell") !== null);
+    if (cells.length === size * size) return cells;
+    // No kit markers: find the largest group of buttons that share a parent, ignoring pad/level keys.
+    const buttons = scopeNodes.filter((node) => (
+      tagOf(node) === "BUTTON" &&
+      attr(node, "data-digit") === null &&
+      attr(node, "data-level") === null &&
+      attr(node, "data-erase") === null
+    ));
+    const byParent = new Map();
+    for (const button of buttons) {
+      const parent = button.parentNode;
+      if (!parent) continue;
+      if (!byParent.has(parent)) byParent.set(parent, []);
+      byParent.get(parent).push(button);
+    }
+    let best = [];
+    for (const list of byParent.values()) if (list.length > best.length) best = list;
+    if (best.length === size * size) cells = best;
+    return cells;
+  }
+
+  /** The 1–9 pad buttons: `[data-digit]` markers (the kit), else buttons whose whole text is a digit. */
+  function digitNodes(scopeNodes, cells, levelNodes) {
+    return scopeNodes.filter((node) => {
+      const dataDigit = attr(node, "data-digit");
+      if (dataDigit !== null) return /^[1-9]$/.test(String(dataDigit));
+      if (tagOf(node) !== "BUTTON" || cells.includes(node) || levelNodes.includes(node)) return false;
+      return /^[1-9]$/.test(textOf(node));
+    });
+  }
+
+  /** The pad container: the `[data-ui="popover"]` ancestor of the digits, else their parent. */
+  function popoverOf(scope, digitButtons) {
+    if (!digitButtons || digitButtons.length === 0) return null;
+    let walk = digitButtons[0];
+    while (walk && walk !== scope) {
+      if (attr(walk, "data-ui") === "popover") return walk;
+      walk = walk.parentNode;
+    }
+    return digitButtons[0].parentNode;
+  }
+
+  /** A node is hidden when it or an ancestor (up to `scope`) is display:none / hidden / `data-open="false"`. */
+  function isHidden(node, scope) {
+    let walk = node;
+    while (walk) {
+      const css = cssOf(walk);
+      if (
+        css.display === "none" ||
+        css.visibility === "hidden" ||
+        walk.hidden === true ||
+        attr(walk, "data-open") === "false" ||
+        (walk.classList && typeof walk.classList.contains === "function" && walk.classList.contains("hidden"))
+      ) {
+        return true;
+      }
+      if (walk === scope) break;
+      walk = walk.parentNode;
+    }
+    return false;
+  }
+
+  /** The visible text of a node including its descendants (the fake DOM keeps textContent per node). */
+  function fullText(node) {
+    if (!node) return "";
+    const own = node.textContent != null ? String(node.textContent) : "";
+    const kids = (node.children || [])
+      .map((child) => (child.nodeType === 3 ? String(child.textContent || "") : fullText(child)))
+      .join("");
+    return (own + kids).trim();
+  }
+
   function run(context) {
     const ctx = context || {};
     const engine = ctx.engine || {};
@@ -93,7 +202,8 @@
     const scope = host.surface || root;
     const all = root ? collect(root) : [];
 
-    // 1) Host DOM safety: the real iframe has only #game-surface, #game-score and #game-restart.
+    // 1) Host DOM safety: the real iframe has the fixed shell (D64) — #game-surface, #game-score,
+    // #game-restart, and the chrome slots #pp-difficulty/#pp-hud/#pp-status/#pp-controls/#pp-overlay.
     // A lookup of anything else that the engine never built would be null in production too.
     const finalIds = new Set(all.map((node) => node && node.id).filter(Boolean));
     const seenUnknown = new Set();
@@ -103,16 +213,45 @@
       seenUnknown.add(lookup.id);
       add(
         CODES.UNKNOWN_HOST_ELEMENT,
-        `the engine looked up #${lookup.id}, which the host does not provide (only #game-surface, #game-score, #game-restart exist) and never created it — build the control inside #game-surface`,
+        `the engine looked up #${lookup.id}, which the host does not provide (host ids are #game-surface, #game-score, #game-restart and the shell slots #pp-difficulty, #pp-hud, #pp-status, #pp-controls, #pp-overlay) and never created it — use ui.shell(...) for the chrome or build the control inside #game-surface`,
         { extra: { id: lookup.id } },
       );
     }
 
     const mechanic = String((manifest && manifest.mechanic) || "").trim();
-    if (mechanic !== "grid-deduction") return { failures };
-
     const board = config.board || {};
     const size = Math.max(2, Number(board.size) || 9);
+
+    // 1b) The other mechanics: the surface must hold a rendered board (D63). The grid checks below
+    // are Sudoku-shaped; without this a falling-blocks engine that mounts nothing passed every check.
+    if (mechanic === "sliding-blocks" || mechanic === "falling-blocks") {
+      // The boards are the ones the conventions name (knowledge.js ARCHETYPES): a 10×20 well for
+      // falling blocks (the platform engine's fixed W×H) and a 4×5 board for sliding blocks. The
+      // spec's board.size is a cell count for the former and a column count for the latter, so it
+      // is not used as the expected node count.
+      const expected = mechanic === "falling-blocks" ? 200 : 20;
+      const leaves = boardLeaves(scope);
+      if (leaves.length < expected) {
+        add(
+          CODES.UI_GRID_MISSING,
+          `expected ${mechanic === "falling-blocks"
+            ? "a falling-blocks board of 10×20 = 200 cells"
+            : "a 4×5 sliding-blocks board of at least 20 cells"} inside #game-surface, found ${leaves.length} rendered nodes — build the board once in mount() with ui.grid({ rows: ${mechanic === "falling-blocks" ? "20, cols: 10" : "5, cols: 4"}, ... })`,
+        );
+      }
+      if (mechanic === "falling-blocks" && host.score) {
+        if (textOf(host.score) === "") {
+          add(
+            CODES.UI_SCORE_MISSING,
+            "the score line (#game-score) is empty after mount — the falling-blocks score and cleared-line count must be visible from the first frame (update doc.getElementById(\"game-score\") in render())",
+          );
+        }
+      }
+      return { failures };
+    }
+
+    if (mechanic !== "grid-deduction") return { failures };
+
     const groupColsRaw = Math.max(1, Number((board.groups && board.groups.cols) || 1));
     const groupRowsRaw = Math.max(1, Number((board.groups && board.groups.rows) || 1));
     const groupCols = groupColsRaw > 1 ? groupColsRaw : size;
@@ -124,36 +263,19 @@
     const grouped = groupCols > 1 && groupRows > 1 && (groupCols < size || groupRows < size);
 
     const scopeNodes = scope ? collect(scope) : all;
-    let cells = scopeNodes.filter((node) => attr(node, "data-cell") !== null);
-    if (cells.length !== size * size) {
-      // No kit markers: find the largest group of buttons that share a parent, ignoring pad/level keys.
-      const buttons = scopeNodes.filter((node) => (
-        tagOf(node) === "BUTTON" &&
-        attr(node, "data-digit") === null &&
-        attr(node, "data-level") === null &&
-        attr(node, "data-erase") === null
-      ));
-      const byParent = new Map();
-      for (const button of buttons) {
-        const parent = button.parentNode;
-        if (!parent) continue;
-        if (!byParent.has(parent)) byParent.set(parent, []);
-        byParent.get(parent).push(button);
-      }
-      let best = [];
-      for (const list of byParent.values()) if (list.length > best.length) best = list;
-      if (best.length === size * size) cells = best;
-    }
+    const cells = cellNodes(scopeNodes, size);
     if (cells.length !== size * size) {
       add(CODES.UI_GRID_MISSING, `expected ${size * size} cell buttons inside #game-surface, found ${cells.length} — build the board with ui.grid(...)`);
       return { failures };
     }
 
-    // 2) Difficulty selector: exists for every level and sits above the grid in DOM order.
+    // 2) Difficulty selector: exists for every level and sits above the grid in DOM order. With the
+    // platform shell (D64) the selector lives in the top bar (#pp-difficulty), outside the stage —
+    // so it is searched across the whole frame, while the grid stays scoped to #game-surface.
     const levels = Array.isArray(config.difficulty) ? config.difficulty.map(String) : [];
     const levelNodes = [];
     if (levels.length > 0) {
-      for (const node of scopeNodes) {
+      for (const node of all) {
         const dataLevel = attr(node, "data-level");
         if (dataLevel !== null && levels.includes(String(dataLevel))) {
           levelNodes.push(node);
@@ -172,11 +294,11 @@
       if (missingLevels.length > 0) {
         add(
           CODES.UI_DIFFICULTY_MISSING,
-          `no difficulty control for ${levels.join("/")} inside #game-surface (missing: ${missingLevels.join(", ")}) — build it with ui.difficultyBar(...) above the grid`,
+          `no difficulty control for ${levels.join("/")} in the frame (missing: ${missingLevels.join(", ")}) — build it with ui.shell(...) / ui.difficultyBar(...) above the grid`,
         );
       } else {
-        const firstCellIndex = scopeNodes.indexOf(cells[0]);
-        const firstLevelIndex = Math.min(...levelNodes.map((node) => scopeNodes.indexOf(node)));
+        const firstCellIndex = all.indexOf(cells[0]);
+        const firstLevelIndex = Math.min(...levelNodes.map((node) => all.indexOf(node)));
         if (firstLevelIndex > firstCellIndex) {
           add(CODES.UI_DIFFICULTY_NOT_TOP, "the difficulty control must sit above the grid (it appears after the first cell in DOM order)");
         }
@@ -242,12 +364,7 @@
 
 
     // 4) Digit pad: 1–9 + erase exist, and the pad starts hidden.
-    const digitButtons = scopeNodes.filter((node) => {
-      const dataDigit = attr(node, "data-digit");
-      if (dataDigit !== null) return /^[1-9]$/.test(String(dataDigit));
-      if (tagOf(node) !== "BUTTON" || cells.includes(node) || levelNodes.includes(node)) return false;
-      return /^[1-9]$/.test(textOf(node));
-    });
+    const digitButtons = digitNodes(scopeNodes, cells, levelNodes);
     const digitSet = new Set(digitButtons.map((node) => String(attr(node, "data-digit") || textOf(node))));
     const hasErase = scopeNodes.some((node) => (
       attr(node, "data-erase") !== null ||
@@ -259,28 +376,8 @@
         `expected a 1–9 digit pad with an erase key inside #game-surface (found digits: ${[...digitSet].sort().join(",") || "none"}, erase=${hasErase}) — create it once with ui.popover(...)`,
       );
     } else {
-      let container = null;
-      let walk = digitButtons[0];
-      while (walk && walk !== scope) {
-        if (attr(walk, "data-ui") === "popover") {
-          container = walk;
-          break;
-        }
-        walk = walk.parentNode;
-      }
-      if (!container) container = digitButtons[0].parentNode;
-      let hidden = false;
-      let node = container;
-      while (node) {
-        const css = cssOf(node);
-        if (css.display === "none" || node.hidden === true || (node.classList && node.classList.contains && node.classList.contains("hidden"))) {
-          hidden = true;
-          break;
-        }
-        if (node === scope) break;
-        node = node.parentNode;
-      }
-      if (!hidden) {
+      const container = popoverOf(scope, digitButtons);
+      if (!isHidden(container, scope)) {
         add(CODES.UI_POPOVER_VISIBLE, "the digit pad is visible before any cell is selected — create it hidden with ui.popover(...) and show it under the selected cell");
       }
     }
@@ -288,6 +385,96 @@
     return { failures };
   }
 
-  return { run, HOST_IDS };
+  /**
+   * The click script (D63), run by the mount smoke after `run()` passed: the pad exists, starts
+   * hidden and every other convention held. It clicks, in order:
+   *
+   *   1. a given cell  → the pad must stay hidden (a given digit is not editable);
+   *   2. an editable cell → the pad must open (under the clicked cell);
+   *   3. the pad's digit → the cell must show that digit.
+   *
+   * This is the check the pure replay and the static DOM both missed: an engine whose onCell and
+   * onDigit were never wired to `tap`/`place` looked perfect on paper and was unplayable.
+   */
+  function interact(context) {
+    const ctx = context || {};
+    const engine = ctx.engine || {};
+    const manifest = ctx.manifest || {};
+    const config = ctx.config || engine.config || {};
+    const host = ctx.host || {};
+    const pump = typeof ctx.pump === "function" ? ctx.pump : () => {};
+    const failures = [];
+    const add = (code, message, extra) => failures.push({ code, message, ...(extra || {}) });
+    const mechanic = String((manifest && manifest.mechanic) || "").trim();
+    if (mechanic !== "grid-deduction") return { failures };
+
+    const root = host.root || (host.document && host.document.body) || null;
+    const scope = host.surface || root;
+    if (!scope) return { failures };
+    const board = config.board || {};
+    const size = Math.max(2, Number(board.size) || 9);
+    const scopeNodes = collect(scope);
+    const cells = cellNodes(scopeNodes, size);
+    if (cells.length !== size * size) return { failures }; // run() already reported the missing grid
+
+    const levels = Array.isArray(config.difficulty) ? config.difficulty.map(String) : [];
+    const levelNodes = scopeNodes.filter((node) => (
+      (attr(node, "data-level") !== null && levels.includes(String(attr(node, "data-level")))) ||
+      (tagOf(node) === "BUTTON" && !cells.includes(node) && levels.includes(textOf(node)))
+    ));
+    const digitButtons = digitNodes(scopeNodes, cells, levelNodes);
+    const pad = popoverOf(scope, digitButtons);
+    if (!pad || digitButtons.length === 0) return { failures }; // run() already reported the missing pad
+
+    // The given/editable split comes from `data-given` when the engine marks it (the kit
+    // convention), else from the cell text: a puzzle cell without a digit is an editable cell.
+    const isGiven = (cell) => {
+      const flag = attr(cell, "data-given");
+      if (flag !== null) return String(flag) === "1" || String(flag) === "true";
+      return textOf(cell) !== "";
+    };
+    const editable = cells.find((cell) => !isGiven(cell));
+    const given = cells.find((cell) => isGiven(cell));
+    if (!editable) return { failures }; // a board of givens only is a puzzle bug the replay catches
+
+    if (given) {
+      given.click();
+      pump();
+      if (!isHidden(pad, scope)) {
+        add(
+          CODES.UI_CELL_INTERACTION_FAILED,
+          "tapping a given cell opened the digit pad — a given digit is not editable; tap(state, x, y) must clear the selection and mount must not show the pad on a given cell",
+        );
+        return { failures };
+      }
+    }
+
+    editable.click();
+    pump();
+    if (isHidden(pad, scope)) {
+      add(
+        CODES.UI_CELL_INTERACTION_FAILED,
+        "clicking an editable cell did not open the digit pad — wire ui.grid's onCell to tap(state, x, y) and call ui.popover's show(cell) for a non-given cell",
+      );
+      return { failures };
+    }
+
+    const digitButton = digitButtons.find((button) => String(attr(button, "data-digit") || textOf(button)) === "1") || digitButtons[0];
+    const value = String(attr(digitButton, "data-digit") || textOf(digitButton));
+    const before = fullText(editable);
+    digitButton.click();
+    pump();
+    const after = fullText(editable);
+    if (after === before || !after.includes(value)) {
+      add(
+        CODES.UI_CELL_INTERACTION_FAILED,
+        `clicking the pad's ${value} did not write it into the selected cell (the cell text stayed ${JSON.stringify(before)}) — wire ui.popover's onDigit to place(state, digit) and re-render the cell`,
+        { extra: { digit: value, before, after } },
+      );
+    }
+    return { failures };
+  }
+
+  return { run, interact, HOST_IDS };
 });
 

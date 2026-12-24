@@ -204,6 +204,79 @@ test("a flat grid whose cells all share the group border width is rejected (D62)
   assert.match(failure.message, /3×3 boxes are not separated by a thicker border/);
 });
 
+test("a pure verb that uses the mount-only ui global is a structured contract failure (D63)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = contract.REFERENCE_CELL_ENGINE.replace(
+    "const puzzle = makePuzzle(level, 1);",
+    "const puzzle = makePuzzle(level, ui.rng(1)() * 1e9);",
+  );
+  assert.notEqual(body, contract.REFERENCE_CELL_ENGINE, "the fixture was patched");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("contract_invalid"), JSON.stringify(result.result.codes));
+  assert.ok(!result.result.codes.includes("sandbox_internal_error"), JSON.stringify(result.result.codes));
+  assert.ok(
+    result.result.errors.some((line) => /validatePackage threw: ui is not defined/.test(line) && /engine line \d+/.test(line)),
+    result.result.errors.join("; "),
+  );
+});
+
+test("a cell engine whose digit click is never wired is rejected by the click script (D63)", async () => {
+  const spec = schema.sampleDesign();
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = contract.REFERENCE_CELL_ENGINE.replace(
+    "onDigit(digit) { state = place(state, Number(digit)); pad.hide(); render(); },",
+    "onDigit(digit) { pad.hide(); },",
+  );
+  assert.notEqual(body, contract.REFERENCE_CELL_ENGINE, "the fixture was patched");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("ui_cell_interaction_failed"), JSON.stringify(result.result.codes));
+  const failure = (result.result.failures || []).find((entry) => entry.code === "ui_cell_interaction_failed");
+  assert.match(failure.message, /did not write it into the selected cell/);
+});
+
+test("a sliding-blocks engine that mounts an empty surface is rejected (D63)", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "sliding-blocks";
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    "function tap(state, x, y) { return state; }",
+    "function move(state, id, dx, dy) { return state; }",
+    "function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }",
+    'function isFinished(state) { return state.phase === "over"; }',
+    "function score(state) { return 0; }",
+    "function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }",
+    "function mount(doc, win) {",
+    '  const surface = doc.getElementById("game-surface");',
+    '  const status = doc.createElement("div");',
+    '  status.textContent = "Sliding Blocks";',
+    "  surface.append(status);",
+    "  let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });",
+    "  return { getState: () => createState(), restart() {}, stop() { win.cancelAnimationFrame(raf); } };",
+    "}",
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("ui_grid_missing"), JSON.stringify(result.result.codes));
+  assert.match(
+    (result.result.failures || []).map((entry) => entry.message).join("; "),
+    /sliding-blocks board of at least 20 cells/,
+  );
+});
+
 test("the sandbox names the failing cell verb and its generated line (D61)", async () => {
   const spec = schema.sampleDesign();
   const manifest = generate.buildManifest(spec);

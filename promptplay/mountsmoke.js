@@ -24,10 +24,15 @@
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayMountSmoke = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (defaultUi) {
-  // The real iframe document holds exactly these three elements (scripts/game-frame.js). The
-  // fake host must match it exactly: no extra #game-status, and any getElementById for another id
-  // is recorded so a check can flag a control the engine never built.
-  const HOST_IDS = ["game-surface", "game-score", "game-restart"];
+  // The real iframe document holds exactly the fixed shell (scripts/game-frame.js, D64): the three
+  // legacy ids plus the platform chrome slots. The fake host mirrors it exactly (no #game-status),
+  // and any getElementById for another id is recorded so a check can flag a control the engine
+  // never built.
+  const HOST_IDS = [
+    "game-surface", "game-score", "game-restart",
+    "pp-shell", "pp-top", "pp-difficulty", "pp-hud", "pp-footer", "pp-status", "pp-controls",
+    "pp-overlay", "pp-overlay-title", "pp-overlay-detail", "pp-again",
+  ];
 
   function makeNode(tag, document) {
     const el = {
@@ -116,21 +121,40 @@
         if (this.parentNode) this.parentNode.removeChild(this);
       },
       click() {
-        (this.listeners.click || []).slice().forEach((handler) => {
-          try {
-            handler({ type: "click", preventDefault() {}, stopPropagation() {} });
-          } catch {
-            // a click handler that throws is reported by the caller's state comparison
+        // A click fires on the node and bubbles to its ancestors, so an engine that delegates
+        // (`board.addEventListener("click", (event) => event.target.closest("[data-cell]"))`) works
+        // in the fake host exactly as it does in the frame; handlers that throw are the caller's.
+        const event = {
+          type: "click",
+          target: this,
+          currentTarget: this,
+          defaultPrevented: false,
+          propagationStopped: false,
+          preventDefault() { this.defaultPrevented = true; },
+          stopPropagation() { this.propagationStopped = true; },
+        };
+        let node = this;
+        while (node && !event.propagationStopped) {
+          event.currentTarget = node;
+          const handlers = (node.listeners && node.listeners.click ? node.listeners.click : []).slice();
+          if (typeof node.onclick === "function") handlers.push(node.onclick);
+          for (const handler of handlers) {
+            try {
+              handler(event);
+            } catch {
+              // a click handler that throws is reported by the caller's state comparison
+            }
           }
-        });
+          node = node.parentNode;
+        }
       },
       focus() {},
       blur() {},
       getBoundingClientRect() {
         return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
       },
-      querySelector() { return null; },
-      querySelectorAll() { return []; },
+      querySelector(selector) { return collectNodes(this).find((node) => node !== this && matchesSelector(node, selector)) || null; },
+      querySelectorAll(selector) { return collectNodes(this).filter((node) => node !== this && matchesSelector(node, selector)); },
       matches(selector) { return matchesSelector(this, selector); },
       closest(selector) {
         let node = this;
@@ -172,12 +196,40 @@
     return el;
   }
 
+  /**
+   * A small selector matcher: `tag`, `#id`, `.class` and `[attr]` / `[attr="value"]` parts, in any
+   * order (no descendant combinators). Event delegation in a generated engine usually looks like
+   * `event.target.closest("[data-cell]")`, so attribute selectors have to work in the fake host.
+   */
   function matchesSelector(node, selector) {
-    const value = String(selector || "").trim();
-    if (!value) return false;
-    if (value.startsWith("#")) return node.id === value.slice(1);
-    if (value.startsWith(".")) return String(node.className || "").split(/\s+/).includes(value.slice(1));
-    return node.tagName === value.toUpperCase();
+    let rest = String(selector || "").trim();
+    if (!rest || !node) return false;
+    const head = rest.match(/^(?:([A-Za-z][\w-]*)|#([\w-]+)|\.([\w-]+))/);
+    if (head) {
+      if (head[1] && node.tagName !== head[1].toUpperCase()) return false;
+      if (head[2] && node.id !== head[2]) return false;
+      if (head[3] && !String(node.className || "").split(/\s+/).includes(head[3])) return false;
+      rest = rest.slice(head[0].length);
+    }
+    while (rest) {
+      const attribute = rest.match(/^\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/);
+      if (attribute) {
+        const current = typeof node.getAttribute === "function" ? node.getAttribute(attribute[1]) : null;
+        const wanted = attribute[2] !== undefined ? attribute[2] : attribute[3] !== undefined ? attribute[3] : attribute[4];
+        if (current === null) return false;
+        if (wanted !== undefined && current !== wanted) return false;
+        rest = rest.slice(attribute[0].length);
+        continue;
+      }
+      const cls = rest.match(/^\.([\w-]+)/);
+      if (cls) {
+        if (!String(node.className || "").split(/\s+/).includes(cls[1])) return false;
+        rest = rest.slice(cls[0].length);
+        continue;
+      }
+      return false; // an unsupported selector (e.g. a descendant combinator) never matches
+    }
+    return true;
   }
 
   function contains(node, target) {
@@ -229,15 +281,65 @@
     const root = makeNode("main", document);
     document.body = root;
     document.documentElement = root;
-    // The real iframe document has exactly these three elements (scripts/game-frame.js); the fake
-    // host must match it, not add a fourth (#game-status) the engine could rely on in tests only.
-    const surface = makeNode("div", document);
-    surface.id = "game-surface";
+    // The real iframe document (scripts/game-frame.js, D64) is the fixed shell: top bar with the
+    // difficulty slot and the HUD (#game-score), the #game-surface stage, the footer with
+    // #pp-status and #pp-controls (#game-restart), and the win/lose overlay. The fake host mirrors
+    // it exactly so `ui.resolveChrome(doc)` reads the same nodes as in production, and it still
+    // has no #game-status an engine could rely on in tests only.
+    const shell = makeNode("div", document);
+    shell.id = "pp-shell";
+    shell.setAttribute("data-ui", "shell");
+    const top = makeNode("header", document);
+    top.id = "pp-top";
+    top.setAttribute("data-region", "top");
+    const difficulty = makeNode("div", document);
+    difficulty.id = "pp-difficulty";
+    difficulty.setAttribute("data-slot", "difficulty");
+    const hud = makeNode("div", document);
+    hud.id = "pp-hud";
+    hud.setAttribute("data-slot", "hud");
     const score = makeNode("div", document);
     score.id = "game-score";
+    score.setAttribute("data-ui", "hud");
+    hud.append(score);
+    top.append(difficulty, hud);
+    const surface = makeNode("main", document);
+    surface.id = "game-surface";
+    surface.setAttribute("data-region", "stage");
+    const footer = makeNode("footer", document);
+    footer.id = "pp-footer";
+    footer.setAttribute("data-region", "footer");
+    const statusSlot = makeNode("div", document);
+    statusSlot.id = "pp-status";
+    statusSlot.setAttribute("data-slot", "status");
+    const controls = makeNode("div", document);
+    controls.id = "pp-controls";
+    controls.setAttribute("data-slot", "controls");
     const restart = makeNode("button", document);
     restart.id = "game-restart";
-    root.append(surface, score, restart);
+    restart.setAttribute("type", "button");
+    controls.append(restart);
+    footer.append(statusSlot, controls);
+    const overlay = makeNode("div", document);
+    overlay.id = "pp-overlay";
+    overlay.setAttribute("data-ui", "overlay");
+    overlay.setAttribute("data-open", "false");
+    overlay.setAttribute("hidden", "");
+    overlay.hidden = true;
+    const card = makeNode("div", document);
+    card.className = "pp-overlay-card";
+    card.setAttribute("class", "pp-overlay-card");
+    const overlayTitle = makeNode("div", document);
+    overlayTitle.id = "pp-overlay-title";
+    const overlayDetail = makeNode("div", document);
+    overlayDetail.id = "pp-overlay-detail";
+    const again = makeNode("button", document);
+    again.id = "pp-again";
+    again.setAttribute("type", "button");
+    card.append(overlayTitle, overlayDetail, again);
+    overlay.append(card);
+    shell.append(top, surface, footer, overlay);
+    root.append(shell);
     let nextFrameId = 1;
     const pending = new Map();
     const windowListeners = new Map();
@@ -272,7 +374,7 @@
       Date,
     };
     document.dispatchEvent = (event) => { dispatch(documentListeners, event); return true; };
-    return { document, window, root, surface, score, restart, lookups, pending };
+    return { document, window, root, shell, surface, score, restart, overlay, lookups, pending };
   }
 
   /** The effective inline CSS of a node: the style attribute merged with style-object properties. */
@@ -428,6 +530,38 @@
       }
     }
 
+    // The click script (D63): only once the convention checks passed, so "the pad is hidden" is
+    // known to be about a pad that exists. It clicks real nodes (given cell → editable cell → digit)
+    // and pumps the frame loop between clicks, exactly as a player would.
+    let scriptedClick = false;
+    if (errors.length === 0 && typeof options.interact === "function") {
+      const beforeState = safeState(handle);
+      const beforeDom = snapshot(dom.root);
+      let played = null;
+      try {
+        played = options.interact({
+          engine,
+          manifest,
+          config: options.config || (engine && engine.config) || null,
+          host: dom,
+          handle,
+          ui,
+          pump,
+        });
+      } catch (error) {
+        fail(`ui interaction: ${String((error && error.message) || error)}`, error);
+      }
+      const failures = played && Array.isArray(played.failures) ? played.failures : [];
+      for (const failure of failures) {
+        const label = failure.code ? `ui interaction [${failure.code}]: ${failure.message}` : `ui interaction: ${failure.message}`;
+        fail(label, null, { code: failure.code || null, ...(failure.extra || {}) });
+      }
+      // Only a script that clicked real nodes and got a reaction counts as click coverage: a script
+      // for another mechanic reports no failures without touching anything.
+      scriptedClick = failures.length === 0
+        && (safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom);
+    }
+
     // Exercise the declared input mode. A game with click/keyboard input but no response should not
     // be marked runnable merely because mount() returned a handle and drew some nodes.
     if (errors.length === 0) {
@@ -450,7 +584,10 @@
         stats.interactive = safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom;
         if (!stats.interactive) fail("input: keyboard input did not change game state or visible DOM");
       } else {
-        const target = firstInteractive(dom.surface) || (
+        // The D63 click script above already clicked real nodes and saw the game react, so the click
+        // input is proven: probing one more node would only risk a false "inert" verdict on a game
+        // whose first interactive node is a given cell or a control already in its default state.
+        const target = scriptedClick ? null : firstInteractive(dom.surface) || (
           dom.surface.listeners && dom.surface.listeners.click && dom.surface.listeners.click.length > 0
             ? dom.surface
             : null
@@ -465,6 +602,7 @@
           }
           stats.interactive = safeState(handle) !== beforeState || snapshot(dom.root) !== beforeDom;
         }
+        if (scriptedClick) stats.interactive = true;
         if (input === "click" && !stats.interactive) {
           fail("input: click input did not change game state or visible DOM");
         }
