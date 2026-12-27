@@ -10,7 +10,7 @@ this project actually has (checked with the CLI on 2026-12-06).
 > | --- | --- |
 > | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm |
 > | Public IP | `fyelan-game-ip` → `194.14.81.212` |
-> | Image | `ghcr.io/joe2010x/fyelan-game:f6a88d0c4a62` in `docker/.env` (M1-3, the room board) |
+> | Image | the current `main` tip in `docker/.env` — the auto-`deploy` job pins the tag on every `main` push (the D66 merge was `2e9d59b38d56`, 2026-12-27) |
 > | Containers | `caddy` (80/443, the only published ports) + `game` (8080, compose network only, healthy) |
 > | Still open | the site serves `main`, so `fyelan.com/r/<code>` 404s until this branch is merged and deployed |
 >
@@ -224,6 +224,10 @@ to their own origin.
 
 ## 7. Updating the deployment
 
+A merge to `main` deploys itself since 2026-12-27 (§11): the Image workflow publishes the tag and
+its `deploy` job updates the VM. The commands below are the manual fallback — for a rerun after a
+failed job, or for a tag that was built from a branch.
+
 ```bash
 # on the Mac: push, let the Image workflow publish a new tag
 ssh ubuntu@play.fyelan.com
@@ -306,10 +310,13 @@ Verified on 2026-12-06 against the live deployment:
 
 ## 11. Auto-deploy from GitHub Actions — one-time setup checklist
 
-Goal (not wired yet): once set up, every push/merge to `main` — after the Image workflow has
-built, containment-checked and smoked the image — runs a `deploy` job that SSHes to the VM, points
-`GAME_IMAGE` at the new tag and recreates the `game` container. Feature branches keep building
-images but never deploy. **Until the secrets below exist, keep deploying by hand** (§7).
+**Wired and running (first run 2026-12-27, image `2e9d59b38d56`):** a push to `main` builds the
+image, containment-checks and smokes it, pushes it to GHCR, and then the `deploy` job at the bottom
+of `.github/workflows/image.yml` SSHes to the VM, points `GAME_IMAGE` at the new tag and recreates
+`game`, `sandbox` and `caddy`, and verifies `/healthz`, `/catalogue` (gomoku) and a new room.
+Feature branches keep building images but never deploy. The checklist below is the record of how the
+secrets and the environment were set up; **§7 is now the fallback for a manual redeploy**, not the
+normal path.
 
 ### Why the order matters
 The `deploy` job reads repository Secrets; a job that references a missing secret fails on `main`.

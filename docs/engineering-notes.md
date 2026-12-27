@@ -149,7 +149,7 @@ Rules of engagement:
 | --- | --- |
 | runtime | `https://play.fyelan.com` — Caddy → `game:8080`, Let's Encrypt cert to 2027-03-06 |
 | VM | `fyelan-game`, zone `a`, `a1a.s` (2 vCPU / 8 GB), Stockholm, public IP `194.14.81.212` |
-| deployed image | `ghcr.io/joe2010x/fyelan-game:f6a88d0c4a62` (the room board; later commits are docs/tests only) |
+| deployed image | the current `main` tip — every push to `main` builds and auto-deploys its own `ghcr.io/joe2010x/fyelan-game:<sha12>` (the D66 merge shipped as `2e9d59b38d56` on 2026-12-27; a later docs-only commit redeploys the same code under its own tag) |
 | database | `docker_fyelan-data` volume → `/data/fyelan.db` (WAL) |
 | room link | `https://fyelan.com/r/<code>` — the Worker routes `/r/*` and serves `PLAY_URL` |
 | room board | `https://play.fyelan.com/rooms/<code>/board` — 200 with the room's history, `404` for an unknown code |
@@ -169,6 +169,18 @@ Checked again on 2026-12-06 after the M1-3 deploy, on `f6a88d0c4a62`:
 - the recreate kept the volume: the log says `1 room(s) restored`;
 - `https://www.fyelan.com/r/<code>` serves the new page (the `Board` card) — check with `curl -sSL`,
   see P33.
+
+Checked again on 2026-12-27 after the first automatic deploy (the D66 merge, image `2e9d59b38d56`):
+
+- the Image workflow built, containment-checked, smoke-tested and pushed the image, and its `deploy`
+  job then SSHed to the VM, pointed `GAME_IMAGE` at the new tag and recreated `game`, `sandbox` and
+  `caddy` — every step green, no manual step on the host (§11 is now wired);
+- `GET https://play.fyelan.com/healthz` → `{"ok":true,"rooms":1,"maxRooms":200,…}` — the run carries
+  M1-4, which no earlier image did;
+- `/catalogue` lists both `gomoku` and `mastermind` and `POST /rooms {"gameId":"gomoku"}` answers a
+  code, so the room games in the image are current;
+- the Worker deployment (`6cf6746d`, created 12:27:46Z) followed the same push, so the site (and the
+  `engine-contract-6` prompt the Studio compiles against) shipped with it; `/api/play/config` → 200.
 
 Local loop: `npm test` → **731 tests pass** (~29 s; `tests/promptplay-design-page.test.js` is the slow file), `npm run ab:codegen` (live model A/B, writes nothing), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.

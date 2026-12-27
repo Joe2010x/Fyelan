@@ -228,8 +228,8 @@ Local secrets live in `.dev.vars` (see `.dev.vars.example`); production values a
 ## Deploy
 
 - **Site + Worker**: push to GitHub (`https://github.com/Joe2010x/Fyelan.git`) and let the Git-connected Worker deploy `wrangler.jsonc` (static assets + `src/index.js`), with custom domains `fyelan.com` and `www.fyelan.com`; preview builds get their own Worker URL and `fyelan-auth-preview` D1.
-- **Runtime + sandbox**: one evroc VM behind Caddy (`docker/compose.yaml`); CI builds the image, runs the containment check, and pushes it to GHCR. The full runbook is `docs/deploy-evroc.md`; `./scripts/vm.sh` drives the VM.
-- **CI**: `.github/workflows/tests.yml` runs `npm test` + the demo match; `image.yml` builds → containment → smoke → pushes GHCR.
+- **Runtime + sandbox**: one evroc VM behind Caddy (`docker/compose.yaml`); CI builds the image, runs the containment check, and pushes it to GHCR. A merge to `main` then deploys itself — the `deploy` job in `image.yml` SSHes to the VM, repoints `GAME_IMAGE` and recreates `game`, `sandbox` and `caddy` (first automatic run 2026-12-27). The full runbook is `docs/deploy-evroc.md`; `./scripts/vm.sh` drives the VM.
+- **CI**: `.github/workflows/tests.yml` runs `npm test` + the demo match; `image.yml` builds → containment → smoke → pushes GHCR → deploys `main` to the VM.
 
 ## Docs
 
