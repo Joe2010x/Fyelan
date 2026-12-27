@@ -335,3 +335,11 @@ process returns all three codes for the three broken shapes and the intact refer
 validates), `tests/promptplay-recipes.test.js` (contract text and reference engine),
 `tests/promptplay-build.test.js` (the inspector flags no built-in engine), `tests/fixtures/snake-compiled.mjs`.
 
+Still open (a separate unit, not on any production path): the four pre-D51 baseline engines inside
+`promptplay/generate.js` (generic, sliding-blocks, sudoku, falling-blocks) still build their own
+chrome and predate the shell, so mounting one fails today's smoke — the click probe, and for the
+Sudoku baseline `ui_shell_missing` and `ui_pad_missing` as well. They are not migrated here: D51
+made the compiled engine the only generation path, `POST /api/design/generate` answers manifest + ui
+only (never the engine code) and nothing in the Studio or the public game pages calls it. The
+endpoint itself still works (its package gate is `generate.validatePackage`, which does not mount).
+
