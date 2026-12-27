@@ -25,6 +25,57 @@ const fs = require("node:fs");
 const SAFE = /^[A-Za-z0-9_-]+$/;
 
 /**
+ * The text of the brace block that starts at `start`, string literals and comments skipped, so a
+ * signal found inside it really belongs to that function. A fixed character window crossed the
+ * closing brace and read the *next* function's `createElement` as a per-frame rebuild (D66).
+ */
+function braceBlock(text, start) {
+  let depth = 0;
+  let quote = null;
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index];
+    if (quote) {
+      if (ch === "\\") index += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "\"" || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && text[index + 1] === "/") {
+      index = text.indexOf("\n", index);
+      if (index < 0) break;
+      continue;
+    }
+    if (ch === "/" && text[index + 1] === "*") {
+      index = text.indexOf("*/", index + 2);
+      if (index < 0) break;
+      index += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
+  }
+  return text.slice(start);
+}
+
+/** The bodies of every `function <name>(…) { … }` declaration named in `names`. */
+function functionBodies(text, names) {
+  const bodies = [];
+  const pattern = new RegExp(`function\\s+(?:${names.join("|")})\\s*\\([^)]*\\)\\s*\\{`, "g");
+  let match = pattern.exec(text);
+  while (match) {
+    bodies.push(braceBlock(text, match.index + match[0].length - 1));
+    match = pattern.exec(text);
+  }
+  return bodies;
+}
+
+/**
  * The static analysis of one engine source: cheap, deterministic signals for the defects the
  * mount smoke (promptplay/mountsmoke.js) now rejects. Exported so a test can pin them.
  */
@@ -34,9 +85,19 @@ function analyze(source) {
   const usesFrameLoop = /requestAnimationFrame/.test(text);
   // The old reference shape cleared the surface inside a render() called from the frame loop. A
   // one-time `surface.textContent = ""` in mount() is fine — the first version of this analysis
-  // flagged every engine that built its DOM once in mount (measured on the D59 engines).
-  const clearsInFrame = /function\s+(?:render|paint|draw|loop|frame|tick)[^{]*\{[\s\S]{0,1200}?(?:textContent\s*=\s*["']{2}|replaceChildren\s*\()/.test(text);
-  const createsInRender = /function\s+(?:render|paint|draw|loop)[^{]*\{[\s\S]{0,800}?createElement\s*\(/.test(text);
+  // flagged every engine that built its DOM once in mount (measured on the D59 engines). The scan
+  // is bounded to the function's own body: `loop() { … }` followed by mount()'s `createElement`
+  // is not a rebuild, and a window that crosses the closing brace said it was. The clear also has
+  // to refill in the same body: a render() that empties the status line before writing it is not a
+  // rebuild (the D63 falling-blocks engines were flagged for exactly that).
+  const CLEARS = /textContent\s*=\s*["'`]{2}|replaceChildren\s*\(/;
+  const REFILLS = /createElement\s*\(|appendChild\s*\(|\.append\s*\(/;
+  const clearsInFrame = functionBodies(text, ["render", "paint", "draw", "loop", "frame", "tick"])
+    .some((body) => CLEARS.test(body) && REFILLS.test(body));
+  // A node built inside the frame's own render is replaced every frame just as a cleared surface
+  // is; the mount smoke decides (the node rendered after the first frame must still be attached).
+  const createsInRender = functionBodies(text, ["render", "paint", "draw", "loop"])
+    .some((body) => /createElement\s*\(/.test(body));
   const clearsContent = /textContent\s*=\s*["']{2}/.test(text) || /replaceChildren\s*\(/.test(text);
   const exported = (text.match(/export\s*\{([^}]*)\}/) || [])[1] || "";
   const exportedNames = exported.split(",").map((name) => name.trim()).filter(Boolean);
@@ -44,6 +105,7 @@ function analyze(source) {
     lines,
     usesFrameLoop,
     clearsContent,
+    clearsInFrame,
     createsInRender,
     suggestsPerFrameRebuild: usesFrameLoop && (clearsInFrame || createsInRender),
     hasPlace: /function\s+place\s*\(/.test(text),

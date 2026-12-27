@@ -161,6 +161,41 @@ test("a shell-based grid game passes the convention checks with its difficulty i
   assert.equal(result.ok, true, result.errors.join("; "));
 });
 
+test("a grid game that builds its own difficulty bar inside the stage fails ui_shell_missing (D66)", () => {
+  // The board and the pad still come from the kit; only the chrome is hand-built (pre-shell style):
+  // the difficulty bar is appended to #game-surface instead of the frame's #pp-difficulty slot.
+  const engine = {
+    mount(doc, win, labels, ui) {
+      const surface = doc.getElementById("game-surface");
+      const diff = ui.difficultyBar({ doc, levels: ["easy", "medium", "hard"], value: "easy", onChange() {} });
+      const board = ui.grid({
+        doc, rows: 9, cols: 9, groupCols: 3, groupRows: 3,
+        cellPx: 24, gapPx: 1, groupBorderPx: 2, shade: true, onCell() {},
+      });
+      const pad = ui.popover({ doc });
+      board.root.appendChild(pad.root);
+      surface.append(diff.root, board.root);
+      let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });
+      return {
+        getState: () => ({ cells: board.cells.length }),
+        restart() {},
+        stop() { win.cancelAnimationFrame(raf); },
+      };
+    },
+  };
+  const config = {
+    board: { size: 9, groups: { cols: 3, rows: 3 } },
+    difficulty: ["easy", "medium", "hard"],
+    look: { group: { cols: 3, rows: 3, borderPx: 2, shade: true } },
+  };
+  const result = mountSmoke.run(engine, { mechanic: "grid-deduction" }, { ui: uikit, config, checks: uichecks.run });
+  assert.equal(result.ok, false);
+  const failure = result.details.find((entry) => entry.code === "ui_shell_missing");
+  assert.ok(failure, result.errors.join("; "));
+  assert.match(failure.message, /not inside the frame's top bar \(#pp-difficulty\)/);
+  assert.match(failure.message, /ui\.shell\(/, "the message names the fix");
+});
+
 test("mountsmoke and uichecks share the host id list, including the chrome slots (D64)", () => {
   assert.deepEqual(uichecks.HOST_IDS, mountSmoke.HOST_IDS);
   for (const id of ["game-surface", "game-score", "game-restart", "pp-shell", "pp-difficulty", "pp-hud", "pp-status", "pp-controls", "pp-overlay"]) {

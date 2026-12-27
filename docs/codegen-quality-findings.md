@@ -282,6 +282,64 @@ writer's next attempt and `compile_failures` get the true code. Guard:
 Still open: `interact` clicks only a cell game's grid/pad (sliding/falling interaction — a piece
 click or a keyboard drop — is not scripted yet), and the `sliding-blocks` / `falling-blocks` checks
 only prove the board is rendered, not that a move changes it. `scripts/inspect-builds.js`'s
-`suggestsPerFrameRebuild` heuristic still flags both falling-blocks engines' `render()` because it
-clears the status line with `textContent = ""`; the mount smoke is the authority on a real rebuild.
+`suggestsPerFrameRebuild` used to flag both falling-blocks engines' `render()` because it clears the
+status line with `textContent = ""`; since D66 the clear only counts when the same helper body also
+refills (creates or appends nodes), and the scan stops at the helper's own closing brace — the mount
+smoke is still the authority on a real rebuild.
+
+## Follow-up (D66): the engine fought the frame for chrome, and `restart()` was an untested promise
+
+Two defects survived the D62/D63 checks, because both are about *who owns the shell* and *what
+happens after the match*:
+
+| # | Hole | Effect |
+| --- | --- | --- |
+| 1 | The kit built the chrome but nothing forbade building it again. | An engine that drew its own top bar, difficulty selector, HUD, footer, restart button or result card passed every check — and the player saw two top bars, a HUD the frame had already drawn and a restart button that fought the real one. |
+| 2 | `restart()` was never called by any script. | A restart that repainted a finished match (or reset the state but left the finished loop dead) validated cleanly; the player got a frozen board after "Play again". |
+
+What changed:
+
+- **`engine-contract-6`** (`promptplay/contract.js`): the host document is the frame's shell
+  (`#pp-shell`, `#pp-top` with `#pp-difficulty` / `#pp-hud` > `#game-score`, the `#game-surface`
+  stage, `#pp-footer` with `#pp-status` / `#pp-controls` > `#game-restart`, the `#pp-overlay` card).
+  `mount(doc, win, labels, ui)` binds it with `const view = ui.shell({ doc, labels, levels, value,
+  onChange, onRestart })`, appends only its board to `view.stage`, writes the HUD through
+  `view.hud.set(...)` and the win/lose state through `view.setResult(...)` / `view.hideResult()`;
+  `restart()` must reset to a fresh RUNNING state, hide the card and re-arm the frame loop. Both
+  reference engines, the three recipes in `promptplay/recipes.js` and the recorded Snake fixture are
+  rewritten on the shell, and the review prompt makes a duplicated chrome, a non-frame
+  `getElementById` and a dead restart/loop block findings.
+- **`promptplay/uichecks.js`**: a difficulty/level control outside `#pp-difficulty` fails
+  `ui_shell_missing` (the check walks the mounted nodes and asks whether the slot is an ancestor).
+- **`promptplay/mountsmoke.js`**: the smoke now *runs the match out* on one monotonic clock at 50 ms
+  a frame, then calls `handle.restart()` and reports `restart_not_resetting` (the state is still
+  `over`/`won`/…, or the card is still open) and `loop_not_rearmed` (an engine that ever scheduled a
+  frame has none after restart). Restarting a fresh match proves nothing, which is why the run-out
+  comes first; a click-only engine (`sawLoop === false`) is not asked to re-arm a loop, and a
+  clockless engine only gets the "restart must not kill a live loop" half. The run-out budget is
+  `maxSeconds * 20 + 40` frames capped at 20 000 (~55 ms for a 15-minute match): the first version
+  capped at 6000 (300 s), so a 900-second match never finished and the check quietly passed —
+  measured on the sample design, whose `limits.matchSeconds` is 900. `stats.ranOut` records whether
+  the match actually reached its end.
+- **`promptplay/errcodes.js`**: `ui_shell_missing`, `restart_not_resetting`, `loop_not_rearmed`.
+- **`scripts/inspect-builds.js`**: the advisory analysis reads its per-frame-rebuild signals from
+  each helper's own brace-matched body instead of a fixed character window (which crossed `loop()`'s
+  closing brace and read `mount()`'s `createElement`), and a clear only counts when the same body
+  refills — no built-in engine is flagged any more.
+
+Guards: `tests/promptplay-mountsmoke.test.js` (the reference shape passes; a restart that leaves
+`over` fails `restart_not_resetting`; a restart that does not re-request a frame fails
+`loop_not_rearmed`; a 900-second match is still run out), `tests/promptplay-shell.test.js` (a
+difficulty bar inside the stage fails `ui_shell_missing`), `tests/sandbox.test.js` (a real child
+process returns all three codes for the three broken shapes and the intact reference engine still
+validates), `tests/promptplay-recipes.test.js` (contract text and reference engine),
+`tests/promptplay-build.test.js` (the inspector flags no built-in engine), `tests/fixtures/snake-compiled.mjs`.
+
+Still open (a separate unit, not on any production path): the four pre-D51 baseline engines inside
+`promptplay/generate.js` (generic, sliding-blocks, sudoku, falling-blocks) still build their own
+chrome and predate the shell, so mounting one fails today's smoke — the click probe, and for the
+Sudoku baseline `ui_shell_missing` and `ui_pad_missing` as well. They are not migrated here: D51
+made the compiled engine the only generation path, `POST /api/design/generate` answers manifest + ui
+only (never the engine code) and nothing in the Studio or the public game pages calls it. The
+endpoint itself still works (its package gate is `generate.validatePackage`, which does not mount).
 

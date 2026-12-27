@@ -15,7 +15,9 @@
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.FyelanPromptPlayContract = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (generate) {
-  const CONTRACT_VERSION = "engine-contract-5";
+  // v6 (D66): the frame owns the chrome and the engine binds it with ui.shell(...); restart() must
+  // reset the game AND re-arm the loop (the mount smoke checks both).
+  const CONTRACT_VERSION = "engine-contract-6";
 
   const REQUIRED_EXPORTS = [
     "createState",
@@ -59,14 +61,16 @@ function score(state) { return state.hits; }
 function summary(state) {
   return { gameId: state.gameId, score: state.hits, won: false, durationMs: Math.round(state.elapsed * 1000) };
 }
-function mount(doc, win, labels) {
-  const surface = doc.getElementById("game-surface");
-  const scoreEl = doc.getElementById("game-score");
-  const restartBtn = doc.getElementById("game-restart");
+function mount(doc, win, labels, ui) {
+  const text = labels || {};
   let state = start(createState());
   let raf = null;
   let last = null;
   let stopped = false;
+  // The frame owns the chrome (D64): ui.shell binds the HUD (#game-score), the status line
+  // (#pp-status), the restart button and the win/lose card (#pp-overlay). Only the board goes into
+  // the stage (#game-surface). Never build a top bar, HUD, footer or card yourself.
+  const view = ui.shell({ doc, labels: text, onRestart() { restart(); } });
   // Build the nodes ONCE and keep references: the frame loop below only updates their text.
   // Re-creating the grid every frame throws away clicks and focus and makes the game flicker.
   const cells = [];
@@ -82,9 +86,9 @@ function mount(doc, win, labels) {
       cells.push(cell);
     }
   }
-  if (surface) {
-    surface.textContent = "";
-    surface.append(grid);
+  if (view.stage) {
+    view.stage.textContent = "";
+    view.stage.append(grid);
   }
   function paint() {
     for (let y = 0; y < 3; y += 1) {
@@ -93,33 +97,35 @@ function mount(doc, win, labels) {
         cells[y * 3 + x].textContent = value ? String(value) : "";
       }
     }
-    if (scoreEl) scoreEl.textContent = "Score: " + score(state);
+    view.hud.set({ score: score(state), time: Math.max(0, Math.ceil(state.maxSeconds - state.elapsed)) });
+    if (isFinished(state)) {
+      view.status.set(text.timeUp || "Time's up");
+      view.setResult({ outcome: "lose", reason: "time", detail: (text.score || "Score") + ": " + score(state) });
+    } else {
+      view.status.set("");
+      view.hideResult();
+    }
   }
   function loop(time) {
     if (stopped) return;
-    if (last == null) last = time;
+    if (last === null) last = time;
     const dt = (time - last) / 1000;
     last = time;
     state = step(state, dt);
     paint();
     if (!isFinished(state)) raf = win.requestAnimationFrame(loop);
   }
-  if (restartBtn) {
-    restartBtn.addEventListener("click", () => {
-      state = start(createState());
-      last = null;
-      if (raf) win.cancelAnimationFrame(raf);
-      paint();
-      raf = win.requestAnimationFrame(loop);
-    });
+  function restart() {
+    state = start(createState());
+    last = null;
+    paint();
+    if (stopped) return;
+    if (raf) win.cancelAnimationFrame(raf);
+    raf = win.requestAnimationFrame(loop);
   }
   paint();
   raf = win.requestAnimationFrame(loop);
-  return {
-    getState: () => state,
-    restart: () => { state = start(createState()); paint(); },
-    stop: () => { stopped = true; if (raf) win.cancelAnimationFrame(raf); },
-  };
+  return { getState: () => state, restart, stop: () => { stopped = true; if (raf) win.cancelAnimationFrame(raf); } };
 }
 `.trim();
 
@@ -197,21 +203,27 @@ function summary(state) {
   return { gameId: state.gameId, score: score(state), won: !!state.won, durationMs: Math.round(state.elapsed * 1000) };
 }
 function mount(doc, win, labels, ui) {
-  const surface = doc.getElementById("game-surface");
-  const scoreEl = doc.getElementById("game-score");
   const size = config.board.size || 9;
   const look = config.look || {};
   const groupLook = look.group || {};
   const cellLook = look.cell || {};
   const typeLook = look.type || {};
+  const text = labels || {};
   let state = start(createState());
   let raf = null, last = null, stopped = false;
-  const difficulty = ui.difficultyBar({
-    doc, levels: config.difficulty || [], value: state.level,
+  let announced = "";
+  // The frame owns the chrome (D64). ui.shell binds the difficulty bar to #pp-difficulty, the HUD to
+  // #game-score, the status line to #pp-status and the win/lose card to #pp-overlay; the engine only
+  // fills view.stage (#game-surface). Never build a top bar, HUD, footer or card yourself.
+  const view = ui.shell({
+    doc, labels: text, levels: config.difficulty || [], value: state.level,
     onChange(level) {
       state = start(withDifficulty({ ...state, seed: Math.floor(win.Math.random() * 1e9) + 1 }, level));
-      difficulty.setValue(state.level); pad.hide(); render();
+      if (view.difficulty) view.difficulty.setValue(state.level);
+      pad.hide();
+      render();
     },
+    onRestart() { restart(); },
   });
   const pad = ui.popover({
     doc,
@@ -229,11 +241,24 @@ function mount(doc, win, labels, ui) {
       else pad.show(node);
     },
   });
-  const status = ui.status({ doc });
   board.root.appendChild(pad.root);
-  if (surface) {
-    surface.textContent = "";
-    surface.append(difficulty.root, board.root, status.root);
+  if (view.stage) {
+    view.stage.textContent = "";
+    view.stage.append(board.root);
+  }
+  function announce() {
+    const key = state.won ? "win" : (state.phase === "over" ? "lose" : "");
+    if (key === announced) return;
+    announced = key;
+    if (!key) { view.hideResult(); view.status.set(""); return; }
+    const detail = (text.score || "Score") + ": " + score(state);
+    if (key === "win") {
+      view.status.set(text.solved || "Solved!");
+      view.setResult({ outcome: "win", detail });
+    } else {
+      view.status.set(text.timeUp || text.over || "Time is up");
+      view.setResult({ outcome: "lose", reason: "time", detail });
+    }
   }
   function render() {
     for (let i = 0; i < board.cells.length; i += 1) {
@@ -247,10 +272,11 @@ function mount(doc, win, labels, ui) {
       cell.style.outline = state.selected === i ? "2px solid #e85d3f" : "none";
       cell.setAttribute("data-given", given ? "1" : "0");
     }
-    if (scoreEl) scoreEl.textContent = "Score: " + score(state);
-    if (state.won) status.set((labels && labels.solved) || "Solved!");
-    else if (state.phase === "over") status.set((labels && labels.over) || "Time is up");
-    else status.set("");
+    view.hud.set({
+      score: score(state), time: Math.max(0, Math.ceil(state.maxSeconds - state.elapsed)),
+      mistakes: state.mistakes, level: state.level,
+    });
+    announce();
   }
   function loop(time) {
     if (stopped) return;
@@ -263,7 +289,7 @@ function mount(doc, win, labels, ui) {
   }
   function restart() {
     state = start(withDifficulty({ ...state, seed: Math.floor(win.Math.random() * 1e9) + 1 }, state.level));
-    difficulty.setValue(state.level);
+    if (view.difficulty) view.difficulty.setValue(state.level);
     pad.hide();
     render();
     if (stopped) return;
@@ -271,8 +297,6 @@ function mount(doc, win, labels, ui) {
     last = null;
     raf = win.requestAnimationFrame(loop);
   }
-  const restartBtn = doc.getElementById("game-restart");
-  if (restartBtn) restartBtn.addEventListener("click", restart);
   render();
   raf = win.requestAnimationFrame(loop);
   return { getState: () => state, restart, stop() { stopped = true; if (raf) win.cancelAnimationFrame(raf); } };
@@ -285,17 +309,18 @@ function mount(doc, win, labels, ui) {
     "There is NO global `spec`, `game`, `rules` or `limits` at runtime. `config` carries the design constants: maxSeconds, scoringModel, seeded, goal, board {layout, size, groups}, input, difficulty, look and pacing {matchSeconds, rematchSeconds, restartOnRefresh}. Use config.board.size / config.input / config.difficulty instead of undefined globals.",
     "Scale baseline: `config.look` is the design's base information — surface {maxWidthPx,maxHeightPx}, cell {px,gapPx}, group {cols,rows,borderPx,shade}, hitTargetMinPx, type {cellPx,labelPx}, colors and labels. Render with these numbers instead of inventing your own. When the board is grouped, call ui.grid(...) with groupCols/groupRows/groupBorderPx/shade: the kit puts the thick border ONLY on the 3×3 box edges and alternates the shading. Never give every cell the group border width — a flat grid of identical borders is NOT a grouped board.",
     "Output ONLY JavaScript: no markdown fences, no prose, no import statements and no export statements.",
-    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The server exports the cell verbs your body declares; the canonical replay calls tap, place, erase and withDifficulty and names the verb that failed.",
+    "Define these functions: createState(), start(state), tap(state, x, y), step(state, dt, rng), isFinished(state), score(state), summary(state), mount(doc, win, labels, ui). Cell games (a Sudoku digit, a tile placed in a selected cell) MUST also define place(state, value), erase(state) and withDifficulty(state, level); mount must call them rather than keeping the game logic inside DOM closures. The server exports the cell verbs your body declares; the canonical replay calls tap, place, erase and withDifficulty and names the verb that failed.",
     "Initial state: createState() MUST return a fully initialised, playable state (a real board/puzzle for the first difficulty, real arrays — never `null` or placeholder fields). Every pure verb (tap, place, erase, withDifficulty, step, score, summary) must work on a state straight from start(createState()) even when mount() has never run: the replay calls them without a DOM, and mounting happens only afterwards.",
     "Purity: createState/start/tap/place/erase/withDifficulty/step/isFinished/score/summary must not touch DOM, fetch, localStorage, sessionStorage, Date, Math.random, setTimeout, setInterval or any global mutable state. Only mount may use the doc/win arguments, DOM and requestAnimationFrame. The sandbox replays twice and rejects an engine whose replay hash differs — a pure verb that calls Math.random fails that check.",
     "tap(state, x, y): x and y are INTEGER BOARD CELL coordinates (x = column, y = row), not pixels. It must be pure and must work even if mount has never run. The real pointer/keyboard input lives in mount, which maps it to cell coordinates before calling tap.",
     "Phase: createState returns phase 'ready'; start returns phase 'running'; step sets phase 'over' at the deadline; isFinished is true only for 'over'.",
     "Time: state.maxSeconds must equal config.maxSeconds (a finite positive number). step adds Math.min(dt, 0.05) to state.elapsed, clamps at maxSeconds and accepts the seeded rng as its third argument (ignore it when the game has no randomness).",
     "score(state) returns a number; summary(state) returns an OBJECT such as { gameId: state.gameId, score: score(state), won: false, durationMs: Math.round(state.elapsed * 1000) }.",
-    "mount(doc, win, labels, ui): start the game immediately (state = start(createState())) and begin the frame loop; render into doc.getElementById('game-surface'), update doc.getElementById('game-score'), wire doc.getElementById('game-restart') if present, and return { getState, restart, stop }.",
+    "mount(doc, win, labels, ui): start the game immediately (state = start(createState())) and begin the frame loop. Bind the frame-owned chrome with `const view = ui.shell({ doc, labels, levels: config.difficulty, value: state.level, onChange, onRestart })`, append your board to view.stage (#game-surface), update the HUD with view.hud.set({ score, time, ... }), show win/lose with view.setResult({ outcome, detail }) / view.hideResult(), and return { getState, restart, stop }. `labels` carries the localized words (win, lose, timeUp, solved, score, restart, playAgain) — use them instead of hard-coded English.",
+    "Restart: restart() MUST reset the game to a fresh RUNNING state (elapsed 0, phase 'running', a newly initialised board), hide the win/lose card (view.hideResult()) and RE-ARM the frame loop, so the restart button and 'Play again' start a new match after a finished one. The mount smoke calls restart() and pumps frames: a state that does not reset fails `restart_not_resetting`, a loop that does not resume fails `loop_not_rearmed`. stop() must end the loop for good.",
     "Interaction: respond to the configured click or keyboard input from `config.input`. The sandbox sends a synthetic click inside #game-surface for click games, or common keydown inputs for keyboard games; at least one such input must change the game state or visible DOM.",
-    "Host document: the iframe contains ONLY three elements: #game-surface, #game-score and #game-restart. Anything else must be created inside mount() and appended to #game-surface. doc.getElementById('anything-else') returns null in the real frame — never assume a host element like #difficulty-selector or #game-message exists.",
-    "UI kit (`ui`, the 4th argument of mount): ui.grid({doc, rows, cols, groupCols, groupRows, cellPx, gapPx, groupBorderPx, shade, maxWidthPx, onCell(x, y, node)}) -> { root, cells } — a static grid whose box edges are thick and whose cells alternate shade (use it for EVERY grid); ui.difficultyBar({doc, levels, value, onChange}) -> { root, buttons, setValue } — the top difficulty selector; ui.popover({doc, digits, onDigit, onErase}) -> { root, show(anchor), hide(), isOpen() } — a square digit pad that starts hidden and floats under a selected cell; ui.status({doc}) -> { root, set(text) } — win/lose messages; ui.rng(seed), ui.shuffle(list, seed). Append the kit roots to #game-surface (the difficulty bar BEFORE the grid). Prefer the kit over hand-rolled CSS for all of these.",
+    "Host document (the frame owns the chrome, D64): the iframe contains #pp-shell with #pp-top (#pp-difficulty slot, #pp-hud slot > #game-score), the stage #game-surface, #pp-footer (#pp-status slot, #pp-controls slot > #game-restart) and the win/lose overlay #pp-overlay (#pp-overlay-title, #pp-overlay-detail, #pp-again). ui.shell(...) reads those nodes for you. Do NOT build a rival top bar, difficulty selector, HUD, footer, restart button, status line or result card inside #game-surface — a difficulty control outside #pp-difficulty fails `ui_shell_missing`. doc.getElementById('anything-else') returns null in the real frame — never assume a host element like #difficulty-selector or #game-message exists.",
+    "UI kit (`ui`, the 4th argument of mount): ui.shell({doc, labels, levels, value, onChange, onRestart}) -> { stage, difficulty, hud, status, setResult(result), hideResult(), chrome, restartButton } — binds the frame chrome (difficulty bar in #pp-difficulty, HUD in #game-score, status in #pp-status, the overlay card, the restart button); use it in EVERY engine that has a HUD, a difficulty control or a win/lose message. ui.grid({doc, rows, cols, groupCols, groupRows, cellPx, gapPx, groupBorderPx, shade, maxWidthPx, onCell(x, y, node)}) -> { root, cells } — a static grid whose box edges are thick and whose cells alternate shade (use it for EVERY grid; append it to view.stage); ui.difficultyBar({doc, levels, value, onChange}) -> { root, buttons, setValue }; ui.popover({doc, digits, onDigit, onErase}) -> { root, show(anchor), hide(), isOpen() } — a square digit pad that starts hidden and floats under a selected cell (append its root to the grid root); ui.hud({doc, labels}) -> { root, set(values) } writes #game-score; ui.status({doc}) -> { root, set(text) }; ui.rng(seed), ui.shuffle(list, seed). Prefer the kit over hand-rolled CSS and hand-built chrome for all of these.",
     "Rendering: inline styles, text and simple shapes only. No external images, fonts, audio, network requests or fetch. Do not rely on any page globals.",
     "DOM: build the nodes ONCE inside mount() (keep the node references) and let the frame loop ONLY update textContent, style or attributes of those nodes. Never clear and re-create the grid or buttons inside requestAnimationFrame — the sandbox mounts your engine, pumps frames and REJECTS a mount whose rendered nodes are replaced between frames.",
     "Bounds: no infinite loops, no unbounded allocations, no eval/Function. A full match must end at state.maxSeconds even if the player does nothing.",
@@ -628,7 +653,7 @@ function mount(doc, win, labels, ui) {
       "Severity: mark a finding `block` whenever the game violates the brief — a broken acceptance criterion, a confirmed assumption, a remark, a stated convention, or anything the user said verbatim — or when the game is not playable as designed (a missing input, an unplayable board such as an empty puzzle, a wrong digit with no feedback, a frozen clock, a dead restart). Reserve `warn` for pure polish the brief does not ask for.",
       "Set pass:false whenever there is at least one `block` finding. A `pass:false` review with `block` findings is sent back to the writer; a build with blocking findings is never accepted as tested.",
       "Check the source against the brief item by item: layout, controls, rendering, difficulty, win, lose, bounds and scoring. For cell games, place(state, value), erase(state) and withDifficulty(state, level) must exist and mount must call them; a missing verb is a block finding. For a grouped board, the cells on the 3×3 box edges must have a visibly thicker border (config.look.group.borderPx) than inner cell edges, and the boxes must alternate shade when config.look.group.shade is true.",
-      "Host environment: the iframe document contains ONLY #game-surface, #game-score and #game-restart; mount receives the ui kit as its 4th argument (ui.grid / ui.difficultyBar / ui.popover / ui.status). An engine that reads doc.getElementById on any other id (e.g. #difficulty-selector, #game-message) gets null in the real frame — flag it as a block finding unless the engine created that element itself.",
+      "Host environment: the frame owns the chrome (D64) — #pp-shell, #pp-top (#pp-difficulty slot, #pp-hud slot > #game-score), the stage #game-surface, #pp-footer (#pp-status slot, #pp-controls slot > #game-restart) and the win/lose overlay #pp-overlay (#pp-overlay-title, #pp-overlay-detail, #pp-again); mount receives the ui kit as its 4th argument (ui.shell / ui.grid / ui.difficultyBar / ui.popover / ui.hud / ui.status). mount must bind that chrome with ui.shell(...) and put only the board inside #game-surface: a hand-built top bar, difficulty selector, HUD, footer, restart button or win/lose card that duplicates the frame's own is a block finding, as is an engine that reads doc.getElementById on any id the frame does not have (e.g. #difficulty-selector, #game-message) unless the engine created that element itself. restart() must reset the state to a fresh running game and re-arm the frame loop — a restart that leaves the finished state or a dead loop is a block finding; stop() must end the loop.",
       "`manifest` and `config` are the server-generated constants the engine reads — do not report `config.*` or `manifest.*` as undefined when they appear in the input. Be concrete and brief; an empty findings list is a valid pass.",
     ].join("\n");
     const user = JSON.stringify({

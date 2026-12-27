@@ -244,13 +244,19 @@ function mount(doc, win, labels) {
     }
   }
 
+  // D66: one restart path — the frame's restart button and the handle's restart() both reset the
+  // state, hide the result and re-arm the loop (a finished match stopped it).
+  function restart() {
+    state = start(createState());
+    last = null;
+    render();
+    if (stopped) return;
+    if (raf) win.cancelAnimationFrame(raf);
+    raf = win.requestAnimationFrame(loop);
+  }
+
   if (restartBtn) {
-    restartBtn.addEventListener("click", () => {
-      state = start(createState());
-      last = null;
-      if (raf) win.cancelAnimationFrame(raf);
-      raf = win.requestAnimationFrame(loop);
-    });
+    restartBtn.addEventListener("click", restart);
   }
 
   doc.addEventListener("keydown", handleKey);
@@ -259,10 +265,7 @@ function mount(doc, win, labels) {
 
   return {
     getState: () => state,
-    restart: () => {
-      state = start(createState());
-      render();
-    },
+    restart,
     stop: () => {
       stopped = true;
       if (raf) win.cancelAnimationFrame(raf);

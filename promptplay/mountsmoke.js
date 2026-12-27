@@ -12,6 +12,8 @@
  *   - the frame loop must not throw;
  *   - the rendered nodes must survive the frames (a node present after the first frame is still
  *     attached three frames later — i.e. the engine updates its nodes instead of re-creating them);
+ *   - `restart()` must reset a finished match to a fresh, running one, hide the win/lose card and
+ *     re-arm the frame loop (D66: the match is run out on the clock first, then restarted);
  *   - `stop()` must stop the frame loop from scheduling more frames.
  *
  * For declared click/keyboard inputs it also drives the input and rejects a game that does not
@@ -33,7 +35,11 @@
     "pp-shell", "pp-top", "pp-difficulty", "pp-hud", "pp-footer", "pp-status", "pp-controls",
     "pp-overlay", "pp-overlay-title", "pp-overlay-detail", "pp-again",
   ];
-
+  // D66: the two restart defects the smoke reports with their own code (errcodes.js shares them).
+  const CODES = {
+    RESTART_NOT_RESETTING: "restart_not_resetting",
+    LOOP_NOT_REARMED: "loop_not_rearmed",
+  };
   function makeNode(tag, document) {
     const el = {
       tagName: String(tag || "div").toUpperCase(),
@@ -451,7 +457,7 @@
       errors.push(message);
       details.push({ message, stack: error && error.stack ? String(error.stack) : null, ...(extra || {}) });
     };
-    const stats = { nodes: 0, pumped: 0, interactive: false, stopped: false };
+    const stats = { nodes: 0, pumped: 0, interactive: false, stopped: false, loop: false, ranOut: false };
     if (!engine || typeof engine.mount !== "function") {
       fail("engine.mount: not a function");
       return { ok: false, errors, details, stats };
@@ -460,6 +466,9 @@
     const pending = dom.pending;
     const win = dom.window;
 
+    // Whether the engine ever drives itself with requestAnimationFrame. A click-only engine has no
+    // loop, so "the loop is running after restart()" is only required of an engine that has one.
+    let sawLoop = false;
     let handle = null;
     try {
       // The 4th argument is the platform UI kit (D62); engines that ignore it keep working.
@@ -468,6 +477,7 @@
       fail(`mount: ${String((error && error.message) || error)}`, error);
       return { ok: false, errors, details, stats };
     }
+    if (pending.size > 0) sawLoop = true;
     if (!handle || typeof handle !== "object") {
       fail("mount: must return { getState, restart, stop }");
       return { ok: false, errors, details, stats };
@@ -480,19 +490,26 @@
       return { ok: false, errors, details, stats };
     }
 
-    const pump = () => {
+    // Frames run on one monotonic clock: `pump()` advances it 16.7 ms (a 60 Hz frame) and
+    // `pump(timestamp)` runs the queued callbacks at an explicit time, so the smoke can also
+    // fast-forward to the end of a match.
+    let clock = 0;
+    const pump = (timestamp) => {
       const queued = [...pending.values()];
       pending.clear();
+      const at = typeof timestamp === "number" ? timestamp : clock + 16.7;
+      clock = at;
       for (const callback of queued) {
         if (typeof callback !== "function") continue;
         try {
-          callback(16.7 + stats.pumped * 16.7);
+          callback(at);
           stats.pumped += 1;
         } catch (error) {
           fail(`frame: ${String((error && error.message) || error)}`, error);
           return false;
         }
       }
+      if (pending.size > 0) sawLoop = true;
       return true;
     };
 
@@ -609,13 +626,82 @@
       }
     }
 
-    // restart() must be safe to call and must not throw.
+    // restart() (D66): the frame's restart button and the card's "Play again" both go through
+    // handle.restart(), so a restart in the middle of an untouched match proves nothing. Run the
+    // match out on the clock instead, restart it, and check both halves of the promise — the
+    // finished match is gone, the win/lose card is hidden, and the loop is running again.
     if (errors.length === 0) {
+      const finishedNow = () => {
+        let snapshotState = null;
+        try { snapshotState = handle.getState(); } catch { return false; }
+        if (!snapshotState || typeof snapshotState !== "object") return false;
+        if (snapshotState.won === true || snapshotState.over === true || snapshotState.finished === true) return true;
+        return /^(over|ended|finished|gameover|game-over|lost|won|complete|timeup)$/i.test(
+          String(snapshotState.phase || "").replace(/[^a-z]/gi, ""),
+        );
+      };
+      let maxSeconds = 0;
+      try {
+        const first = handle.getState();
+        maxSeconds = Number(first && first.maxSeconds) || 0;
+      } catch {
+        maxSeconds = 0;
+      }
+      if (!maxSeconds) {
+        maxSeconds = Number(
+          (options.config && options.config.maxSeconds)
+          || (engine.config && engine.config.maxSeconds)
+          || 0,
+        );
+      }
+      // 50 ms a frame: the contract's step() clamps dt to 0.05, so this fast-forwards at the
+      // replay's own cadence. A match ends on the clock, so `maxSeconds * 20` frames reach it;
+      // a game that ends sooner (a top-out, a win, a loss) stops the loop and the pump with it.
+      // The cap is 20 000 frames (a 1000-second match, measured at ~55 ms) — a flat 6000 capped
+      // the run-out at 300 s, so a 15-minute match never finished and the check quietly passed.
+      const budget = maxSeconds > 0 ? Math.min(Math.ceil(maxSeconds * 20) + 40, 20000) : 0;
+      for (
+        let index = 0;
+        index < budget && pending.size > 0 && errors.length === 0 && !finishedNow();
+        index += 1
+      ) {
+        if (!pump(clock + 50)) break;
+      }
+      stats.loop = sawLoop;
+      const endedBeforeRestart = finishedNow();
+      // Whether the match actually reached its end before restart(): a clockless engine, or one
+      // whose budget ran out, only gets the "restart() must not kill a live loop" half of the check.
+      stats.ranOut = endedBeforeRestart;
       try {
         handle.restart();
         pump();
       } catch (error) {
         fail(`restart: ${String((error && error.message) || error)}`, error);
+      }
+      if (errors.length === 0) {
+        // The card is hidden by the kit's hideResult(); an engine that drives the overlay itself
+        // gets the same verdict this way.
+        const overlayOpen = Boolean(dom.overlay)
+          && (dom.overlay.hidden === false || dom.overlay.getAttribute("data-open") === "true");
+        if (finishedNow()) {
+          fail(
+            "restart: the game is still finished after restart() — reset the state to a fresh, running match (phase 'running', elapsed 0, a new board)",
+            null,
+            { code: CODES.RESTART_NOT_RESETTING },
+          );
+        } else if (sawLoop && pending.size === 0) {
+          fail(
+            `restart: the frame loop is not running after restart() — ${endedBeforeRestart ? "the finished match stopped it, so restart() must re-arm it" : "restart() cancelled it without requesting a new frame"} (cancelAnimationFrame(raf); last = null; raf = requestAnimationFrame(loop))`,
+            null,
+            { code: CODES.LOOP_NOT_REARMED },
+          );
+        } else if (overlayOpen) {
+          fail(
+            "restart: the win/lose card is still open after restart() — clear the result the same way a fresh match does (ui.shell's hideResult() runs when the state is no longer finished)",
+            null,
+            { code: CODES.RESTART_NOT_RESETTING },
+          );
+        }
       }
     }
 
@@ -630,7 +716,7 @@
     for (const callback of leftover) {
       if (typeof callback !== "function") continue;
       try {
-        callback(16.7 + stats.pumped * 16.7);
+        callback(clock + 16.7);
       } catch {
         // a frame that runs after stop is the engine's problem, reported below if it re-schedules
       }
@@ -643,5 +729,5 @@
     return { ok: errors.length === 0, errors, details, stats };
   }
 
-  return { run, makeDocument, parseStyle, HOST_IDS };
+  return { run, makeDocument, parseStyle, HOST_IDS, CODES };
 });
