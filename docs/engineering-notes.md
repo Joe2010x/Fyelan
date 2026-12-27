@@ -179,8 +179,9 @@ Checked again on 2026-12-27 after the first automatic deploy (the D66 merge, ima
   M1-4, which no earlier image did;
 - `/catalogue` lists both `gomoku` and `mastermind` and `POST /rooms {"gameId":"gomoku"}` answers a
   code, so the room games in the image are current;
-- the Worker deployment (`6cf6746d`, created 12:27:46Z) followed the same push, so the site (and the
-  `engine-contract-6` prompt the Studio compiles against) shipped with it; `/api/play/config` → 200.
+- a Worker deployment followed the same push (Cloudflare's Git integration, created 12:27:46Z), so
+  the site (and the `engine-contract-6` prompt the Studio compiles against) shipped with it;
+  `/api/play/config` → 200.
 
 Local loop: `npm test` → **731 tests pass** (~29 s; `tests/promptplay-design-page.test.js` is the slow file), `npm run ab:codegen` (live model A/B, writes nothing), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
