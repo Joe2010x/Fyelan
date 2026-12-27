@@ -2,8 +2,8 @@
 
 **Status:** M0, Unit A and Unit B built and deployed; Unit C is not started. Its runtime prerequisites
 **M1-4** (room abuse guards) and **M1-5** (identity) are built and **deployed since 2026-12-27**
-(the Image workflow now deploys `main` by itself); M1-5's identity only becomes effective with the
-`SESSION_VERIFY_URL` fix recorded in `docs/engineering-notes.md` P39. **Scope:** the three product
+(the Image workflow now deploys `main` by itself); M1-5's identity needed the `SESSION_VERIFY_URL`
+fix recorded in `docs/engineering-notes.md` P39, deployed the same day. **Scope:** the three product
 units that follow the Game Studio (D54): A) a game's lifecycle (draft → build → private/public →
 profile → public list), B) the admin page, C) play modes (vs computer, 1v1 live, 1vN live).
 

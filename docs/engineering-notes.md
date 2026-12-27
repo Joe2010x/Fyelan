@@ -89,7 +89,7 @@ and since 2026-12-27 every push to it deploys itself (the Image workflow's `depl
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
 | M1-4 — room abuse guards (`MAX_ROOMS` 503 + `/healthz maxRooms`; 5 rooms / 10 min per address → 429) | **accepted 2026-12-27** (live `/healthz` reports `maxRooms: 200`) | `game/guards.js`, `game/server.js`, `tests/room-guards.test.js`, `docker/compose.yaml` (§7) |
-| M1-5 — identity: the runtime verifies a socket through `/api/session` and the account id rides into the player and `match_players.user_id` | **deployed 2026-12-27, identity silently off until P39 is fixed** (the verify URL pointed at the apex, which redirects and loses the cookie; it is the `www.` host now) | `game/session.js`, `game/room.js`, `game/server.js`, `src/session.js`, `src/auth.js` (domain cookie), `tests/session-verify.test.js`, `tests/session-endpoint.test.js`, `docker/compose.yaml` (P39, §7) |
+| M1-5 — identity: the runtime verifies a socket through `/api/session` and the account id rides into the player and `match_players.user_id` | **deployed 2026-12-27**; identity was silently off on the first live images because the verify URL pointed at the apex (P39) — fixed and confirmed in the container the same day | `game/session.js`, `game/room.js`, `game/server.js`, `src/session.js`, `src/auth.js` (domain cookie), `tests/session-verify.test.js`, `tests/session-endpoint.test.js`, `docker/compose.yaml` (P39, §7) |
 
 
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
@@ -183,7 +183,10 @@ Checked again on 2026-12-27 after the first automatic deploy (the D66 merge, ima
   code, so the room games in the image are current;
 - a Worker deployment followed the same push (Cloudflare's Git integration, created 12:27:46Z), so
   the site (and the `engine-contract-6` prompt the Studio compiles against) shipped with it;
-  `/api/play/config` → 200.
+  `/api/play/config` → 200;
+- later the same day the `SESSION_VERIFY_URL` fix (P39) went out through the same pipeline: the
+  running container now reports `https://www.fyelan.com/api/session` — the apex it had before
+  answers `301` to www and Node's `fetch` drops the `Cookie` header on that redirect.
 
 Local loop: `npm test` → **731 tests pass** (~29 s; `tests/promptplay-design-page.test.js` is the slow file), `npm run ab:codegen` (live model A/B, writes nothing), `npm run play -- --demo`, `npm run game`,
 `npm run smoke:worker`, `./scripts/vm.sh status|start|stop|ssh`. `node v26.14.0`.
@@ -814,9 +817,10 @@ and D5 (tier-3 code never runs in-process).
 
 **M1-4 and M1-5 are deployed** (2026-12-27, automatically: the Image workflow's `deploy` job). The
 site side (`/api/session`, the `.fyelan.com` cookie) shipped with the Worker, and the runtime image
-now reports `maxRooms` on `/healthz`. M1-5's identity was **not** working on the first live image
-because the verify URL pointed at the apex (P39); its fix is in `docker/compose.yaml` and deploys
-with the next `main` push. The remaining acceptance item on both is a real browser round.
+now reports `maxRooms` on `/healthz`. M1-5's identity was **not** working on the first live images
+because the verify URL pointed at the apex (P39); the fix shipped on 2026-12-27 and was confirmed in
+the running container (`docker exec docker-game-1 printenv SESSION_VERIFY_URL` → the `www.` host).
+The remaining acceptance item on both is a real browser round.
 
 **M1-4 (abuse guards)** — `game/guards.js` + `game/server.js`. `POST /rooms` is no longer free:
 `MAX_ROOMS` answers `503 { error: "room_capacity" }` and `/healthz` reports `maxRooms`, while a
