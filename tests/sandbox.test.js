@@ -402,6 +402,81 @@ test("the sandbox rejects a compiled engine that rebuilds its DOM every frame (D
   );
 });
 
+test("the real sandbox reports the D66 restart and loop codes", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "tap"; // REFERENCE_ENGINE is the tap shape; only its restart() is broken
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const validate = async (body) => {
+    const source = contract.wrapEngineSource({ manifest, config, body });
+    const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+    assert.equal(result.ok, true, result.detail);
+    return result.result;
+  };
+
+  // restart() repaints but leaves the finished match in place: the restarted game is still `over`.
+  const stale = contract.REFERENCE_ENGINE.replace(
+    "  function restart() {\n    state = start(createState());\n    last = null;\n    paint();",
+    "  function restart() {\n    paint();",
+  );
+  assert.notEqual(stale, contract.REFERENCE_ENGINE, "the fixture must change the reference engine");
+  const staleResult = await validate(stale);
+  assert.equal(staleResult.ok, false);
+  assert.ok(staleResult.codes.includes("restart_not_resetting"), JSON.stringify(staleResult.codes));
+
+  // restart() resets and repaints but never requests the next frame: the loop stays dead.
+  const idle = contract.REFERENCE_ENGINE.replace(
+    "    if (stopped) return;\n    if (raf) win.cancelAnimationFrame(raf);\n    raf = win.requestAnimationFrame(loop);\n  }\n  paint();",
+    "  }\n  paint();",
+  );
+  assert.notEqual(idle, contract.REFERENCE_ENGINE, "the fixture must change the reference engine");
+  const idleResult = await validate(idle);
+  assert.equal(idleResult.ok, false);
+  assert.ok(idleResult.codes.includes("loop_not_rearmed"), JSON.stringify(idleResult.codes));
+
+  // The intact reference engine still passes both halves (the smoke's own regression guard).
+  const intact = await validate(contract.REFERENCE_ENGINE);
+  assert.equal(intact.ok, true, (intact.errors || []).join("; "));
+  assert.ok(intact.mount && intact.mount.stopped === true);
+  assert.equal(intact.mount.ranOut, true, "the smoke ran the reference match out before restarting");
+});
+
+test("the real sandbox reports ui_shell_missing for a difficulty bar built inside the stage (D66)", async () => {
+  const spec = schema.sampleDesign();
+  spec.rules.mechanicKind = "grid-deduction";
+  const manifest = generate.buildManifest(spec);
+  const config = generate.engineConfig(spec);
+  const body = [
+    'function createState() { return { phase: "ready", elapsed: 0, maxSeconds: 60, gameId: manifest.id }; }',
+    'function start(state) { return { ...state, phase: "running" }; }',
+    'function tap(state, x, y) { return state; }',
+    'function place(state, digit) { return state; }',
+    'function erase(state) { return state; }',
+    'function withDifficulty(state, level) { return state; }',
+    'function step(state, dt) { return { ...state, elapsed: Math.min(state.maxSeconds, state.elapsed + Math.min(dt, 0.05)) }; }',
+    'function isFinished(state) { return state.phase === "over"; }',
+    'function score(state) { return 0; }',
+    'function summary(state) { return { gameId: state.gameId, score: 0, won: false, durationMs: 0 }; }',
+    'function mount(doc, win, labels, ui) {',
+    '  const surface = doc.getElementById("game-surface");',
+    '  const diff = ui.difficultyBar({ doc, levels: config.difficulty, value: config.difficulty[0], onChange() {} });',
+    '  const board = ui.grid({ doc, rows: 9, cols: 9, groupCols: 3, groupRows: 3, cellPx: 24, gapPx: 1, groupBorderPx: 2, shade: true, onCell() {} });',
+    '  const pad = ui.popover({ doc });',
+    '  board.root.appendChild(pad.root);',
+    '  surface.append(diff.root, board.root);',
+    '  let raf = win.requestAnimationFrame(function loop() { raf = win.requestAnimationFrame(loop); });',
+    '  return { getState: () => createState(), restart() {}, stop() { win.cancelAnimationFrame(raf); } };',
+    '}',
+  ].join("\n");
+  const source = contract.wrapEngineSource({ manifest, config, body });
+  const result = await runEngine({ source, mode: "validate", manifest, script: "compiled-v1" });
+  assert.equal(result.ok, true, result.detail);
+  assert.equal(result.result.ok, false);
+  assert.ok(result.result.codes.includes("ui_shell_missing"), JSON.stringify(result.result.codes));
+  const failure = (result.result.failures || []).find((entry) => entry.code === "ui_shell_missing");
+  assert.match(failure.message, /not inside the frame's top bar \(#pp-difficulty\)/);
+});
+
 test("the sandbox refuses a non-deterministic compiled engine", async () => {
   const spec = schema.sampleDesign();
   const manifest = generate.buildManifest(spec);

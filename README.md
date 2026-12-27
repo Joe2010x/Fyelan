@@ -90,7 +90,7 @@ Three kinds of games, three contracts:
 | --- | --- | --- | --- |
 | Built-in browser (`browser-1`) | Static site, entirely in the browser — no runtime, no network | `createState` · `start` · `tap` · `step` · `isFinished` · `score` · `summary` · `mount` | Dino Run (`/dino`), Gomoku (`/gomoku`), listed by `scripts/games/catalog.js` |
 | Room game (`runtime: 1`) | `game/` runtime, one WebSocket room per match | `createState` · `applyMove` · `enlist` · `retire` · `tick` · `view` · `isFinished` · `summary` | Code Breaker (`games/mastermind/`), Gomoku rules (`games/gomoku/`) |
-| PromptPlay build | Compiled engine, validated in the sandbox, played in the sandboxed iframe | compiled-engine contract (`promptplay/contract.js`, `engine-contract-4`) + ui kit (`promptplay/uikit.js`) + deterministic convention checks (`promptplay/uichecks.js`) | games designed in `/account/studio` and published at `/g/:slug` |
+| PromptPlay build | Compiled engine, validated in the sandbox, played in the sandboxed iframe | compiled-engine contract (`promptplay/contract.js`, `engine-contract-6`) + ui kit (`promptplay/uikit.js`, `ui.shell` binds the frame's chrome) + deterministic convention checks (`promptplay/uichecks.js`) | games designed in `/account/studio` and published at `/g/:slug` |
 
 ### How a PromptPlay game is made
 

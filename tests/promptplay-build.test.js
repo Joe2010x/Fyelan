@@ -91,6 +91,43 @@ test("goal and pacing change the replay hash and the build id", async () => {
   assert.notEqual(first.buildId, second.buildId);
 });
 
+test("the build inspector reads each helper's own body, not the next function's nodes (D66)", async () => {
+  const inspect = require("../scripts/inspect-builds.js");
+  // Every built-in engine builds its board once in mount(), right after its loop/render helper:
+  // the old fixed character window crossed the closing brace and reported a rebuild.
+  for (const mechanic of ["tap", "sliding-blocks", "falling-blocks", "grid-deduction"]) {
+    const built = await buildModule.build(specFor(mechanic));
+    const analysis = inspect.analyze(built.engineSource);
+    assert.equal(analysis.suggestsPerFrameRebuild, false, `${mechanic}: ${JSON.stringify(analysis)}`);
+  }
+  // The shape the smoke rejects is still flagged: clearing and re-creating inside the frame's render.
+  const rebuild = `
+function mount(doc, win) {
+  function render() { surface.textContent = ""; surface.append(doc.createElement("div")); }
+  function loop() { render(); win.requestAnimationFrame(loop); }
+}`;
+  assert.equal(inspect.analyze(rebuild).suggestsPerFrameRebuild, true);
+  // A node created in mount() right after a static loop is not a rebuild — this is the shape the
+  // Sudoku baseline has, and a window that crossed loop's closing brace used to call it one.
+  const afterLoop = `
+function mount(doc, win) {
+  function loop() { render(); win.requestAnimationFrame(loop); }
+  const grid = doc.createElement("div");
+}`;
+  assert.equal(inspect.analyze(afterLoop).suggestsPerFrameRebuild, false);
+  // Emptying the status line before writing it is not a rebuild either: the clear refills nothing.
+  const statusLine = `
+function mount(doc, win) {
+  const status = doc.getElementById("pp-status");
+  function render() { status.textContent = ""; status.textContent = "Score: 1"; }
+  function loop() { render(); win.requestAnimationFrame(loop); }
+}`;
+  const statusAnalysis = inspect.analyze(statusLine);
+  assert.equal(statusAnalysis.clearsContent, true);
+  assert.equal(statusAnalysis.clearsInFrame, false, "a status line clear has nothing to refill");
+  assert.equal(statusAnalysis.suggestsPerFrameRebuild, false);
+});
+
 test("files() is the four reviewable artifacts", async () => {
   const result = await buildModule.build(specFor("sliding-blocks"));
   const files = buildModule.files(result);

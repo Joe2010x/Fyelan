@@ -206,8 +206,8 @@ test("the mount smoke records host id lookups for the convention checks (D62)", 
   assert.deepEqual(seen, [{ id: "difficulty-selector", found: false }]);
 });
 
-test("the reference shape passes the mount smoke and the contract version moved to v5", () => {
-  assert.equal(contract.CONTRACT_VERSION, "engine-contract-5", "the generic input smoke is part of the engine contract");
+test("the reference shape passes the mount smoke and the contract version moved to v6", () => {
+  assert.equal(contract.CONTRACT_VERSION, "engine-contract-6", "the shell-bound mount and the restart guarantee are part of the engine contract");
   assert.match(contract.CONTRACT_TEXT, /build the nodes ONCE inside mount\(\)/);
   assert.match(contract.CONTRACT_TEXT, /place\(state, value\)/);
   assert.match(contract.CONTRACT_TEXT, /respond to the configured click or keyboard input/);
@@ -376,6 +376,77 @@ test("the convention checks require a rendered board for sliding-blocks and fall
   });
   assert.equal(thin.ok, false);
   assert.ok(thin.errors.some((line) => /sliding-blocks board of at least 20 cells/.test(line)), thin.errors.join("; "));
+});
+
+/**
+ * A tiny timed engine (D66): runs to `over` at maxSeconds, stops the loop when the match ends, and
+ * restarts the way the contract asks — reset the state, re-arm the loop. Each flag breaks one half.
+ */
+function timedEngine({ resetOnRestart = true, rearmLoop = true, maxSeconds = 0.5 } = {}) {
+  return {
+    mount(doc, win) {
+      let state = { phase: "running", elapsed: 0, maxSeconds };
+      let raf = null;
+      let last = null;
+      let stopped = false;
+      function loop(time) {
+        if (stopped) return;
+        if (last === null) last = time;
+        const dt = Math.min(0.05, (time - last) / 1000);
+        last = time;
+        const elapsed = Math.min(state.maxSeconds, state.elapsed + dt);
+        state = { ...state, elapsed, phase: elapsed >= state.maxSeconds ? "over" : "running" };
+        if (state.phase !== "over") raf = win.requestAnimationFrame(loop);
+      }
+      function restart() {
+        if (resetOnRestart) state = { phase: "running", elapsed: 0, maxSeconds };
+        last = null;
+        if (stopped || !rearmLoop) return;
+        if (raf) win.cancelAnimationFrame(raf);
+        raf = win.requestAnimationFrame(loop);
+      }
+      raf = win.requestAnimationFrame(loop);
+      return {
+        getState: () => state,
+        restart,
+        stop() { stopped = true; if (raf) win.cancelAnimationFrame(raf); },
+      };
+    },
+  };
+}
+
+test("the mount smoke runs the match out and requires restart() to reset it and re-arm the loop (D66)", () => {
+  assert.equal(mountSmoke.CODES.RESTART_NOT_RESETTING, "restart_not_resetting");
+  assert.equal(mountSmoke.CODES.LOOP_NOT_REARMED, "loop_not_rearmed");
+
+  const good = mountSmoke.run(timedEngine(), { name: "timed" });
+  assert.equal(good.ok, true, good.errors.join("; "));
+  assert.equal(good.stats.loop, true);
+  assert.equal(good.stats.stopped, true);
+  assert.equal(good.stats.ranOut, true, "the run-out reached the deadline before restart()");
+
+  // restart() that leaves the finished match in place.
+  const stuck = mountSmoke.run(timedEngine({ resetOnRestart: false }), { name: "timed" });
+  assert.equal(stuck.ok, false);
+  const stuckDetail = stuck.details.find((entry) => entry.code === "restart_not_resetting");
+  assert.ok(stuckDetail, stuck.errors.join("; "));
+  assert.match(stuckDetail.message, /still finished after restart\(\)/);
+
+  // restart() that resets the state but never requests the next frame.
+  const dead = mountSmoke.run(timedEngine({ rearmLoop: false }), { name: "timed" });
+  assert.equal(dead.ok, false);
+  const deadDetail = dead.details.find((entry) => entry.code === "loop_not_rearmed");
+  assert.ok(deadDetail, dead.errors.join("; "));
+  assert.match(deadDetail.message, /the finished match stopped it/);
+
+  // A long match is still run out: the budget covers a 15-minute one (the sample design's default),
+  // so a restart that leaves a 900-second match finished is caught like a short one. A flat
+  // 6000-frame cap stopped the pump at 300 s and let this engine through.
+  const long = mountSmoke.run(timedEngine({ resetOnRestart: false, maxSeconds: 900 }), { name: "timed" });
+  assert.equal(long.ok, false);
+  assert.ok(long.details.find((entry) => entry.code === "restart_not_resetting"), long.errors.join("; "));
+  assert.ok(long.stats.pumped >= 18000, `pumped ${long.stats.pumped} frames to reach the deadline`);
+  assert.equal(long.stats.ranOut, true);
 });
 
 test("the fake DOM bubbles a click and matches [data-cell] in closest() (D63)", () => {

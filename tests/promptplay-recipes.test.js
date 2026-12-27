@@ -96,13 +96,21 @@ test("the ui kit builds grouped grids with thick box edges, difficulty bar, popo
   assert.equal(ui.shuffle([1, 2, 3, 4], 7).length, 4);
 });
 
-test("the contract tells the writer the host DOM, the ui kit and the grouped-border rule (D62)", () => {
-  assert.match(contract.CONTRACT_TEXT, /ONLY three elements: #game-surface, #game-score and #game-restart/);
+test("the contract tells the writer the host DOM, the ui kit and the grouped-border rule (D62/D64)", () => {
+  assert.match(contract.CONTRACT_TEXT, /the frame owns the chrome, D64/);
+  assert.match(contract.CONTRACT_TEXT, /ui\.shell\(/);
   assert.match(contract.CONTRACT_TEXT, /ui\.grid\(/);
   assert.match(contract.CONTRACT_TEXT, /never give every cell the group border width/i);
+  assert.match(contract.CONTRACT_TEXT, /fails `ui_shell_missing`/);
+  assert.match(contract.CONTRACT_TEXT, /fails `restart_not_resetting`/);
+  assert.match(contract.CONTRACT_TEXT, /fails `loop_not_rearmed`/);
   assert.match(contract.CONTRACT_TEXT, /REFERENCE CELL GAME/);
-  assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.difficultyBar("));
+  // D64: the reference cell game no longer hand-builds its chrome — ui.shell owns the top bar,
+  // so ui.difficultyBar is gone from it; the board and the pad still come from the kit.
+  assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.shell("));
+  assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.grid("));
   assert.ok(contract.REFERENCE_CELL_ENGINE.includes("ui.popover("));
+  assert.ok(!contract.REFERENCE_CELL_ENGINE.includes("ui.difficultyBar("));
   const notes = recipes.forCodegen(schema.sampleDesign());
   assert.match(notes, /ui\.grid/);
   assert.match(notes, /never give every cell the group border width/);

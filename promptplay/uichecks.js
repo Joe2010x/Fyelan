@@ -32,6 +32,7 @@
     CONVENTION_GROUP_SHADE_MISSING: "convention_group_shade_missing",
     UI_CELL_INTERACTION_FAILED: "ui_cell_interaction_failed",
     UI_SCORE_MISSING: "ui_score_missing",
+    UI_SHELL_MISSING: "ui_shell_missing",
   };
   const HOST_IDS = [
     "game-surface", "game-score", "game-restart",
@@ -45,6 +46,16 @@
     list.push(node);
     for (const child of node.children || []) collect(child, list);
     return list;
+  }
+
+  /** Is `node` somewhere inside `ancestor` (an ancestor walk — the fake host links parentNode)? */
+  function isInside(ancestor, node) {
+    let walk = node || null;
+    while (walk) {
+      if (walk === ancestor) return true;
+      walk = walk.parentNode || null;
+    }
+    return false;
   }
 
   function tagOf(node) {
@@ -301,6 +312,19 @@
         const firstLevelIndex = Math.min(...levelNodes.map((node) => all.indexOf(node)));
         if (firstLevelIndex > firstCellIndex) {
           add(CODES.UI_DIFFICULTY_NOT_TOP, "the difficulty control must sit above the grid (it appears after the first cell in DOM order)");
+        }
+        // 2b) The frame owns the chrome (D64). The difficulty control belongs in the top bar
+        // (#pp-difficulty), outside the stage: a bar the engine builds inside #game-surface is a
+        // second chrome row next to the frame's own, and the player sees two (D66).
+        const slot = all.find((node) => node && node.id === "pp-difficulty");
+        if (slot) {
+          const outside = levelNodes.filter((node) => !isInside(slot, node));
+          if (outside.length > 0) {
+            add(
+              CODES.UI_SHELL_MISSING,
+              "the difficulty control is not inside the frame's top bar (#pp-difficulty) — take the chrome from the shell instead of building it: const view = ui.shell({ doc, labels, levels: config.difficulty, value, onChange }); view.difficulty is bound to #pp-difficulty (ui.difficultyBar({ doc, root: view.chrome.difficultySlot }) is the manual form)",
+            );
+          }
         }
       }
     }
