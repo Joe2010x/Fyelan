@@ -1,13 +1,14 @@
 # Roadmap — game publishing, the admin page, and play modes
 
 **Status:** M0, Unit A and Unit B built and deployed; Unit C is not started. Its runtime prerequisites
-**M1-4** (room abuse guards) and **M1-5** (identity) are built (tests green) and await the image
-rebuild/deploy. **Scope:** the three product units that follow the Game Studio (D54): A) a game's
-lifecycle (draft → build → private/public → profile → public list), B) the admin page, C) play modes
-(vs computer, 1v1 live, 1vN live).
+**M1-4** (room abuse guards) and **M1-5** (identity) are built and **deployed since 2026-12-27**
+(the Image workflow now deploys `main` by itself); M1-5's identity only becomes effective with the
+`SESSION_VERIFY_URL` fix recorded in `docs/engineering-notes.md` P39. **Scope:** the three product
+units that follow the Game Studio (D54): A) a game's lifecycle (draft → build → private/public →
+profile → public list), B) the admin page, C) play modes (vs computer, 1v1 live, 1vN live).
 
 Operational counterparts: `docs/promptplay-platform.md` (what we build and why; §4–§9 are the
-contracts) and `docs/engineering-notes.md` (decisions D1–D54, pitfalls, acceptance checklists).
+contracts) and `docs/engineering-notes.md` (decisions D1–D66, pitfalls, acceptance checklists).
 This file is the **sequence**: what to build next, in which order, and how each unit is accepted.
 
 Baseline when this plan was written: `npm test` → **512 passing**, `main` clean, the runtime live at
@@ -383,12 +384,12 @@ the panel closes.
 
 ### 6.1 Prerequisites — do not start before these
 
-1. **M1-4 (abuse guards)** — **built** (`game/guards.js`: `MAX_ROOMS` + a per-address window; tests
-   green). The deployed image still needs a rebuild and redeploy before matchmaking multiplies room
-   creation.
-2. **M1-5 (identity)** — **built**: the runtime verifies a socket through `SESSION_VERIFY_URL`
-   (`/api/session`) and the account id rides into `match_players.user_id`. The deployed image still
-   needs the same rebuild/redeploy as M1-4.
+1. **M1-4 (abuse guards)** — **built and deployed** (2026-12-27; `game/guards.js`: `MAX_ROOMS` + a
+   per-address window; the live image reports `maxRooms` on `/healthz`).
+2. **M1-5 (identity)** — **built and deployed**: the runtime verifies a socket through
+   `SESSION_VERIFY_URL` (`/api/session`) and the account id rides into `match_players.user_id`. The
+   verify URL must be the `www.fyelan.com` host — the apex redirects and the cookie is lost
+   (`docs/engineering-notes.md` P39); `docker/compose.yaml` now defaults to it.
 3. **Unit A** — public listings are the games people will want to play together; modes apply to
    built-in games first, then to listed ones.
 
@@ -456,7 +457,8 @@ the panel closes.
 
 ### 6.6 Acceptance (Unit C)
 
-- [ ] M1-4 and M1-5 are deployed and green before 3a starts;
+- [x] M1-4 and M1-5 are deployed and green before 3a starts (2026-12-27; the browser round for
+      M1-5's identity is still open — `docs/engineering-notes.md` §7);
 - [ ] a guest can start a Gomoku match against a bot from the game page and finish it;
 - [ ] two signed-in players pair from *Quick match*, finish, and both see the result on their profile;
 - [ ] a queue entry left alone pairs or times out into a room, and never leaks a room with no player;

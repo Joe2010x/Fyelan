@@ -69,9 +69,11 @@ Rules of engagement:
 
 ## 2. Current state
 
-**Branch** `main`, level with `origin/main`. M1-3 landed as `f6a88d0` (the `--no-ff` merge of
-`feature/leaderboard`). The work before it landed on `feature/game-platform` and
-`feature/persistence`, also merged with `--no-ff`. `main` is the only branch that is ever deployed.
+**Branch** `main`, level with `origin/main`. The newest unit is D66 (`engine-contract-6`), landed as
+`2e9d59b` (the `--no-ff` merge of `feature/engine-contract-6`); M1-3 landed as `f6a88d0` (the
+`--no-ff` merge of `feature/leaderboard`). The work before it landed on `feature/game-platform` and
+`feature/persistence`, also merged with `--no-ff`. `main` is the only branch that is ever deployed —
+and since 2026-12-27 every push to it deploys itself (the Image workflow's `deploy` job).
 
 | Step | State | Proof |
 | --- | --- | --- |
@@ -86,8 +88,8 @@ Rules of engagement:
 | 5b — deployed to evroc | **accepted 2026-12-06** | `docs/deploy-evroc.md` header |
 | 6a — persistence (rooms, matches, room board query) | **accepted** | `git log -- game/store.js` |
 | M1-3 — room board over HTTP and on the page | **accepted** | `git log -- game/server.js` (the `/board` route) |
-| M1-4 — room abuse guards (`MAX_ROOMS` 503 + `/healthz maxRooms`; 5 rooms / 10 min per address → 429) | **ready (tests green, 568)** | `game/guards.js`, `game/server.js`, `tests/room-guards.test.js`, `docker/compose.yaml` (§7; image deploy pending) |
-| M1-5 — identity: the runtime verifies a socket through `/api/session` and the account id rides into the player and `match_players.user_id` | **ready (tests green, 579)** | `game/session.js`, `game/room.js`, `game/server.js`, `src/session.js`, `src/auth.js` (domain cookie), `tests/session-verify.test.js`, `tests/session-endpoint.test.js` (§7; image deploy pending) |
+| M1-4 — room abuse guards (`MAX_ROOMS` 503 + `/healthz maxRooms`; 5 rooms / 10 min per address → 429) | **accepted 2026-12-27** (live `/healthz` reports `maxRooms: 200`) | `game/guards.js`, `game/server.js`, `tests/room-guards.test.js`, `docker/compose.yaml` (§7) |
+| M1-5 — identity: the runtime verifies a socket through `/api/session` and the account id rides into the player and `match_players.user_id` | **deployed 2026-12-27, identity silently off until P39 is fixed** (the verify URL pointed at the apex, which redirects and loses the cookie; it is the `www.` host now) | `game/session.js`, `game/room.js`, `game/server.js`, `src/session.js`, `src/auth.js` (domain cookie), `tests/session-verify.test.js`, `tests/session-endpoint.test.js`, `docker/compose.yaml` (P39, §7) |
 
 
 | Built-in browser fallback game (Dino Run) + `/play` catalogue | **accepted** | `git log -- scripts/games/dino` (D18) |
@@ -191,7 +193,7 @@ in `.github/workflows/image.yml`. The local substitute for L6 is
 `node scripts/smoke-container.js <url>` against `npm run game`, which passes.
 
 CI runs on every push: `Tests` (`npm test` + the demo match) and `Image` (build → L5 → negative
-control → L6 → push to GHCR). Both are green on `main`.
+control → L6 → push to GHCR → `deploy` on `main`). Both are green on `main`.
 
 ## 3. Decisions
 
@@ -509,6 +511,20 @@ and make the check name what it looked for:
 "No updated asset files to upload" means the edge already had identical content — compare the md5 of
 the served file with the local one instead of assuming the deploy failed.
 
+**P39 — the apex redirect silently turned every socket into a guest (M1-5).**
+Symptom: none. `/healthz` healthy, rooms work, a guest plays; but `match_players.user_id` stays
+`NULL` for signed-in players, and nothing in the runtime logs an error.
+Cause: `docker/compose.yaml` defaulted `SESSION_VERIFY_URL` to `https://fyelan.com/api/session`. The
+apex answers `301` to `www.fyelan.com`, and `fetch` (undici, Node) **strips the `Cookie` header on a
+cross-origin redirect** — the Worker then answers `401` and `game/session.js` treats any failure as a
+guest (P33 is the same redirect seen through `curl`, which does forward a hand-set cookie, so curl
+cannot reproduce this one). The VM's `docker/.env` never set `SESSION_VERIFY_URL`, so the default
+was what ran.
+*Fix:* the default is `https://www.fyelan.com/api/session`, guarded by a test in
+`tests/workflow.test.js`; `docker/.env.example` says why. Check the container, not the file:
+`ssh ubuntu@play.fyelan.com 'docker exec docker-game-1 printenv SESSION_VERIFY_URL'` (the container
+is `docker-game-1`, not `game` — compose prefixes the project name).
+
 ### 4.6 Transport code
 
 **P19 — an unhandled `error` event on a socket kills the runtime.**
@@ -796,9 +812,11 @@ and D5 (tier-3 code never runs in-process).
 
 ## 7. Next action — Unit C: play modes
 
-**M1-4 and M1-5 are built** (tests green, 579). The runtime image still needs a rebuild and redeploy
-(CI on push, then `scripts/vm.sh`) before either is live on play.fyelan.com; the site side
-(`/api/session`, the domain cookie) ships with the Worker.
+**M1-4 and M1-5 are deployed** (2026-12-27, automatically: the Image workflow's `deploy` job). The
+site side (`/api/session`, the `.fyelan.com` cookie) shipped with the Worker, and the runtime image
+now reports `maxRooms` on `/healthz`. M1-5's identity was **not** working on the first live image
+because the verify URL pointed at the apex (P39); its fix is in `docker/compose.yaml` and deploys
+with the next `main` push. The remaining acceptance item on both is a real browser round.
 
 **M1-4 (abuse guards)** — `game/guards.js` + `game/server.js`. `POST /rooms` is no longer free:
 `MAX_ROOMS` answers `503 { error: "room_capacity" }` and `/healthz` reports `maxRooms`, while a
@@ -812,7 +830,9 @@ an identity); `docker/compose.yaml` sets it and accepts `MAX_ROOMS`.
 - [x] six rooms from one address inside the window: the sixth is `429`; the window reopens afterwards
 - [x] with `TRUST_PROXY` unset the limiter counts the socket address, so it works locally too
 - [x] `npm test` green (568): `tests/room-guards.test.js` plus four HTTP guard cases
-- [ ] the rebuilt image on `play.fyelan.com` reports `maxRooms` and refuses a flood (CI + deploy)
+- [x] the rebuilt image on `play.fyelan.com` reports `maxRooms` (`{"ok":true,"rooms":…,"maxRooms":200}`, 2026-12-27)
+- [ ] a live flood of 201 rooms against production is refused with `503` (the 503 path is covered by
+      `tests/room-guards.test.js`; production was not driven to the ceiling)
 
 ### M1-5 acceptance (built)
 
@@ -827,13 +847,15 @@ play.fyelan.com receives it; the helper keeps that off localhost and preview hos
 - [x] a wrong/expired cookie or a verify failure is a guest; play lasts
 - [x] `/api/session` returns only an id and a name
 - [x] local end-to-end: cookie → `/api/session` → room join → the stored snapshot has the account id
-- [ ] the rebuilt image on `play.fyelan.com` verifies real browsers (image + cookie domain live)
+- [ ] the rebuilt image on `play.fyelan.com` verifies real browsers: the image and the `.fyelan.com`
+      cookie are live (2026-12-27) and the verify URL is now the `www.` host (P39), but no signed-in
+      browser round has confirmed that a socket carries a `userId` in production yet
 
 ### Then, in order
 
 | Unit | Scope | Size | Why it matters now |
 | --- | --- | --- | --- |
-| **M1-5 identity** | runtime verifies a Better Auth session through `SESSION_VERIFY_URL` (D2); `match_players.user_id` starts filling; wins aggregate per user instead of per room | ½ day | without it a global leaderboard is meaningless; the column already exists |
+| **Unit C — play modes** (`docs/roadmap-admin-games-modes.md` §6) | vs computer (`engine.botMove` + bot seats), 1v1 live with quick match, 1vN with a spectator projection; its runtime prerequisites M1-4 and M1-5 are deployed, so this is the next unit | 6–10 days | the prerequisites that held it back are live |
 | **6b catalogue + sandboxes** | games from the database with sha256 + `runtime` version gate; tier-2 declarative games; tier-3 container per authored game with TTL reaping and the Vultre hardening | 2–3 days | "pick a game someone else made" |
 | **7 PromptPlay** | multi-turn prompt → manifest + engine + tests → sandboxed test run → publish | 3–4 days | the headline feature on the homepage |
 | **M4 profile** | avatar, signature, personal record page | 1 day | last, because it depends on M1-5 |

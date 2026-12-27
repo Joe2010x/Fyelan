@@ -43,8 +43,10 @@ services:
       MAX_ROOMS: ${MAX_ROOMS:-200}
       TRUST_PROXY: "1"
       # M1-5: who a room socket is. The runtime forwards the browser's cookie here and gets
-      # `{ user: { id, name } }` or 401; a guest joins exactly as before.
-      SESSION_VERIFY_URL: ${SESSION_VERIFY_URL:-https://fyelan.com/api/session}
+      # `{ user: { id, name } }` or 401; a guest joins exactly as before. The host must be `www.`:
+      # `fyelan.com` answers 301 to www, and a fetch that follows that redirect drops the Cookie
+      # header, so the apex URL makes every socket a guest without any error (P39).
+      SESSION_VERIFY_URL: ${SESSION_VERIFY_URL:-https://www.fyelan.com/api/session}
     # The only writable path: the root filesystem stays read-only.
     volumes:
       - fyelan-data:/data

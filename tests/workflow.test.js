@@ -182,6 +182,27 @@ test("the deployment lets the site talk to the runtime", () => {
   assert.match(compose, /expose:/, "the runtime should be reachable only on the compose network");
 });
 
+test("the runtime verifies sockets on the host that does not redirect", () => {
+  const compose = read("docker/compose.yaml");
+  const env = read("docker/.env.example");
+
+  // fyelan.com answers 301 to www.fyelan.com, and a fetch that follows that redirect drops the
+  // Cookie header — so an apex SESSION_VERIFY_URL turns every socket into a guest, with no error
+  // anywhere (engineering-notes P39).
+  const match = compose.match(/SESSION_VERIFY_URL: \$\{SESSION_VERIFY_URL:-([^}]+)\}/);
+  assert.ok(match, "compose must give SESSION_VERIFY_URL a default");
+  assert.equal(
+    match[1].trim(),
+    "https://www.fyelan.com/api/session",
+    "the default must be the www host: the apex redirects and the cookie is lost on the way",
+  );
+  assert.doesNotMatch(
+    env,
+    /SESSION_VERIFY_URL=https:\/\/fyelan\.com/,
+    ".env.example must not show the VM an apex URL",
+  );
+});
+
 test("Caddy terminates TLS for the play subdomain", () => {
   const caddyfile = read("docker/Caddyfile");
   assert.match(caddyfile, /^play\.fyelan\.com \{/m);
