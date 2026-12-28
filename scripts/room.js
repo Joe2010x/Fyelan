@@ -266,6 +266,28 @@
     return Boolean(snapshot && (snapshot.gameId === "gomoku" || snapshot.gameId === "connect4"));
   }
 
+  /** Battleship has its own two-board panel; `battleshipStatus` mirrors the same status line. */
+  function isBattleship(snapshot) {
+    return Boolean(snapshot && snapshot.gameId === "battleship");
+  }
+
+  function battleshipStatus(snapshot) {
+    const match = snapshot && snapshot.match;
+    if (!match || match.gameId !== "battleship") return null;
+    if (match.phase === "finished") {
+      if (!match.winner) return { key: "room.battleshipDraw" };
+      const won = match.winner === match.yourId;
+      return { key: won ? "room.battleshipWin" : "room.battleshipLose" };
+    }
+    if (!match.yourId) return { key: "room.battleshipSpectator" };
+    return { key: match.turn === match.yourId ? "room.battleshipYourTurn" : "room.battleshipWaitTurn" };
+  }
+
+  function battleshipBoardSize(match) {
+    const size = match && Number.isFinite(match.size) && match.size > 0 ? match.size : 10;
+    return size;
+  }
+
   /**
    * Which host-only controls the page should offer. Both the settings picker and the rematch
    * button only make sense between matches, which is exactly when the scheduler is idle too.
@@ -317,6 +339,15 @@
     const gomokuApply = byId("gomoku-apply");
     const gomokuRematchRow = byId("gomoku-rematch-row");
     const gomokuRematch = byId("gomoku-rematch");
+    const battleshipPanel = byId("battleship-panel");
+    const battleshipTargetGrid = byId("battleship-target-grid");
+    const battleshipOwnGrid = byId("battleship-own-grid");
+    const battleshipTurn = byId("battleship-turn");
+    const battleshipStatusEl = byId("battleship-status");
+    const battleshipResult = byId("battleship-result");
+    const battleshipResultText = byId("battleship-result-text");
+    const battleshipRematchRow = byId("battleship-rematch-row");
+    const battleshipRematch = byId("battleship-rematch");
 
     const code = parseRoomCode(win.location.pathname);
     let state = initialState();
@@ -650,6 +681,100 @@
       renderGomokuSettings(snapshot);
     }
 
+    // ── Battleship: two 10×10 boards and the shot log ──────────────────────────
+    /** Build a square grid of 100 cells once; `onCell` receives the flat index. */
+    function buildBattleshipGrid(host, size, onCell) {
+      if (!host) return;
+      if (host.childElementCount === size * size) return;
+      host.style.setProperty("--gomoku-cols", String(size));
+      host.style.setProperty("--gomoku-rows", String(size));
+      host.replaceChildren();
+      for (let i = 0; i < size * size; i += 1) {
+        const cell = doc.createElement("button");
+        cell.type = "button";
+        cell.className = "room-gomoku-cell room-battleship-cell";
+        cell.dataset.index = String(i);
+        cell.setAttribute("role", "gridcell");
+        cell.addEventListener("click", () => onCell(i));
+        host.append(cell);
+      }
+    }
+
+    function submitBattleship(index) {
+      const match = state.snapshot && state.snapshot.match;
+      if (!match || match.phase !== "playing") return;
+      if (!match.yourId || match.turn !== match.yourId) return;
+      if (match.shotsByYou && match.shotsByYou[index]) return;
+      send({ t: "guess", move: index });
+    }
+
+    /** Recolour both boards from the viewer's projection. */
+    function updateBattleshipBoards(match) {
+      const size = battleshipBoardSize(match);
+      const own = match.yourFleet || [];
+      const ownCells = new Set();
+      for (const ship of own) for (const cell of ship.cells) ownCells.add(cell.r * size + cell.c);
+
+      if (battleshipTargetGrid) {
+        const cells = battleshipTargetGrid.children;
+        for (let i = 0; i < cells.length; i += 1) {
+          const mark = (match.shotsByYou && match.shotsByYou[i]) || "";
+          let className = "room-gomoku-cell room-battleship-cell";
+          if (mark === "hit") className += " is-hit";
+          else if (mark === "miss") className += " is-miss";
+          else if (match.phase === "playing" && match.yourId && match.turn === match.yourId) {
+            className += " is-live";
+          }
+          cells[i].className = className;
+          cells[i].disabled = match.phase !== "playing";
+        }
+      }
+
+      if (battleshipOwnGrid) {
+        const cells = battleshipOwnGrid.children;
+        for (let i = 0; i < cells.length; i += 1) {
+          const mark = (match.reports && match.reports[i]) || "";
+          let className = "room-gomoku-cell room-battleship-cell";
+          if (mark === "hit") className += ownCells.has(i) ? " is-hit" : " is-miss";
+          else if (mark === "miss") className += " is-miss";
+          else if (ownCells.has(i)) className += " is-ship";
+          cells[i].className = className;
+          cells[i].disabled = true;
+        }
+      }
+    }
+
+    function renderBattleship(snapshot) {
+      const match = snapshot.match;
+      const size = battleshipBoardSize(match);
+      buildBattleshipGrid(battleshipTargetGrid, size, submitBattleship);
+      buildBattleshipGrid(battleshipOwnGrid, size);
+      if (match) updateBattleshipBoards(match);
+
+      const status = battleshipStatus(snapshot);
+      const statusKey = status ? status.key : match ? "" : "room.battleshipWaiting";
+      if (battleshipTurn) {
+        battleshipTurn.dataset.i18n = statusKey;
+        battleshipTurn.textContent = statusKey ? t(statusKey) : "";
+      }
+      if (battleshipStatusEl && match) {
+        battleshipStatusEl.textContent = `${t("room.battleshipLeft")}: ${match.fleetsLeft ? match.fleetsLeft[match.yourId === "p1" ? "p2" : "p1"] : ""}`;
+      }
+
+      if (battleshipResult) {
+        const finishedNow = Boolean(match) && match.phase === "finished";
+        const won = Boolean(match && match.winner && match.winner === match.yourId);
+        battleshipResult.hidden = !finishedNow;
+        battleshipResult.classList.toggle("is-win", finishedNow && won);
+        if (finishedNow && status && battleshipResultText) {
+          battleshipResultText.dataset.i18n = status.key;
+          battleshipResultText.textContent = t(status.key);
+        }
+      }
+
+      if (battleshipRematchRow) battleshipRematchRow.hidden = !hostControls(snapshot).rematch;
+    }
+
     function renderResult() {
       const finish = describeFinish(state.snapshot);
       if (!resultPanel) return;
@@ -732,14 +857,19 @@
       // The room's game decides the panel, not the running match: a gomoku room between matches
       // has no match yet, and it still owns the board panel (and the host's settings).
       const isGomoku = isGridGame(snapshot);
+      const isBattleshipGame = isBattleship(snapshot);
+      const isMastermind = !isGomoku && !isBattleshipGame;
 
       open(gomokuPanel, isGomoku);
-      open(mastermindBoard, !isGomoku);
-      open(mastermindInput, !isGomoku);
+      open(battleshipPanel, isBattleshipGame);
+      open(mastermindBoard, isMastermind);
+      open(mastermindInput, isMastermind);
 
       if (snapshot) {
         if (isGomoku) {
           renderGomoku(snapshot);
+        } else if (isBattleshipGame) {
+          renderBattleship(snapshot);
         } else {
           renderAttempts(playerId);
           renderResult();
@@ -747,7 +877,7 @@
         renderPlayers();
         renderBoard(); // re-renders the labels too, so a language switch does not leave them behind
 
-        if (!isGomoku) {
+        if (isMastermind) {
           const left = attemptsLeft(snapshot, playerId);
           if (attemptsLeftLabel) {
             attemptsLeftLabel.textContent = left === null ? "" : `${t("room.attempts")}: ${left}`;
@@ -1015,6 +1145,15 @@
         });
       }
 
+      if (battleshipRematch) {
+        battleshipRematch.addEventListener("click", () => {
+          if (audio) audio.unlock();
+          playCue("pick");
+          send({ t: "rematch" });
+          setMessage("");
+        });
+      }
+
       if (soundBtn) {
         updateSoundButton();
         soundBtn.addEventListener("click", () => {
@@ -1061,7 +1200,10 @@
     connect4Status,
     connect4ColorKey,
     connect4BoardSize,
+    battleshipStatus,
+    battleshipBoardSize,
     isGridGame,
+    isBattleship,
     hostControls,
     mount,
   };

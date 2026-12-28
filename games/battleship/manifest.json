@@ -1,0 +1,11 @@
+{
+  "id": "battleship",
+  "runtime": 1,
+  "name": "Battleship",
+  "summary": "Hide your fleet on a 10×10 grid and take turns calling shots — sink every enemy ship first.",
+  "author": { "type": "builtin", "id": "fyelan" },
+  "players": { "min": 2, "max": 2 },
+  "limits": { "matchSeconds": 600, "rematchSeconds": 8 },
+  "config": { "size": 10, "fleet": [5, 4, 3, 3, 2] },
+  "ui": "ui.json"
+}

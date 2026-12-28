@@ -102,6 +102,32 @@
             </div>
           </section>
 
+          <section class="card room-battleship" id="battleship-panel" hidden>
+            <div class="room-board-head">
+              <h2 data-i18n="room.battleshipBoard">Sea</h2>
+              <span class="status-pill status-indigo" id="battleship-turn"></span>
+            </div>
+            <p class="section-lead" id="battleship-status"></p>
+            <div class="room-battleship-boards">
+              <div class="room-battleship-side">
+                <p class="room-battleship-label" data-i18n="room.battleshipTheirs">Their waters — pick a cell to fire</p>
+                <div class="room-gomoku-grid room-battleship-grid" id="battleship-target-grid" role="grid"></div>
+              </div>
+              <div class="room-battleship-side">
+                <p class="room-battleship-label" data-i18n="room.battleshipYours">Your waters</p>
+                <div class="room-gomoku-grid room-battleship-grid" id="battleship-own-grid" role="grid"></div>
+              </div>
+            </div>
+            <div class="room-result" id="battleship-result" hidden>
+              <p id="battleship-result-text"></p>
+            </div>
+            <div class="room-gomoku-settings" id="battleship-settings">
+              <div class="room-gomoku-host" id="battleship-rematch-row" hidden>
+                <button class="btn btn-primary" id="battleship-rematch" type="button" data-i18n="room.gomokuRematch">Start rematch</button>
+              </div>
+            </div>
+          </section>
+
           <section class="card room-board" id="mastermind-board">
             <div class="room-board-head">
               <h2 data-i18n="room.attempts">Attempts</h2>

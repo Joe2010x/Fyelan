@@ -1510,6 +1510,69 @@ img {
   gap: 10px;
 }
 
+/* ── /r Battleship room: two 10×10 boards ──────────────────── */
+.room-battleship {
+  grid-column: 1 / -1;
+}
+
+.room-battleship-boards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 8px;
+}
+
+.room-battleship-side {
+  min-width: 0;
+}
+
+.room-battleship-label {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.room-battleship-grid {
+  max-width: none;
+  background: var(--bg-muted);
+  padding: 4px;
+  gap: 1px;
+}
+
+.room-battleship-cell {
+  background: #cfe4f5;
+  border: 1px solid rgba(90, 120, 150, 0.25);
+  border-radius: 3px;
+}
+
+.room-battleship-cell.is-live:hover {
+  background: #b6d6f0;
+  cursor: crosshair;
+}
+
+.room-battleship-cell.is-ship {
+  background: #8fa3bb;
+}
+
+.room-battleship-cell.is-hit {
+  background: #e0453a;
+}
+
+.room-battleship-cell.is-miss {
+  background: #eef4fb;
+}
+
+.room-battleship-cell:disabled {
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .room-battleship-boards {
+    grid-template-columns: 1fr;
+  }
+}
+
 @keyframes gomokuPop {
   from { opacity: 0; transform: scale(0.94); }
   to { opacity: 1; transform: scale(1); }

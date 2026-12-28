@@ -37,6 +37,7 @@
     "2048": "🔢",
     snake: "🐍",
     connect4: "🔴",
+    battleship: "🚢",
   };
 
   function glyph(id) {

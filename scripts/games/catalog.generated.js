@@ -35,6 +35,18 @@
     }
   },
   {
+    "id": "battleship",
+    "host": "room",
+    "runtime": "1",
+    "href": "/r",
+    "i18n": {
+      "title": "play.battleship.title",
+      "lead": "play.battleship.lead",
+      "cta": "play.battleship.cta",
+      "tag": "play.battleship.tag"
+    }
+  },
+  {
     "id": "2048",
     "host": "browser",
     "runtime": "browser-1",

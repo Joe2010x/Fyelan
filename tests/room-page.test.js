@@ -280,6 +280,46 @@ test("the connect4 grid falls back to 6x7 and both board games use the shared gr
   assert.equal(room.isGridGame(null), false);
 });
 
+test("the battleship status projection describes turn, win and spectator", () => {
+  const snap = (match) => ({ gameId: "battleship", match });
+  assert.equal(room.battleshipStatus({ match: null }), null);
+  assert.equal(room.battleshipStatus({ match: { gameId: "connect4" } }), null, "connect4 is not battleship");
+
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "playing", turn: "p1", yourId: "p1" })),
+    { key: "room.battleshipYourTurn" },
+  );
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "playing", turn: "p2", yourId: "p1" })),
+    { key: "room.battleshipWaitTurn" },
+  );
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "playing", turn: "p1", yourId: null })),
+    { key: "room.battleshipSpectator" },
+  );
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "finished", winner: "p1", yourId: "p1" })),
+    { key: "room.battleshipWin" },
+  );
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "finished", winner: "p1", yourId: "p2" })),
+    { key: "room.battleshipLose" },
+  );
+  assert.deepEqual(
+    room.battleshipStatus(snap({ gameId: "battleship", phase: "finished", winner: null, yourId: "p1" })),
+    { key: "room.battleshipDraw" },
+  );
+});
+
+test("the battleship board falls back to 10 and only battleship uses its panel", () => {
+  assert.equal(room.battleshipBoardSize({ size: 12 }), 12);
+  assert.equal(room.battleshipBoardSize({}), 10, "an old snapshot falls back to 10x10");
+  assert.equal(room.battleshipBoardSize(null), 10);
+  assert.equal(room.isBattleship({ gameId: "battleship" }), true);
+  assert.equal(room.isBattleship({ gameId: "connect4" }), false);
+  assert.equal(room.isBattleship(null), false);
+});
+
 test("a gomoku seat names one of four stone colours, and a spectator has none", () => {
   assert.equal(room.gomokuColorKey(1), "room.gomokuYouAreBlack");
   assert.equal(room.gomokuColorKey(2), "room.gomokuYouAreWhite");

@@ -1,0 +1,9 @@
+{
+  "layout": "two-boards",
+  "size": 10,
+  "sea": { "label": "sea", "color": "#cfe4f5" },
+  "ship": { "label": "ship", "color": "#5c6b80" },
+  "miss": { "label": "miss", "color": "#eef4fb" },
+  "hit": { "label": "hit", "color": "#e0453a" },
+  "sunk": { "label": "sunk", "color": "#7b1f17" }
+}
