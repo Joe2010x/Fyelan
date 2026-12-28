@@ -48,7 +48,9 @@
 
     const link = document.createElement("a");
     link.className = game.host === "browser" ? "btn btn-accent" : "btn btn-primary";
-    link.href = game.href;
+    // A room game creates the room on `/r`; carry which game so the page can title the room and
+    // post `{ gameId }` instead of silently falling back to the runtime's default game.
+    link.href = game.host === "room" ? `${game.href}?game=${encodeURIComponent(game.id)}` : game.href;
     link.dataset.i18n = game.i18n.cta;
     link.textContent = t(game.i18n.cta);
 

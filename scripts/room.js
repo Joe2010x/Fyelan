@@ -25,6 +25,30 @@
     return match ? match[1] : null;
   }
 
+  /** A game id is a short lowercase slug; anything else is treated as "no game given". */
+  const GAME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+  /**
+   * `/r?game=battleship` → `battleship`; anything that is not a plain game id → null. The page
+   * uses it to title the create-a-room panel and to post `{ gameId }`, so a malformed value can
+   * never be echoed back into the request.
+   */
+  function parseRoomGame(search) {
+    const query = String(search || "").replace(/^\?/, "");
+    for (const pair of query.split("&")) {
+      const [rawKey, ...rest] = pair.split("=");
+      if (rawKey !== "game") continue;
+      let value = rest.join("=");
+      try {
+        value = decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+      return GAME_ID_PATTERN.test(value) ? value : null;
+    }
+    return null;
+  }
+
   function storageKey(code) {
     return `${STORAGE_PREFIX}${code}`;
   }
@@ -309,6 +333,8 @@
     const panels = { create: byId("room-create"), join: byId("join-panel"), game: byId("game-panel") };
     const message = byId("room-message");
     const codeLabel = byId("room-code");
+    const roomHeading = byId("room-heading");
+    const roomLead = byId("room-lead");
     const playerList = byId("player-list");
     const attemptList = byId("attempt-list");
     const attemptsLeftLabel = byId("attempts-left");
@@ -1026,10 +1052,32 @@
       renderBoard();
     }
 
+    /**
+     * Title the room for the game it is about: the page defaults to Code Breaker, so a
+     * `battleship` room created from `/r?game=battleship` would otherwise still say "Code Breaker"
+     * until the first match arrives. The heading and lead swap their `data-i18n` keys, so a
+     * language switch afterwards keeps translating them.
+     */
+    function showGameHeading(gameId) {
+      if (!gameId) return;
+      const id = String(gameId).toLowerCase();
+      const headingKey = id === "mastermind" ? "room.heading" : `play.${id}.title`;
+      const leadKey = id === "mastermind" ? "room.lead" : `play.${id}.lead`;
+      if (roomHeading) {
+        roomHeading.dataset.i18n = headingKey;
+        roomHeading.textContent = t(headingKey);
+      }
+      if (roomLead) {
+        roomLead.dataset.i18n = leadKey;
+        roomLead.textContent = t(leadKey);
+      }
+    }
+
     /** Pick the palette/slots for whichever game this room is playing. */
     function applyCatalogue() {
       const game = catalogue.find((entry) => entry.id === uiGameId) || catalogue[0];
       if (!game) return;
+      showGameHeading(game.id);
       slots = (game.config && game.config.slots) || slots;
       palette = (game.ui && game.ui.palette) || [];
       // Optional engine hook: the shape/size and win-length choices a host may pick from.
@@ -1058,7 +1106,11 @@
       if (codeLabel) codeLabel.textContent = code || "";
       await loadConfig();
 
+      // `/r?game=battleship` names the game the room is for; `/r` alone keeps the default game.
+      const requestedGame = parseRoomGame(win.location.search);
+
       if (!code) {
+        showGameHeading(requestedGame || "mastermind");
         open(panels.create, true);
         const createButton = byId("create-room");
         if (!createButton) return;
@@ -1068,7 +1120,7 @@
             const response = await win.fetch(apiUrl(playUrl, "/rooms", win.location.origin), {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: "{}",
+              body: JSON.stringify(requestedGame ? { gameId: requestedGame } : {}),
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const created = await response.json();
@@ -1080,6 +1132,9 @@
         });
         return;
       }
+
+      if (requestedGame) uiGameId = requestedGame;
+      showGameHeading(uiGameId);
 
       await loadCatalogue();
       renderPalette();
@@ -1178,6 +1233,7 @@
   return {
     STORAGE_PREFIX,
     parseRoomCode,
+    parseRoomGame,
     storageKey,
     readIdentity,
     saveIdentity,

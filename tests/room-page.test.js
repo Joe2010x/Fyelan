@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const room = require("../scripts/room.js");
 
@@ -20,6 +22,19 @@ test("a room code is read from the shared link and nowhere else", () => {
   assert.equal(room.parseRoomCode("/privacy"), null);
   assert.equal(room.parseRoomCode("/"), null);
   assert.equal(room.parseRoomCode(undefined), null);
+});
+
+test("a game id is read from the create-room link, and malformed values are ignored", () => {
+  assert.equal(room.parseRoomGame("?game=battleship"), "battleship");
+  assert.equal(room.parseRoomGame("game=connect4"), "connect4");
+  assert.equal(room.parseRoomGame("?game=battleship&x=1"), "battleship");
+  assert.equal(room.parseRoomGame("?x=1&game=battleship"), "battleship");
+  assert.equal(room.parseRoomGame("?game=battleship%2F.."), null, "a path is not a game id");
+  assert.equal(room.parseRoomGame("?game=../etc/passwd"), null);
+  assert.equal(room.parseRoomGame("?game="), null);
+  assert.equal(room.parseRoomGame("?other=battleship"), null);
+  assert.equal(room.parseRoomGame(""), null);
+  assert.equal(room.parseRoomGame(undefined), null);
 });
 
 test("the socket url follows playUrl and falls back to the page origin", () => {
@@ -362,5 +377,19 @@ test("only the host gets settings and a rematch, and only between matches", () =
     settings: true,
     rematch: true,
   });
+});
+
+test("the hub carries the game id to /r and the room page has a heading the script can retitle", () => {
+  const root = path.join(__dirname, "..");
+  const hub = fs.readFileSync(path.join(root, "scripts", "play-hub.js"), "utf8");
+  assert.match(hub, /game\.host === "room"/, "the hub branches on room games");
+  assert.match(hub, /\?game=/, "a room link carries the game id");
+
+  const page = fs.readFileSync(path.join(root, "r", "index.html"), "utf8");
+  assert.match(page, /id="room-heading"[^>]*data-i18n="room\.heading"/);
+  assert.match(page, /id="room-lead"[^>]*data-i18n="room\.lead"/);
+
+  const script = fs.readFileSync(path.join(root, "scripts", "room.js"), "utf8");
+  assert.match(script, /body: JSON\.stringify\(requestedGame \? \{ gameId: requestedGame \} : \{\}\)/);
 });
 
