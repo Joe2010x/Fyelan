@@ -400,6 +400,21 @@ test("the room page asks the runtime which game a shared room link belongs to", 
   assert.match(script, /await loadRoomGame\(code\)/, "boot asks before the socket is up");
 });
 
+test("a typed room code is normalised: trimmed, 5 chars, and anything else is refused", () => {
+  assert.equal(room.normaliseRoomCode("ab12c"), "ab12c");
+  assert.equal(room.normaliseRoomCode("  AB12C  "), "AB12C");
+  assert.equal(room.normaliseRoomCode("AB12C"), "AB12C");
+  assert.equal(room.normaliseRoomCode("aB1 2c"), "aB12c", "spaces inside the code are ignored");
+  assert.equal(room.normaliseRoomCode("ab12"), null, "too short");
+  assert.equal(room.normaliseRoomCode("ab12cd"), null, "too long");
+  assert.equal(room.normaliseRoomCode("ab-12"), null, "a dash is not a room-code character");
+  assert.equal(room.normaliseRoomCode("ab12c/"), null, "a path is not a code");
+  assert.equal(room.normaliseRoomCode(""), null);
+  assert.equal(room.normaliseRoomCode("   "), null);
+  assert.equal(room.normaliseRoomCode(null), null);
+  assert.equal(room.normaliseRoomCode(undefined), null);
+});
+
 test("the hub carries the game id to /r and the room page has a heading the script can retitle", () => {
   const root = path.join(__dirname, "..");
   const hub = fs.readFileSync(path.join(root, "scripts", "play-hub.js"), "utf8");

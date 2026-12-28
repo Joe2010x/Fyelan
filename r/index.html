@@ -59,6 +59,14 @@
           <h2 data-i18n="room.createTitle">No room code</h2>
           <p class="section-lead" data-i18n="room.createLead">Create a room, then share the link with your friends.</p>
           <button id="create-room" class="btn btn-primary" type="button" data-i18n="room.create">Create a room</button>
+
+          <form id="code-form" class="room-code-form">
+            <label>
+              <span data-i18n="room.codeLabel">Have a room code?</span>
+              <input id="room-code-input" name="code" type="text" inputmode="latin" maxlength="8" autocomplete="off" spellcheck="false" placeholder="AB12c" />
+            </label>
+            <button class="btn btn-outline" type="submit" data-i18n="room.joinWithCode">Join with a code</button>
+          </form>
         </section>
 
         <section id="join-panel" class="card account-form" hidden>

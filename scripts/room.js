@@ -25,6 +25,15 @@
     return match ? match[1] : null;
   }
 
+  /**
+   * A room code typed by a player: spaces are dropped and case is kept, then it must be exactly
+   * five letters/digits (a runtime code). Returns the cleaned code or null.
+   */
+  function normaliseRoomCode(input) {
+    const cleaned = String(input ?? "").replace(/\s+/g, "");
+    return /^[0-9A-Za-z]{5}$/.test(cleaned) ? cleaned : null;
+  }
+
   /** A game id is a short lowercase slug; anything else is treated as "no game given". */
   const GAME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -1138,6 +1147,22 @@
       if (!code) {
         showGameHeading(requestedGame || "mastermind");
         open(panels.create, true);
+
+        // Join a room by its code: the same 5-char code a shared link carries.
+        const codeForm = byId("code-form");
+        const codeInput = byId("room-code-input");
+        if (codeForm) {
+          codeForm.addEventListener("submit", (event) => {
+            event.preventDefault();
+            const codeValue = normaliseRoomCode(codeInput ? codeInput.value : "");
+            if (!codeValue) {
+              setMessage(t("room.codeInvalid"));
+              return;
+            }
+            win.location.href = `/r/${codeValue}${requestedGame ? `?game=${encodeURIComponent(requestedGame)}` : ""}`;
+          });
+        }
+
         const createButton = byId("create-room");
         if (!createButton) return;
         createButton.addEventListener("click", async () => {
@@ -1163,10 +1188,11 @@
       }
 
       // A room link carries no game id, so ask the runtime which game this room is for before
-      // the socket is up — the join panel would otherwise still say "Code Breaker".
+      // the socket is up — the join panel would otherwise still say "Code Breaker". The room's
+      // own gameId wins over any `?game=` left on the URL by a create/join redirect.
       const roomGame = await loadRoomGame(code);
-      if (requestedGame) uiGameId = requestedGame;
-      else if (roomGame) uiGameId = roomGame;
+      if (roomGame) uiGameId = roomGame;
+      else if (requestedGame) uiGameId = requestedGame;
       showGameHeading(uiGameId);
 
       await loadCatalogue();
@@ -1267,6 +1293,7 @@
     STORAGE_PREFIX,
     parseRoomCode,
     parseRoomGame,
+    normaliseRoomCode,
     gameHeadingKeys,
     storageKey,
     readIdentity,
