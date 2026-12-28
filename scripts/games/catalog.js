@@ -80,6 +80,28 @@
       },
     },
     {
+      id: "snake",
+      host: "browser",
+      runtime: "browser-1",
+      href: "/snake",
+      manifest: {
+        id: "snake",
+        host: "browser",
+        runtime: "browser-1",
+        name: "Snake",
+        summary: "Guide a snake to eat food and grow without hitting the wall or itself.",
+        author: { type: "builtin", id: "fyelan" },
+        players: { min: 1, max: 1 },
+        mode: "solo",
+      },
+      i18n: {
+        title: "play.snake.title",
+        lead: "play.snake.lead",
+        cta: "play.snake.cta",
+        tag: "play.snake.tag",
+      },
+    },
+    {
       id: "gomoku",
       host: "browser",
       runtime: "browser-1",

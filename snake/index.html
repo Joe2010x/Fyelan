@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snake — FYElan (fyelan.com)</title>
+  <meta name="fyelan-title" content="snake.title">
+  <meta name="description" content="Guide a snake to eat food and grow without hitting the wall or itself.">
+  <meta name="fyelan-description" content="snake.description">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="FYElan Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 10c2.5 0 4.5-2 7-7 2.5 5 4.5 7 7 7" />
+            <path d="M7 17c1.8 0 3.2-1.2 5-4 1.8 2.8 3.2 4 5 4" />
+          </svg>
+        </span>
+        <span>
+          FYElan
+          <span class="brand-sub">fyelan.com</span>
+        </span>
+      </a>
+
+      <div class="nav-actions">
+        <div class="language-switch" role="group" data-i18n-attr="aria-label:language.label">
+          <button type="button" data-language="en" aria-pressed="false" aria-label="English">EN</button>
+          <button type="button" data-language="sv" aria-pressed="false" aria-label="Svenska">SV</button>
+          <button type="button" data-language="no" aria-pressed="false" aria-label="Norsk">NO</button>
+          <button type="button" data-language="zh-CN" aria-pressed="false" aria-label="中文">中</button>
+        </div>
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"></button>
+        <a href="/account" class="btn btn-primary btn-sm" data-i18n="nav.login">Login</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section" id="snake">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" data-i18n="snake.eyebrow">PROMPTPLAY · SOLO ARCADE</span>
+          <h1 class="section-title" data-i18n="snake.heading">Snake</h1>
+          <p class="section-lead" data-i18n="snake.lead">Eat the food and grow. Don't hit the wall or yourself.</p>
+        </div>
+
+        <div class="card snake-card">
+          <div class="snake-hud">
+            <span class="snake-stat"><span data-i18n="snake.score">Score</span> <strong id="snake-score">0</strong></span>
+            <span class="snake-stat"><span data-i18n="snake.best">Best</span> <strong id="snake-best">0</strong></span>
+          </div>
+
+          <div class="snake-difficulty" role="group" data-i18n-attr="aria-label:snake.difficulty">
+            <span class="snake-difficulty-label" data-i18n="snake.difficulty">Difficulty</span>
+            <button type="button" class="snake-diff" data-difficulty="easy" data-i18n="snake.easy" aria-pressed="false">Easy</button>
+            <button type="button" class="snake-diff" data-difficulty="medium" data-i18n="snake.medium" aria-pressed="true">Medium</button>
+            <button type="button" class="snake-diff" data-difficulty="hard" data-i18n="snake.hard" aria-pressed="false">Hard</button>
+          </div>
+
+          <div class="snake-stage" id="snake-stage">
+            <div class="snake-grid" id="snake-grid" role="grid" data-i18n-attr="aria-label:snake.heading" aria-label="Snake"></div>
+
+            <div class="snake-overlay snake-guide" id="snake-guide">
+              <p class="snake-guide-title" data-i18n="snake.guideTitle">How to play</p>
+              <p class="snake-guide-body" data-i18n="snake.guideBody">Use the arrow keys or WASD (or swipe) to steer. Eat food to grow, and don't hit a wall or your own body.</p>
+            </div>
+
+            <div class="snake-overlay snake-result" id="snake-result" hidden>
+              <p class="snake-guide-title" id="snake-result-text"></p>
+              <button class="btn btn-primary" id="snake-restart" type="button" data-i18n="snake.restart">Play again</button>
+            </div>
+          </div>
+
+          <p class="snake-status" id="snake-status" role="status" aria-live="polite"></p>
+
+          <div class="snake-controls">
+            <button class="btn btn-outline" id="snake-sound" type="button" data-i18n="snake.soundOn" aria-pressed="true">Sound: on</button>
+            <a class="btn btn-outline" href="/play" data-i18n="snake.back">All games</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span>&copy; 2026 FYElan (fyelan.com) &middot; Aijo Studio. Built with &eacute;lan in Sweden.</span>
+        <div class="footer-contact">
+          <a href="mailto:info@fyelan.com">info@fyelan.com</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="nav.home">Home</a>
+        <a href="/aijo" data-i18n="nav.about">About Us</a>
+        <a href="/privacy">Privacy &amp; Legal</a>
+        <a href="https://github.com/Joe2010x/Fyelan" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/scripts/i18n.js"></script>
+  <script src="/scripts/main.js"></script>
+  <script src="/scripts/profile-client.js"></script>
+  <script src="/scripts/games/snake/snake.js"></script>
+  <script>
+    window.FyelanSnake.mount(document, window);
+  </script>
+</body>
+</html>

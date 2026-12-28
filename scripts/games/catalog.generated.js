@@ -108,6 +108,35 @@
       "tag": "play.gomoku.tag"
     },
     "checksum": "80b3a51080995ec5579b922ba708f7cb94f59900282b1d7173dce453a98883b9"
+  },
+  {
+    "id": "snake",
+    "host": "browser",
+    "runtime": "browser-1",
+    "href": "/snake",
+    "manifest": {
+      "id": "snake",
+      "host": "browser",
+      "runtime": "browser-1",
+      "name": "Snake",
+      "summary": "Guide a snake to eat food and grow without hitting the wall or itself.",
+      "author": {
+        "type": "builtin",
+        "id": "fyelan"
+      },
+      "players": {
+        "min": 1,
+        "max": 1
+      },
+      "mode": "solo"
+    },
+    "i18n": {
+      "title": "play.snake.title",
+      "lead": "play.snake.lead",
+      "cta": "play.snake.cta",
+      "tag": "play.snake.tag"
+    },
+    "checksum": "1dae1765e0c2d1c5e91212ca2714758004b1de126bd1a4c68454c57ec0f877ff"
   }
 ];
 
