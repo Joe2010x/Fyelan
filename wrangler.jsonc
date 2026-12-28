@@ -18,7 +18,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/r/*", "/g/*"]
+    "run_worker_first": ["/api/*", "/r", "/r/*", "/g/*"]
   },
   "d1_databases": [
     {

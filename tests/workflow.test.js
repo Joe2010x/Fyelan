@@ -51,6 +51,10 @@ test("the worker routes room links through the worker, not the asset handler", (
     config.assets.run_worker_first.includes("/r/*"),
     "without /r/* the shared room link returns 404 (engineering-notes P2)",
   );
+  assert.ok(
+    config.assets.run_worker_first.includes("/r"),
+    "the bare /r?game=<id> create-room link must reach the worker too",
+  );
 });
 
 test("the preview auth url is a preview url, not production", () => {
