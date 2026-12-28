@@ -34,6 +34,8 @@
     dino: "🦖",
     gomoku: "⚫",
     mastermind: "🔐",
+    "2048": "🔢",
+    snake: "🐍",
   };
 
   function glyph(id) {

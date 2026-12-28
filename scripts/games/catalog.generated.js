@@ -23,6 +23,35 @@
     }
   },
   {
+    "id": "2048",
+    "host": "browser",
+    "runtime": "browser-1",
+    "href": "/2048",
+    "manifest": {
+      "id": "2048",
+      "host": "browser",
+      "runtime": "browser-1",
+      "name": "2048",
+      "summary": "Slide and merge tiles to reach 2048 — a solo puzzle that runs entirely in your browser.",
+      "author": {
+        "type": "builtin",
+        "id": "fyelan"
+      },
+      "players": {
+        "min": 1,
+        "max": 1
+      },
+      "mode": "solo"
+    },
+    "i18n": {
+      "title": "play.2048.title",
+      "lead": "play.2048.lead",
+      "cta": "play.2048.cta",
+      "tag": "play.2048.tag"
+    },
+    "checksum": "fb363d1a7cf55f485817186cce815aa8d9af5a0edee1cf00811bfd3076e09634"
+  },
+  {
     "id": "dino",
     "host": "browser",
     "runtime": "browser-1",
