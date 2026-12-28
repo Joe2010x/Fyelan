@@ -379,6 +379,27 @@ test("only the host gets settings and a rematch, and only between matches", () =
   });
 });
 
+test("the heading keys name mastermind's own copy and every other game's catalogue title", () => {
+  assert.deepEqual(room.gameHeadingKeys("mastermind"), { heading: "room.heading", lead: "room.lead" });
+  assert.deepEqual(room.gameHeadingKeys(""), { heading: "room.heading", lead: "room.lead" });
+  assert.deepEqual(room.gameHeadingKeys(undefined), { heading: "room.heading", lead: "room.lead" });
+  assert.deepEqual(room.gameHeadingKeys("battleship"), {
+    heading: "play.battleship.title",
+    lead: "play.battleship.lead",
+  });
+  assert.deepEqual(room.gameHeadingKeys("connect4"), { heading: "play.connect4.title", lead: "play.connect4.lead" });
+  assert.deepEqual(room.gameHeadingKeys("BATTLESHIP"), {
+    heading: "play.battleship.title",
+    lead: "play.battleship.lead",
+  });
+});
+
+test("the room page asks the runtime which game a shared room link belongs to", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "scripts", "room.js"), "utf8");
+  assert.match(script, /function loadRoomGame\(/);
+  assert.match(script, /await loadRoomGame\(code\)/, "boot asks before the socket is up");
+});
+
 test("the hub carries the game id to /r and the room page has a heading the script can retitle", () => {
   const root = path.join(__dirname, "..");
   const hub = fs.readFileSync(path.join(root, "scripts", "play-hub.js"), "utf8");

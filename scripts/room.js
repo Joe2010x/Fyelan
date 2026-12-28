@@ -324,6 +324,16 @@
     return { settings: true, rematch: true };
   }
 
+  /**
+   * The i18n keys that title the room page for a game: Code Breaker (the room page's own copy)
+   * for mastermind, and the game's catalogue title/lead for every other game.
+   */
+  function gameHeadingKeys(gameId) {
+    const id = String(gameId || "").toLowerCase();
+    if (id === "" || id === "mastermind") return { heading: "room.heading", lead: "room.lead" };
+    return { heading: `play.${id}.title`, lead: `play.${id}.lead` };
+  }
+
   /** The only part that needs a DOM: rendering, wiring and reconnection. */
   function mount(doc, win) {
     const i18n = win.FyelanI18n;
@@ -1060,16 +1070,14 @@
      */
     function showGameHeading(gameId) {
       if (!gameId) return;
-      const id = String(gameId).toLowerCase();
-      const headingKey = id === "mastermind" ? "room.heading" : `play.${id}.title`;
-      const leadKey = id === "mastermind" ? "room.lead" : `play.${id}.lead`;
+      const keys = gameHeadingKeys(gameId);
       if (roomHeading) {
-        roomHeading.dataset.i18n = headingKey;
-        roomHeading.textContent = t(headingKey);
+        roomHeading.dataset.i18n = keys.heading;
+        roomHeading.textContent = t(keys.heading);
       }
       if (roomLead) {
-        roomLead.dataset.i18n = leadKey;
-        roomLead.textContent = t(leadKey);
+        roomLead.dataset.i18n = keys.lead;
+        roomLead.textContent = t(keys.lead);
       }
     }
 
@@ -1088,6 +1096,24 @@
         wins: Array.isArray(options.wins) ? options.wins : [],
       };
       fillGomokuOptions();
+    }
+
+    /**
+     * `GET /rooms/<code>` → the room's `gameId` (or null). Used to title the join panel for a
+     * shared link that has no `?game=`; any error is swallowed so the page still loads with the
+     * default heading.
+     */
+    async function loadRoomGame(roomCode) {
+      try {
+        const response = await win.fetch(apiUrl(playUrl, `/rooms/${roomCode}`, win.location.origin), {
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return null;
+        const body = await response.json();
+        return body && typeof body.gameId === "string" ? body.gameId : null;
+      } catch {
+        return null;
+      }
     }
 
     async function loadCatalogue() {
@@ -1124,7 +1150,10 @@
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const created = await response.json();
-            win.location.href = `/r/${created.code}`;
+            // Carry the game through the redirect too: the room page still titles itself from
+            // the runtime's snapshot, but this way the first paint is right even if that fetch fails.
+            const suffix = requestedGame ? `?game=${encodeURIComponent(requestedGame)}` : "";
+            win.location.href = `/r/${created.code}${suffix}`;
           } catch (error) {
             createButton.disabled = false;
             setMessage(error.message);
@@ -1133,7 +1162,11 @@
         return;
       }
 
+      // A room link carries no game id, so ask the runtime which game this room is for before
+      // the socket is up — the join panel would otherwise still say "Code Breaker".
+      const roomGame = await loadRoomGame(code);
       if (requestedGame) uiGameId = requestedGame;
+      else if (roomGame) uiGameId = roomGame;
       showGameHeading(uiGameId);
 
       await loadCatalogue();
@@ -1234,6 +1267,7 @@
     STORAGE_PREFIX,
     parseRoomCode,
     parseRoomGame,
+    gameHeadingKeys,
     storageKey,
     readIdentity,
     saveIdentity,
