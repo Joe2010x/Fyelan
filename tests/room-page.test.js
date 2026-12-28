@@ -230,6 +230,56 @@ test("the gomoku status projection describes turn, colour and result", () => {
   );
 });
 
+test("the connect4 status projection describes turn, colour and result", () => {
+  const snap = (match) => ({ gameId: "connect4", match });
+  assert.equal(room.connect4Status({ match: null }), null);
+  assert.equal(room.connect4Status({ match: { gameId: "gomoku" } }), null, "gomoku is not connect4");
+
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "playing", turn: 1, yourColor: 1 })),
+    { key: "room.connect4YourTurn" },
+  );
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "playing", turn: 2, yourColor: 1 })),
+    { key: "room.connect4WaitTurn" },
+  );
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "playing", turn: 1, yourColor: 0 })),
+    { key: "room.connect4Spectator" },
+  );
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "finished", winnerColor: 1, yourColor: 1 })),
+    { key: "room.connect4Win" },
+  );
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "finished", winnerColor: 2, yourColor: 1 })),
+    { key: "room.connect4Lose" },
+  );
+  assert.deepEqual(
+    room.connect4Status(snap({ gameId: "connect4", phase: "finished", winnerColor: 0, yourColor: 1 })),
+    { key: "room.connect4Draw" },
+  );
+});
+
+test("a connect4 seat names one of four disc colours, and a spectator has none", () => {
+  assert.equal(room.connect4ColorKey(1), "room.connect4YouAreRed");
+  assert.equal(room.connect4ColorKey(2), "room.connect4YouAreYellow");
+  assert.equal(room.connect4ColorKey(3), "room.connect4YouAreBlue");
+  assert.equal(room.connect4ColorKey(4), "room.connect4YouAreGreen");
+  assert.equal(room.connect4ColorKey(0), null, "colour 0 is a spectator");
+  assert.equal(room.connect4ColorKey(undefined), null);
+});
+
+test("the connect4 grid falls back to 6x7 and both board games use the shared grid panel", () => {
+  assert.deepEqual(room.connect4BoardSize({ rows: 7, cols: 8 }), { rows: 7, cols: 8 });
+  assert.deepEqual(room.connect4BoardSize({}), { rows: 6, cols: 7 }, "an old snapshot falls back to 6x7");
+  assert.deepEqual(room.connect4BoardSize(null), { rows: 6, cols: 7 });
+  assert.equal(room.isGridGame({ gameId: "gomoku" }), true);
+  assert.equal(room.isGridGame({ gameId: "connect4" }), true);
+  assert.equal(room.isGridGame({ gameId: "mastermind" }), false);
+  assert.equal(room.isGridGame(null), false);
+});
+
 test("a gomoku seat names one of four stone colours, and a spectator has none", () => {
   assert.equal(room.gomokuColorKey(1), "room.gomokuYouAreBlack");
   assert.equal(room.gomokuColorKey(2), "room.gomokuYouAreWhite");

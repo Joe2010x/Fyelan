@@ -1577,6 +1577,14 @@ img {
   background: radial-gradient(circle at 35% 35%, #7fabff, #2f6fe4);
 }
 
+.room-gomoku-cell.cell-yellow::after {
+  background: radial-gradient(circle at 35% 35%, #ffe889, #e0a81e);
+}
+
+.room-gomoku-cell.cell-green::after {
+  background: radial-gradient(circle at 35% 35%, #7fd8a8, #2e8b5a);
+}
+
 /* Host settings: the shape and win length live under the board, only editable between matches. */
 .room-gomoku-settings {
   display: grid;

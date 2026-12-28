@@ -36,6 +36,7 @@
     mastermind: "🔐",
     "2048": "🔢",
     snake: "🐍",
+    connect4: "🔴",
   };
 
   function glyph(id) {

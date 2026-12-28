@@ -1,0 +1,9 @@
+{
+  "layout": "gravity-grid",
+  "rows": 6,
+  "cols": 7,
+  "red": { "label": "red", "color": "#e0453a" },
+  "yellow": { "label": "yellow", "color": "#f2c230" },
+  "blue": { "label": "blue", "color": "#2f6fe4" },
+  "green": { "label": "green", "color": "#30a46c" }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "connect4",
+  "runtime": 1,
+  "name": "Connect Four",
+  "summary": "Drop discs into a 7×6 grid — first to line up four in a row, column or diagonal wins.",
+  "author": { "type": "builtin", "id": "fyelan" },
+  "players": { "min": 2, "max": 4 },
+  "limits": { "matchSeconds": 600, "rematchSeconds": 8 },
+  "config": { "rows": 6, "cols": 7, "win": 4 },
+  "ui": "ui.json"
+}

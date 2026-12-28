@@ -16,6 +16,9 @@
   /** Cell class per stone value, matching the engine's colour order (0 empty, -1 blocked). */
   const STONE_CLASS = ["", "cell-black", "cell-white", "cell-red", "cell-blue"];
 
+  /** Connect Four's own seat colours (1 red, 2 yellow, 3 blue, 4 green). */
+  const CONNECT4_CLASS = ["", "cell-red", "cell-yellow", "cell-blue", "cell-green"];
+
   /** `/r/AB12c` → `AB12c`; anything else → null. */
   function parseRoomCode(pathname) {
     const match = CODE_PATTERN.exec(pathname || "");
@@ -229,6 +232,41 @@
   }
 
   /**
+   * The same two projections for Connect Four: a 6×7 gravity grid where a click picks a column.
+   * `connect4Status` mirrors `gomokuStatus` so the room page can reuse one status line.
+   */
+  function connect4Status(snapshot) {
+    const match = snapshot && snapshot.match;
+    if (!match || match.gameId !== "connect4") return null;
+    if (match.phase === "finished") {
+      if (match.winnerColor === 0) return { key: "room.connect4Draw" };
+      const won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
+      return { key: won ? "room.connect4Win" : "room.connect4Lose" };
+    }
+    if (!match.yourColor) return { key: "room.connect4Spectator" };
+    return { key: match.turn === match.yourColor ? "room.connect4YourTurn" : "room.connect4WaitTurn" };
+  }
+
+  function connect4ColorKey(color) {
+    if (color === 1) return "room.connect4YouAreRed";
+    if (color === 2) return "room.connect4YouAreYellow";
+    if (color === 3) return "room.connect4YouAreBlue";
+    if (color === 4) return "room.connect4YouAreGreen";
+    return null;
+  }
+
+  function connect4BoardSize(match) {
+    const rows = match && Number.isFinite(match.rows) && match.rows > 0 ? match.rows : 6;
+    const cols = match && Number.isFinite(match.cols) && match.cols > 0 ? match.cols : 7;
+    return { rows, cols };
+  }
+
+  /** A board game uses the shared grid panel; gomoku and connect4 are the two the page knows. */
+  function isGridGame(snapshot) {
+    return Boolean(snapshot && (snapshot.gameId === "gomoku" || snapshot.gameId === "connect4"));
+  }
+
+  /**
    * Which host-only controls the page should offer. Both the settings picker and the rematch
    * button only make sense between matches, which is exactly when the scheduler is idle too.
    */
@@ -289,7 +327,7 @@
     let catalogue = [];
     let uiGameId = "mastermind";
     let gridKey = "";
-    let gomokuOptions = { shapes: [], wins: [] };
+    let gomokuOptions = { shapes: [], sizes: [], wins: [] };
     let socket = null;
     let retryMs = 0;
     let playUrl = null;
@@ -491,6 +529,12 @@
       const match = state.snapshot && state.snapshot.match;
       if (!match || match.phase !== "playing") return;
       if (!match.yourColor || match.turn !== match.yourColor) return;
+      if (match.gameId === "connect4") {
+        // Connect Four: the clicked cell picks its column; the engine drops the disc.
+        const col = index % match.cols;
+        send({ t: "guess", move: col });
+        return;
+      }
       if (match.board[index] !== 0) return;
       send({ t: "guess", move: index });
     }
@@ -510,7 +554,8 @@
         }
         cell.disabled = false;
         let className = "room-gomoku-cell";
-        if (STONE_CLASS[value]) className += ` ${STONE_CLASS[value]}`;
+        const stone = match.gameId === "connect4" ? CONNECT4_CLASS[value] : STONE_CLASS[value];
+        if (stone) className += ` ${stone}`;
         if (match.lastMove === i) className += " cell-last";
         if (winSet.has(i)) className += " cell-win";
         cell.className = className;
@@ -519,9 +564,10 @@
 
     /** Fill the host's pickers from the catalogue once; the snapshot supplies the current value. */
     function fillGomokuOptions() {
+      const shapes = gomokuOptions.shapes.length > 0 ? gomokuOptions.shapes : gomokuOptions.sizes;
       if (gomokuShapeSelect) {
         gomokuShapeSelect.replaceChildren();
-        gomokuOptions.shapes.forEach((shape) => {
+        shapes.forEach((shape) => {
           const option = doc.createElement("option");
           option.value = shape.id;
           option.textContent = shape.name || shape.id;
@@ -542,41 +588,49 @@
     /** Show the settings the next match will use, and the host's pickers only between matches. */
     function renderGomokuSettings(snapshot) {
       const config = snapshot.config || {};
-      const shape = gomokuOptions.shapes.find((entry) => entry.id === config.shape);
-      const shapeName = shape ? shape.name || shape.id : config.shape;
+      const isConnect4 = Boolean(snapshot && snapshot.gameId === "connect4");
+      const shapeKey = isConnect4 ? "size" : "shape";
+      const shape = (isConnect4 ? gomokuOptions.sizes : gomokuOptions.shapes).find(
+        (entry) => entry.id === config[shapeKey],
+      );
+      const shapeName = shape ? shape.name || shape.id : config[shapeKey];
 
       if (gomokuMeta) {
         const bits = [];
-        if (config.shape) bits.push(`${t("room.gomokuShape")}: ${shapeName}`);
+        if (config[shapeKey]) {
+          bits.push(`${t(isConnect4 ? "room.connect4Size" : "room.gomokuShape")}: ${shapeName}`);
+        }
         if (config.win) bits.push(`${t("room.gomokuWinLength")}: ${config.win}`);
         gomokuMeta.textContent = bits.join(" · ");
       }
 
       const controls = hostControls(snapshot);
-      const hasOptions = gomokuOptions.shapes.length > 0 || gomokuOptions.wins.length > 0;
+      const hasOptions =
+        gomokuOptions.shapes.length > 0 || gomokuOptions.sizes.length > 0 || gomokuOptions.wins.length > 0;
       if (gomokuHost) gomokuHost.hidden = !(controls.settings && hasOptions);
-      if (gomokuShapeSelect && config.shape) gomokuShapeSelect.value = config.shape;
+      if (gomokuShapeSelect && config[shapeKey]) gomokuShapeSelect.value = config[shapeKey];
       if (gomokuWinSelect && config.win) gomokuWinSelect.value = String(config.win);
       if (gomokuRematchRow) gomokuRematchRow.hidden = !controls.rematch;
     }
 
     function renderGomoku(snapshot) {
       const match = snapshot.match;
+      const isConnect4 = Boolean(snapshot && snapshot.gameId === "connect4");
       open(gomokuGrid, Boolean(match));
       if (match) {
-        const { rows, cols } = gomokuBoardSize(match);
+        const { rows, cols } = isConnect4 ? connect4BoardSize(match) : gomokuBoardSize(match);
         buildGrid(rows, cols);
         updateGrid(match);
       }
 
-      const colourKey = match ? gomokuColorKey(match.yourColor) : null;
+      const colourKey = match ? (isConnect4 ? connect4ColorKey(match.yourColor) : gomokuColorKey(match.yourColor)) : null;
       if (gomokuColor) {
         gomokuColor.dataset.i18n = colourKey || "";
         gomokuColor.textContent = colourKey ? t(colourKey) : "";
       }
 
-      const status = gomokuStatus(snapshot);
-      const statusKey = status ? status.key : match ? "" : "room.gomokuWaiting";
+      const status = isConnect4 ? connect4Status(snapshot) : gomokuStatus(snapshot);
+      const statusKey = status ? status.key : match ? "" : isConnect4 ? "room.connect4Waiting" : "room.gomokuWaiting";
       if (gomokuTurn) {
         gomokuTurn.dataset.i18n = statusKey;
         gomokuTurn.textContent = statusKey ? t(statusKey) : "";
@@ -663,7 +717,7 @@
 
       if (finished && match) {
         let won;
-        if (snapshot.gameId === "gomoku") {
+        if (isGridGame(snapshot)) {
           won = Boolean(match.yourColor) && match.winnerColor === match.yourColor;
         } else {
           won = Boolean(match.winner) && match.winner === me;
@@ -677,7 +731,7 @@
       const snapshot = state.snapshot;
       // The room's game decides the panel, not the running match: a gomoku room between matches
       // has no match yet, and it still owns the board panel (and the host's settings).
-      const isGomoku = Boolean(snapshot && snapshot.gameId === "gomoku");
+      const isGomoku = isGridGame(snapshot);
 
       open(gomokuPanel, isGomoku);
       open(mastermindBoard, !isGomoku);
@@ -741,7 +795,7 @@
 
       const match = snapshot.match;
       let result = "draw";
-      if (snapshot.gameId === "gomoku") {
+      if (isGridGame(snapshot)) {
         if (!match.yourColor) return; // watching, not playing
         if (match.winnerColor === 0) result = "draw";
         else result = match.winnerColor === match.yourColor ? "win" : "loss";
@@ -848,10 +902,11 @@
       if (!game) return;
       slots = (game.config && game.config.slots) || slots;
       palette = (game.ui && game.ui.palette) || [];
-      // Optional engine hook: the shape and win-length choices a host may pick from.
+      // Optional engine hook: the shape/size and win-length choices a host may pick from.
       const options = game.options || {};
       gomokuOptions = {
         shapes: Array.isArray(options.shapes) ? options.shapes : [],
+        sizes: Array.isArray(options.sizes) ? options.sizes : [],
         wins: Array.isArray(options.wins) ? options.wins : [],
       };
       fillGomokuOptions();
@@ -941,7 +996,10 @@
       if (gomokuApply) {
         gomokuApply.addEventListener("click", () => {
           const config = {};
-          if (gomokuShapeSelect && gomokuShapeSelect.value) config.shape = gomokuShapeSelect.value;
+          const isConnect4 = Boolean(state.snapshot && state.snapshot.gameId === "connect4");
+          if (gomokuShapeSelect && gomokuShapeSelect.value) {
+            config[isConnect4 ? "size" : "shape"] = gomokuShapeSelect.value;
+          }
           if (gomokuWinSelect && gomokuWinSelect.value) config.win = Number(gomokuWinSelect.value);
           send({ t: "settings", config });
           setMessage("");
@@ -1000,6 +1058,10 @@
     gomokuStatus,
     gomokuColorKey,
     gomokuBoardSize,
+    connect4Status,
+    connect4ColorKey,
+    connect4BoardSize,
+    isGridGame,
     hostControls,
     mount,
   };

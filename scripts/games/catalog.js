@@ -34,6 +34,18 @@
       },
     },
     {
+      id: "connect4",
+      host: "room",
+      runtime: "1",
+      href: "/r",
+      i18n: {
+        title: "play.connect4.title",
+        lead: "play.connect4.lead",
+        cta: "play.connect4.cta",
+        tag: "play.connect4.tag",
+      },
+    },
+    {
       id: "dino",
       host: "browser",
       runtime: "browser-1",
