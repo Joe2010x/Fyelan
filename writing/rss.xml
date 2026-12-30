@@ -6,6 +6,12 @@
     <description>Two kinds of notes: how technology lands in ordinary life, and field notes from an observer. Words and images, irregularly updated.</description>
     <language>en</language>
     <atom:link href="https://www.fyelan.com/writing/rss.xml" rel="self" type="application/rss+xml"/>
-
+    <item>
+      <title>Radius: A Small Seed After Four Chapters</title>
+      <link>https://www.fyelan.com/writing/radius-a-seed/</link>
+      <guid isPermaLink="true">https://www.fyelan.com/writing/radius-a-seed/</guid>
+      <pubDate>Wed, 30 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Why start writing now: four chapters across China, the UK and the Nordics, a handful of unrelated jobs, the AI wave — and a small place called Radius.</description>
+    </item>
   </channel>
 </rss>

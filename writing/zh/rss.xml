@@ -6,6 +6,12 @@
     <description>这里写两件事：技术怎样落进日常，以及一个 INTJ 观察者的手记。文字和图片，不定期更新。</description>
     <language>zh-CN</language>
     <atom:link href="https://www.fyelan.com/writing/zh/rss.xml" rel="self" type="application/rss+xml"/>
-
+    <item>
+      <title>半径：在四段人生之后，种下一颗种子</title>
+      <link>https://www.fyelan.com/writing/zh/radius-a-seed/</link>
+      <guid isPermaLink="true">https://www.fyelan.com/writing/zh/radius-a-seed/</guid>
+      <pubDate>Wed, 30 Dec 2026 09:00:00 GMT</pubDate>
+      <description>一个在中国长大、在英国十年、回国、又在北欧生活十年的人，为什么现在开始写：关于四段人生、几份不搭边的工作、AI 浪潮，和一个叫「半径」的地方。</description>
+    </item>
   </channel>
 </rss>

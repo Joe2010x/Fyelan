@@ -1,9 +1,13 @@
 {
   "slug": "radius-a-seed",
   "date": "2026-12-30",
-  "status": "draft",
+  "status": "published",
   "featured": true,
-  "tags": ["手记", "life", "writing"],
+  "tags": [
+    "手记",
+    "life",
+    "writing"
+  ],
   "title_zh": "半径：在四段人生之后，种下一颗种子",
   "title_en": "Radius: A Small Seed After Four Chapters",
   "summary_zh": "一个在中国长大、在英国十年、回国、又在北欧生活十年的人，为什么现在开始写：关于四段人生、几份不搭边的工作、AI 浪潮，和一个叫「半径」的地方。",
