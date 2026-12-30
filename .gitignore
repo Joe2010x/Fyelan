@@ -11,3 +11,6 @@ node_modules/
 
 # VM secrets: written on the server, never committed
 /docker/.env
+
+# locally generated draft previews (not for production deploys)
+/writing/_preview/
