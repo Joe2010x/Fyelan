@@ -73,7 +73,7 @@
       "cta": "play.2048.cta",
       "tag": "play.2048.tag"
     },
-    "checksum": "fb363d1a7cf55f485817186cce815aa8d9af5a0edee1cf00811bfd3076e09634"
+    "checksum": "1349e93dc9245669a1d899cd415e8ac776154d8a94622981f6bcde835183eaed"
   },
   {
     "id": "dino",
@@ -160,7 +160,7 @@
       "cta": "play.snake.cta",
       "tag": "play.snake.tag"
     },
-    "checksum": "1dae1765e0c2d1c5e91212ca2714758004b1de126bd1a4c68454c57ec0f877ff"
+    "checksum": "acea39f85d96c5a84ad64f31ed6ed9a74f00973a79c3e0ae4ec533a567665837"
   }
 ];
 
