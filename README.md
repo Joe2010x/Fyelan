@@ -183,6 +183,7 @@ Every `/api/*` 5xx and thrown handler is recorded once as a bounded operational 
 - `/account/studio` (`account/studio/index.html`) — the private **Game Studio**; `/promptplay` redirects here.
 - `/admin` (`admin/index.html`) — noindex, not linked from the public nav: site counts, runtime health, users with ban / unban / temporary password / delete, and the operational event log.
 - `/joe` (`joe/index.html`) — personal homepage and printable resume for **Dongping Joe Sun**.
+- `/writing/` and `/writing/zh/` (`writing/...`, generated) — **Radius / 半径**, Joe's bilingual essay section; posts at `/writing/<slug>/` (EN) and `/writing/zh/<slug>/` (ZH). See “Writing section” below.
 - `/privacy` (`privacy/index.html`) — Privacy Policy & legal notice.
 - `/styles/main.css` & `/scripts/main.js` — design system, theme toggle, clipboard helpers, interactive preview switcher, language control.
 - `/scripts/i18n.js` — shared English, Swedish, Norwegian and Simplified Chinese strings and language selection.
@@ -192,6 +193,23 @@ Every `/api/*` 5xx and thrown handler is recorded once as a bounded operational 
 The account page calls Better Auth endpoints under `/api/auth/*`. The Worker expects a D1 binding named `DB`, plus `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. Copy `.dev.vars.example` to `.dev.vars` for local secrets; never commit `.dev.vars` or expose the secret in browser code. Production (`fyelan-auth`) and preview (`fyelan-auth-preview`) are separate D1 databases, both using the schema in `database/schema/`; apply migrations with `npm run db:migrate:local`, `npm run db:migrate:preview` or `npm run db:migrate:remote`.
 
 Signed-in players get a profile at `/account`: a **nickname** (`name`), a **password** (`change-password`), an **avatar** from the built-in locker (`scripts/avatars.js`) and a short **signature** (`bio`) — both extra fields backed by `database/schema/0003_user_profile.sql`. Finished games report to `POST /api/profile/results` and aggregate through `GET /api/profile/summary`; browser-reported results are early access (engineering-notes D21) and the runtime's authoritative results replace the writer without changing the reader or the page. `client_id` de-duplicates retries, and a win rate only counts decided games (Dino solo runs record as `run`). The admin page (`/admin`) checks `role = 'admin'` (or an allow-listed `ADMIN_EMAILS`) on every route and writes an audit event.
+
+### Writing section (`/writing`)
+
+`writing/` is generated from `writing/posts/<slug>/{meta.json,en.md,zh.md}` by
+`scripts/build-writing.js` (`npm run build:writing`; uses `marked`). Commit both the sources and
+the generated HTML — the Worker serves static assets with no build step.
+
+- `meta.json`: `slug`, `date`, `status` (`published` or `draft`), `featured`, `tags`,
+  `title_en`/`title_zh`, `summary_en`/`summary_zh`, `cover_en`/`cover_zh`, `cover_alt_en`/`cover_alt_zh`.
+- Published posts generate `/writing/<slug>/` + `/writing/zh/<slug>/`, appear in both indexes,
+  RSS (`/writing/rss.xml`, `/writing/zh/rss.xml`) and `writing/sitemap.xml`.
+- Drafts generate previews under `/writing/_preview/` (EN) and `/writing/_preview/zh/` (ZH) with
+  `noindex`, not linked from the public index/RSS/sitemap. Flip `status` to `published` and
+  rebuild when a draft is approved.
+- Images live in `writing/images/<slug>/`; Markdown `![caption](path)` becomes a `<figure>`.
+- Styles: `styles/writing.css` (all `w-` prefixed, built on the `main.css` tokens). The main
+  site header/footer link to `/writing`.
 
 ## Local development
 

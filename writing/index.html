@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radius — Notes from within reach</title>
+  <meta name="description" content="Two kinds of notes: how technology lands in ordinary life, and field notes from an observer. Words and images, irregularly updated.">
+  <link rel="canonical" href="https://www.fyelan.com/writing/">
+  <link rel="alternate" hreflang="en" href="https://www.fyelan.com/writing/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.fyelan.com/writing/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://www.fyelan.com/writing/">
+  <link rel="alternate" type="application/rss+xml" title="半径 Radius" href="/writing/rss.xml">
+  <meta name="robots" content="index,follow">
+  <meta property="og:title" content="Radius — Notes from within reach">
+  <meta property="og:description" content="Two kinds of notes: how technology lands in ordinary life, and field notes from an observer. Words and images, irregularly updated.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://www.fyelan.com/writing/">
+  
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles/main.css">
+  <link rel="stylesheet" href="/styles/writing.css">
+  <script>(function(){try{var t=localStorage.getItem('fyelan-theme');if(!t){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+</head>
+<body class="w-body">
+  
+  
+  <header class="w-header">
+    <div class="w-container w-nav">
+      <a class="w-brand" href="/writing/" aria-label="半径 Radius">
+        <span class="w-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="34" height="34" fill="none">
+            <circle cx="20" cy="20" r="17" stroke="currentColor" stroke-width="1.4" opacity=".35"/>
+            <circle cx="20" cy="20" r="11.5" stroke="currentColor" stroke-width="1.4" opacity=".55"/>
+            <circle cx="20" cy="20" r="5.5" fill="currentColor"/>
+            <circle cx="34.5" cy="12" r="3" fill="#e85d3f"/>
+          </svg>
+        </span>
+        <span class="w-brandtext"><b>Radius</b><span>RADIUS</span></span>
+      </a>
+      <nav class="w-navright" aria-label="Writing navigation">
+        <a class="w-navlink" href="/writing/zh/">中文</a>
+        <a class="w-navlink" href="/writing/rss.xml">RSS</a>
+        <button class="w-themebtn" id="w-theme" type="button" aria-label="Toggle colour theme" title="Toggle theme">◐</button>
+        <a class="w-navlink w-out" href="https://www.fyelan.com/">fyelan.com ↗</a>
+      </nav>
+    </div>
+  </header>
+  <main class="w-container w-index">
+    <section class="w-masthead">
+      <div class="w-kicker">NOTES BY JOE · FROM WITHIN REACH</div>
+      <h1 class="w-masttitle">Radius</h1>
+      <p class="w-tagline">Notes from within reach — AI, everyday life, and the North.</p>
+      <p class="w-intro">Two kinds of notes: how technology lands in ordinary life, and field notes from an observer. Words and images, irregularly updated.</p>
+    </section>
+    
+    <div class="w-empty"><h2>The first note is on its way.</h2><p>A small seed has been planted. Check back soon.</p></div>
+  </main>
+  
+  <footer class="w-footer">
+    <div class="w-container w-footerinner">
+      <span>© 2026 Radius · Personal views by Joe · fyelan.com</span>
+      <span><a href="/writing/rss.xml">RSS</a> · <a href="mailto:info@fyelan.com">info@fyelan.com</a></span>
+    </div>
+  </footer>
+  <script>
+  (function () {
+    var btn = document.getElementById('w-theme');
+    if (btn) btn.addEventListener('click', function () {
+      var root = document.documentElement;
+      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('fyelan-theme', next); } catch (e) {}
+    });
+    var bar = document.getElementById('w-progress');
+    if (bar) {
+      var update = function () {
+        var h = document.documentElement;
+        var max = h.scrollHeight - h.clientHeight;
+        var p = max > 0 ? Math.min(1, h.scrollTop / max) : 0;
+        bar.style.transform = 'scaleX(' + p + ')';
+      };
+      window.addEventListener('scroll', update, { passive: true });
+      update();
+    }
+    var filters = document.querySelectorAll('[data-filter]');
+    if (filters.length) {
+      filters.forEach(function (b) {
+        b.addEventListener('click', function () {
+          var f = b.getAttribute('data-filter');
+          filters.forEach(function (x) { x.classList.toggle('is-active', x === b); });
+          document.querySelectorAll('[data-post-tags]').forEach(function (card) {
+            var tags = (card.getAttribute('data-post-tags') || '').split(',');
+            card.hidden = !(f === 'all' || tags.indexOf(f) >= 0);
+          });
+        });
+      });
+    }
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>半径 Radius · 中文</title>
+    <link>https://www.fyelan.com/writing/zh/</link>
+    <description>这里写两件事：技术怎样落进日常，以及一个 INTJ 观察者的手记。文字和图片，不定期更新。</description>
+    <language>zh-CN</language>
+    <atom:link href="https://www.fyelan.com/writing/zh/rss.xml" rel="self" type="application/rss+xml"/>
+
+  </channel>
+</rss>

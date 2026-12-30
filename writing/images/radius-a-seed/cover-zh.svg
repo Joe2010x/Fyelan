@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="半径封面：一圈圈同心圆里，一颗种子正在发芽">
+  <defs>
+    <radialGradient id="bg" cx="78%" cy="46%" r="62%">
+      <stop offset="0" stop-color="#f2d6ba"/>
+      <stop offset="0.55" stop-color="#f7efe3"/>
+      <stop offset="1" stop-color="#f8f2e8"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#f8f2e8"/>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+
+  <!-- concentric radii -->
+  <g fill="none" stroke="#1b2330" stroke-width="1.4">
+    <circle cx="940" cy="310" r="56" opacity=".18"/>
+    <circle cx="940" cy="310" r="106" opacity=".22"/>
+    <circle cx="940" cy="310" r="156" opacity=".26"/>
+    <circle cx="940" cy="310" r="206" opacity=".2"/>
+    <circle cx="940" cy="310" r="256" opacity=".13"/>
+  </g>
+  <circle cx="940" cy="310" r="5" fill="#1b2330" opacity=".45"/>
+  <!-- a small point on the outer radius -->
+  <circle cx="1120" cy="168" r="7" fill="#e85d3f"/>
+  <path d="M940 310 L1120 168" stroke="#e85d3f" stroke-width="1.2" opacity=".5" stroke-dasharray="4 7"/>
+
+  <!-- sprout -->
+  <g transform="translate(940 382)">
+    <path d="M0 0 C -7 -42, 9 -78, 0 -122" stroke="#2f6f5e" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M0 -80 C -36 -100, -62 -82, -70 -58 C -40 -50, -12 -60, 0 -80 Z" fill="#2f6f5e"/>
+    <path d="M0 -100 C 32 -122, 62 -108, 72 -86 C 42 -73, 12 -80, 0 -100 Z" fill="#4b8b76"/>
+    <circle cx="0" cy="0" r="11" fill="#e85d3f"/>
+  </g>
+
+  <!-- text -->
+  <text x="84" y="116" font-family="'JetBrains Mono', 'Courier New', monospace" font-size="17" letter-spacing="4" fill="#e85d3f">半径 · RADIUS</text>
+  <text x="84" y="252" font-family="'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif" font-size="60" font-weight="700" fill="#1b2330">在四段人生之后，</text>
+  <text x="84" y="340" font-family="'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif" font-size="60" font-weight="700" fill="#1b2330">种下一颗种子</text>
+  <line x1="84" y1="402" x2="420" y2="402" stroke="#1b2330" stroke-opacity=".22" stroke-width="1.5"/>
+  <text x="84" y="446" font-family="'JetBrains Mono', 'Courier New', monospace" font-size="17" fill="#66707f">Joe · fyelan.com/writing · 2026</text>
+</svg>
