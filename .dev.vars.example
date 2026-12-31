@@ -32,6 +32,18 @@ PLAY_URL=http://localhost:8123
 # to the one-shot restate → write → validate loop.
 # EVROC_CODEGEN_LOOP=on
 
+# Optional second gateway: Azure OpenAI. Set BOTH ENDPOINT and API_KEY and this wins over the evroc
+# block above; delete the pair and the evroc variables are used again (no code change). Azure wants
+# `api-key` rather than `Authorization: Bearer` and its URL is the deployment, not a model name —
+# `src/design-llm.js` resolves that. The deployment must exist (`az cognitiveservices account
+# deployment list -n fyelan-openai -g rg-fyelan`); on the free-trial subscription only `Standard`
+# SKU has quota, which is why `gpt-4o` 2024-11-20 is the one deployed.
+# Never commit a real key: `npx wrangler secret put AZURE_OPENAI_API_KEY`.
+# AZURE_OPENAI_ENDPOINT=https://fyelan-openai.openai.azure.com
+# AZURE_OPENAI_API_KEY=
+# AZURE_OPENAI_DEPLOYMENT=gpt-4o
+# AZURE_OPENAI_API_VERSION=2024-10-21
+
 # Unit B: comma-separated admin emails. A matching account is promoted to role = 'admin' on its
 # first request (and on sign-in), so the better-auth admin endpoints accept it.
 # Production sets it with `npx wrangler secret put ADMIN_EMAILS`.

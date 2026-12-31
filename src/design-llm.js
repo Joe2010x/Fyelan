@@ -1,7 +1,8 @@
 /**
  * The design LLM endpoint (`/api/design/llm`): the server side of the PromptPlay model gateway
  * (promptplay/llm.js). The design page sends the design context here; this holds the key
- * (`EVROC_LLM_API_KEY`) and calls evroc's inference — the key never reaches the browser (D23).
+ * (`EVROC_LLM_API_KEY`, or the `AZURE_OPENAI_*` pair — see `resolveProvider`) and calls the
+ * inference gateway — the key never reaches the browser (D23).
  *
  * A conversational turn is **two** calls (D35), because it has two different jobs:
  *   - extraction — "the silent note-taker": a user message → `{ updates }` (field values only),
@@ -55,10 +56,51 @@ async function currentUserId(env, request) {
 }
 
 /**
- * One evroc completion. The model is a *reasoning* model: it can spend the whole token budget on
- * its `reasoning` field and return `content: null` (observed with a long prompt and 700 tokens).
- * The gateway asks vLLM to disable thinking by default (`chat_template_kwargs`), and reports the
- * finish reason so the caller can retry instead of degrading on a truncated budget.
+ * Which gateway this Worker talks to. Two providers, same OpenAI-compatible chat-completions call:
+ *
+ *   - **evroc** (default): `POST {EVROC_LLM_URL}/v1/chat/completions`, `Authorization: Bearer <key>`.
+ *     A vLLM gateway, so `chat_template_kwargs` and `reasoning_effort` are understood.
+ *   - **azure**: `POST {endpoint}openai/deployments/{deployment}/chat/completions?api-version=…`,
+ *     `api-key: <key>`. Selected by setting AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_API_KEY (and
+ *     optionally AZURE_OPENAI_DEPLOYMENT / AZURE_OPENAI_API_VERSION). The evroc variables stay as
+ *     they are, so removing the Azure pair switches back with no code change.
+ *
+ * Azure is *stricter*, not just differently addressed: an unknown request field is a `400`
+ * ("Unrecognized request arguments supplied: chat_template_kwargs, reasoning_effort" — measured
+ * 2026-12-31), so the Azure body carries only the four fields gpt-4o accepts. Its "model" is the
+ * deployment name, not a catalogue name.
+ */
+function resolveProvider(env) {
+  const endpoint = env.AZURE_OPENAI_ENDPOINT;
+  const azureKey = env.AZURE_OPENAI_API_KEY;
+  if (endpoint && azureKey) {
+    return {
+      kind: "azure",
+      key: azureKey,
+      deployment: env.AZURE_OPENAI_DEPLOYMENT || "gpt-4o",
+      apiVersion: env.AZURE_OPENAI_API_VERSION || "2024-10-21",
+      url(endpointBase, deployment, apiVersion) {
+        return `${endpointBase}/openai/deployments/${deployment}/chat/completions?api-version=${apiVersion}`;
+      },
+      headers: { "content-type": "application/json", "api-key": azureKey },
+    };
+  }
+  return {
+    kind: "evroc",
+    key: env.EVROC_LLM_API_KEY,
+    url(base) {
+      return `${base}/v1/chat/completions`;
+    },
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.EVROC_LLM_API_KEY}` },
+  };
+}
+
+/**
+ * One completion, from whichever gateway `resolveProvider` picks. The evroc model is a *reasoning*
+ * model: it can spend the whole token budget on its `reasoning` field and return `content: null`
+ * (observed with a long prompt and 700 tokens). The gateway asks vLLM to disable thinking by
+ * default (`chat_template_kwargs`), and reports the finish reason so the caller can retry instead
+ * of degrading on a truncated budget.
  */
 async function requestCompletion(
   env,
@@ -73,37 +115,52 @@ async function requestCompletion(
   },
   { disableThinking },
 ) {
-  const key = env.EVROC_LLM_API_KEY;
-  if (!key) throw new Error("EVROC_LLM_API_KEY is not configured");
+  const provider = resolveProvider(env);
+  if (!provider.key) {
+    throw new Error(
+      provider.kind === "azure"
+        ? "AZURE_OPENAI_API_KEY is not configured"
+        : "EVROC_LLM_API_KEY is not configured",
+    );
+  }
 
-  const base = (env.EVROC_LLM_URL || DEFAULT_BASE_URL).replace(/\/$/, "");
+  // Azure answers a 400 to `chat_template_kwargs` / `reasoning_effort`, and its "model" is the
+  // deployment name; evroc takes all three.
+  const azure = provider.kind === "azure";
+  const body = {
+    model: azure ? provider.deployment : model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    temperature,
+    max_tokens: maxTokens,
+    // The model reasons before it answers; with a long system prompt that can consume the
+    // whole budget. This is a vLLM chat-template switch; `EVROC_LLM_THINKING=on` re-enables
+    // reasoning. Evroc only: Azure answers 400 to an unknown field (measured 2026-12-31).
+    ...(!azure && disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+    // The evroc gateway ignores `enable_thinking: false` for gpt-oss-120b (measured: the
+    // restatement burned ~3.3k reasoning chars at max_tokens 1200 and was cut off). Asking for
+    // `reasoning_effort: "low"` keeps the reasoning short so the budget goes to the answer.
+    // Evroc only — gpt-4o on Azure has no such parameter.
+    ...(!azure && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+  };
+
+  const base = (
+    azure
+      ? env.AZURE_OPENAI_ENDPOINT
+      : env.EVROC_LLM_URL || DEFAULT_BASE_URL
+  ).replace(/\/$/, "");
+  const url = provider.url(base, provider.deployment, provider.apiVersion);
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
-    response = await fetch(`${base}/v1/chat/completions`, {
+    response = await fetch(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        temperature,
-        max_tokens: maxTokens,
-        // The model reasons before it answers; with a long system prompt that can consume the
-        // whole budget. This is a vLLM chat-template switch (an unknown field is ignored by a
-        // provider that does not support it), and `EVROC_LLM_THINKING=on` re-enables reasoning.
-        ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-        // The evroc gateway ignores `enable_thinking: false` for gpt-oss-120b (measured: the
-        // restatement burned ~3.3k reasoning chars at max_tokens 1200 and was cut off). Asking for
-        // `reasoning_effort: "low"` keeps the reasoning short so the budget goes to the answer.
-        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-      }),
+      headers: provider.headers,
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
   } finally {
@@ -111,8 +168,8 @@ async function requestCompletion(
   }
 
   if (!response.ok) {
-    console.warn?.("[design-llm] evroc inference", response.status);
-    throw new Error(`evroc inference ${response.status}`);
+    console.warn?.(`[design-llm] ${provider.kind} inference`, response.status);
+    throw new Error(`${provider.kind} inference ${response.status}`);
   }
   const result = await response.json();
   const choice = result?.choices?.[0] || {};
@@ -198,11 +255,11 @@ async function callModel(env, { system, user, temperature, maxTokens }) {
     );
     if (retry.content) return retry.content;
     console.warn?.("[design-llm] empty content after retry", retry.finishReason || "unknown");
-    throw new Error("evroc inference returned no content");
+    throw new Error(`${resolveProvider(env).kind} inference returned no content`);
   }
 
   console.warn?.("[design-llm] empty content", first.finishReason || "unknown");
-  throw new Error("evroc inference returned no content");
+  throw new Error(`${resolveProvider(env).kind} inference returned no content`);
 }
 
 /**
@@ -224,6 +281,10 @@ export async function complete(env, {
   // The gateway ignores enable_thinking:false for gpt-oss-120b (reasoning still burns budget);
   // `low` keeps non-thinking calls short so their answer fits.
   const effort = reasoningEffort || (disableThinking ? "low" : null);
+  // What the build trace records as the author: on Azure that is the deployment name, because the
+  // catalogue model name is not what answered.
+  const provider = resolveProvider(env);
+  const reportedModel = provider.kind === "azure" ? provider.deployment : model;
   const capValue = Number(env.EVROC_CODEGEN_MAX_TOKENS_CAP);
   const cap = Number.isFinite(capValue) && capValue > 0 ? capValue : 32_000;
 
@@ -245,7 +306,7 @@ export async function complete(env, {
       const used = retry.content ? retry : first;
       return {
         text: content,
-        model,
+        model: reportedModel,
         finishReason: used.finishReason,
         reasoning: used.reasoning || first.reasoning || null,
         usage: used.usage || null,
@@ -257,7 +318,7 @@ export async function complete(env, {
   if (first.content) {
     return {
       text: first.content,
-      model,
+      model: reportedModel,
       finishReason: first.finishReason,
       reasoning: first.reasoning || null,
       usage: first.usage || null,
@@ -277,7 +338,7 @@ export async function complete(env, {
     if (plain.content) {
       return {
         text: plain.content,
-        model,
+        model: reportedModel,
         finishReason: plain.finishReason,
         reasoning: first.reasoning || null,
         usage: plain.usage || null,
@@ -286,7 +347,7 @@ export async function complete(env, {
       };
     }
   }
-  throw new Error("evroc inference returned no content");
+  throw new Error(`${provider.kind} inference returned no content`);
 }
 
 /** English field labels the model reads; the deterministic path localises its own (promptplay/phrases.js). */
@@ -861,8 +922,9 @@ export async function handleDesignLlm(request, env) {
 
   // The availability probe (GET): the design page asks once whether a live model can be used at
   // all, instead of guessing from a key it must never see. A boolean only — never the key.
+  // Either provider having a key counts: `resolveProvider` picks Azure first, then evroc.
   if (request.method === "GET") {
-    const available = Boolean(env.EVROC_LLM_API_KEY);
+    const available = Boolean(resolveProvider(env).key);
     return json({ available, reason: available ? "ok" : "no_key" });
   }
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);

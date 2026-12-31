@@ -856,3 +856,90 @@ test("an unsafe assumption is dropped, and build questions reach the voice (D55)
   }
 });
 
+// ── Azure OpenAI as a second gateway (measured 2026-12-31) ─────────────────────────────────────
+// The evroc vars stay set: an env with the Azure pair *wins*, and removing the pair returns the
+// evroc path unchanged — which is why every test above (an evroc env only) still passes.
+
+/** A Worker env that also has an Azure deployment configured. */
+function azureEnvWith({ key = "azure-key", deployment = "gpt-4o" } = {}) {
+  return {
+    ...envWith({ key: "evroc-key" }),
+    AZURE_OPENAI_ENDPOINT: "https://fyelan-openai.openai.azure.com",
+    AZURE_OPENAI_API_KEY: key,
+    AZURE_OPENAI_DEPLOYMENT: deployment,
+  };
+}
+
+test("with Azure configured the call goes to the deployment URL with api-key, not Bearer", async () => {
+  let called = null;
+  global.fetch = async (url, init) => {
+    called = { url, body: JSON.parse(init.body), headers: init.headers };
+    return evrocReply("hi");
+  };
+  try {
+    const result = await complete(azureEnvWith(), { system: "s", user: "u" });
+    assert.equal(result.text, "hi");
+    assert.equal(result.model, "gpt-4o", "the build trace names what actually answered");
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  assert.match(called.url, /^https:\/\/fyelan-openai\.openai\.azure\.com\/openai\/deployments\/gpt-4o\/chat\/completions\?api-version=/);
+  assert.equal(called.headers["api-key"], "azure-key");
+  assert.equal(called.headers.authorization, undefined, "Azure reads api-key, not Bearer");
+  assert.equal(called.body.model, "gpt-4o", "the model field is the deployment name on Azure");
+});
+
+test("the Azure body carries no vLLM fields — Azure answers 400 to them (measured)", async () => {
+  let called = null;
+  global.fetch = async (url, init) => {
+    called = { url, body: JSON.parse(init.body), headers: init.headers };
+    return evrocReply("hi");
+  };
+  try {
+    await complete(azureEnvWith(), { system: "s", user: "u" });
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  // "Unrecognized request arguments supplied: chat_template_kwargs, reasoning_effort" — a 400.
+  assert.equal(called.body.chat_template_kwargs, undefined);
+  assert.equal(called.body.reasoning_effort, undefined);
+  assert.deepEqual(Object.keys(called.body).sort(), ["max_tokens", "messages", "model", "temperature"]);
+});
+
+test("removing the Azure pair falls back to the evroc request shape", async () => {
+  let called = null;
+  global.fetch = async (url, init) => {
+    called = { url, body: JSON.parse(init.body), headers: init.headers };
+    return evrocReply("ok");
+  };
+  try {
+    await complete(envWith({}), { system: "s", user: "u" });
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  assert.match(called.url, /^https:\/\/models\.think\.evroc\.com\/v1\/chat\/completions$/);
+  assert.equal(called.headers.authorization, "Bearer test-key");
+  // codegen defaults to thinking on, so the vLLM switch rides along only when it was asked for —
+  // the chat path (handleDesignLlm) is the one above that asserts it (D61 test).
+  assert.equal(called.headers["api-key"], undefined);
+});
+
+test("the availability probe counts an Azure key, and never the key itself", async () => {
+  const response = await handleDesignLlm(get(), azureEnvWith());
+  assert.equal(response.status, 200);
+  const body = await bodyJson(response);
+  assert.deepEqual(body, { available: true, reason: "ok" });
+  assert.equal(JSON.stringify(body).includes("azure-key"), false);
+});
+
+test("no key at all — neither provider — is still 503, not a crash", async () => {
+  const response = await handleDesignLlm(
+    post({ kind: "word", response: { type: "greet" } }),
+    { ...envWith({ key: "" }), getSession: async () => ({ user: { id: "u-1" } }) },
+  );
+  assert.equal(response.status, 503);
+});
+

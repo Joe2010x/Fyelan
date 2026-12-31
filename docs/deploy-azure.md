@@ -266,18 +266,38 @@ What was learned doing it:
 - The last `deployment create` with `GlobalStandard` failed with `715-123420 unusual activity`,
   which is a rate/risk-control answer, not a quota one.
 
-**It is not a drop-in env var change** even though the API is OpenAI-compatible: Azure wants
-`api-key: <key>` instead of `Authorization: Bearer <key>`, and its URL is not `{base}/v1/...` but
-`{endpoint}openai/deployments/{deployment}/chat/completions?api-version=2024-10-21`. `src/design-llm.js`
-builds both the header and the path in `requestCompletion`, so switching provider means a small code
-change (the auth header and URL shape), not just `EVROC_LLM_URL`. `chat_template_kwargs` is a vLLM
-field Azure ignores — harmless (the code comments already say so) — and `reasoning_effort` is
-understood by both.
+**Switching the Worker to Azure is three secrets, no code change** (the support was added
+2026-12-31, `src/design-llm.js` `resolveProvider`):
 
-**The deadline decides this, not the plumbing.** Both credits expire in about the same window
-(Azure 30-day trial, evroc at the end of February), and after that the design LLM falls back to the
-deterministic stub by design (`withFallback` → 503 → stub). Moving it buys nothing permanent unless
-there is a long-term home for a model.
+| Secret | Value |
+| --- | --- |
+| `AZURE_OPENAI_ENDPOINT` | `https://fyelan-openai.openai.azure.com` |
+| `AZURE_OPENAI_API_KEY` | `az cognitiveservices account keys list -n fyelan-openai -g rg-fyelan --query key1 -o tsv` |
+| `AZURE_OPENAI_DEPLOYMENT` | `gpt-4o` |
+
+`EVROC_LLM_API_KEY` stays set: `resolveProvider` picks Azure when **both** endpoint and key are
+present, otherwise the evroc block. Remove the Azure pair and the evroc gateway is used again, with
+no code change — that is the revert path. (`AZURE_OPENAI_API_VERSION` is optional, default
+`2024-10-21`.)
+
+Two differences the code has to bridge, both measured:
+
+- Azure wants `api-key: <key>` instead of `Authorization: Bearer <key>`, and its URL is
+  `{endpoint}openai/deployments/{deployment}/chat/completions?api-version=…` — the "model" is the
+  **deployment name**. `requestCompletion` builds both, per provider.
+- Azure is **stricter**: an unknown request field is a `400`, not ignored —
+  `Unrecognized request arguments supplied: chat_template_kwargs, reasoning_effort`. The Azure body
+  therefore carries only `model`, `messages`, `temperature`, `max_tokens`. (The comment in the
+  code that said an unsupported provider ignores those fields was wrong for Azure; gpt-4o also has
+  no `reasoning_effort` / thinking switch at all.)
+
+`tests/design-llm.test.js` covers the Azure request shape, the missing-vLLM-fields rule, the probe
+and the evroc fallback (`36` tests in that file).
+
+**The deadline still decides this.** Azure is a 30-day trial (ends two weeks after 2026-12-31) and
+evroc's credit runs to the end of February. When both are gone the design LLM falls back to the
+deterministic stub by design (`withFallback` → 503 → stub) — unless there is a long-term home for
+a model by then.
 
 ## 8. Cost
 
