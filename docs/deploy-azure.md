@@ -294,6 +294,43 @@ Two differences the code has to bridge, both measured:
 `tests/design-llm.test.js` covers the Azure request shape, the missing-vLLM-fields rule, the probe
 and the evroc fallback (`36` tests in that file).
 
+### Using the same key in Cline and Hermes
+
+The key is the Azure OpenAI resource key, not an app secret — the same three values work in any
+OpenAI-compatible tool:
+
+| | value |
+| --- | --- |
+| endpoint | `https://fyelan-openai.openai.azure.com` |
+| deployment (the "model") | `gpt-4o` |
+| api version | `2024-10-21` |
+| key | `az cognitiveservices account keys list -n fyelan-openai -g rg-fyelan --query key1 -o tsv` |
+
+**Cline** (VS Code extension, `openai-compatible` provider — `azureApiVersion` is the field it
+documents for this): Settings → API Provider = **OpenAI Compatible**, Base URL
+`https://fyelan-openai.openai.azure.com/openai/deployments/gpt-4o` (it must end at the deployment —
+Azure keys its URL by deployment, not by a model in the body), Azure API Version `2024-10-21`,
+API Key = the key, Model ID `gpt-4o`. Cline's `~/.cline/data` holds the provider in
+`globalState.json` (`openAiBaseUrl`, `azureApiVersion`, `planModeApiModelId`) and the key in
+`secrets.json` (`openAiApiKey`) — the extension writes those itself when the settings are saved.
+
+**Hermes** (`%LOCALAPPDATA%\hermes\config.yaml`): its provider list has a first-class
+`azure-foundry` entry. Either point the existing `custom` block at
+`base_url: "https://fyelan-openai.openai.azure.com/openai/deployments/gpt-4o"` (plus
+`azureApiVersion`), or switch to the documented Azure shape:
+
+```yaml
+model:
+  provider: "azure-foundry"
+  base_url: "https://fyelan-openai.openai.azure.com/openai/v1"
+  auth_mode: "entra_id"      # or api_key from .env
+  default: "gpt-4o"
+```
+
+`auth_mode: entra_id` uses the `az login` credential this machine already has — no key to paste.
+Both tools currently point at `https://models.2hero.dev/v1` (`deepseek-v4-flash`); switching them
+is their own setting, not this repo's.
+
 **The deadline still decides this.** Azure is a 30-day trial (ends two weeks after 2026-12-31) and
 evroc's credit runs to the end of February. When both are gone the design LLM falls back to the
 deterministic stub by design (`withFallback` → 503 → stub) — unless there is a long-term home for
