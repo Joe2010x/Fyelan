@@ -1,5 +1,11 @@
 # Deploying the game runtime to evroc
 
+> **A second host exists:** `docs/deploy-azure.md` — the same runtime, image, compose file and
+> Caddyfile on an Azure VM, because the runtime only depends on the three environment contracts and
+> never on a cloud provider SDK (`docs/promptplay-platform.md` §3). The two documents share §3–§6:
+> only the infrastructure around the containers differs, and only the DNS A record decides which
+> host `play.fyelan.com` reaches.
+
 Step 5b of `docs/promptplay-platform.md`. Everything here is copy-paste; the values are the ones
 this project actually has (checked with the CLI on 2026-12-06).
 

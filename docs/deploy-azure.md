@@ -1,0 +1,259 @@
+# Deploying the game runtime to Azure
+
+The Azure VM is a second host for the same runtime that runs on evroc (`docs/deploy-evroc.md`).
+Nothing in the runtime changes: `docker/Dockerfile`, `docker/compose.yaml`, `docker/Caddyfile`, the
+image tag, and the three environment contracts (`SESSION_VERIFY_URL`, `DATABASE_URL`,
+`PUBLIC_ORIGIN`) are identical, because `docs/promptplay-platform.md` §3 says the runtime may only
+depend on those contracts and never on a cloud provider SDK. That rule is what makes this document
+so short — there is no Azure-specific code, only Azure-specific *infrastructure* around it.
+
+> **Status (2026-12-31, live):** provisioned in `rg-fyelan` (swedencentral), VM `Standard_B2s_v2`
+> (2 vCPU / 8 GB, the same class as the evroc `a1a.s`), public IP `172.160.254.192`, Docker
+> installed, `docker compose up -d` done and all three containers healthy. The A record for
+> `play.fyelan.com` points at this IP and Caddy holds a Let's Encrypt certificate for it;
+> `https://play.fyelan.com/healthz` answers from `172.160.254.192`.
+>
+> The runtime database was migrated from the evroc VM (711 finished matches and the room `8ARKX`,
+> restored by the runtime as `1 room(s) restored`), and the evroc VM is still up as the fallback
+> until its credit runs out at the end of February.
+
+## 0. Why this is a config change and not a rewrite
+
+| Thing | Where it lives | Changed for Azure? |
+| --- | --- | --- |
+| runtime image | `ghcr.io/joe2010x/fyelan-game:<tag>` (public package) | no |
+| container hardening (`read_only`, `cap_drop`, `pids_limit`, 256 MB) | `docker/compose.yaml` | no |
+| TLS + the `/sandbox/*` route | `docker/Caddyfile` (only `play.fyelan.com`) | no |
+| rooms and finished matches | the `fyelan-data` volume → `file:/data/fyelan.db` | a copied file, not code |
+| who a socket is | `SESSION_VERIFY_URL=https://www.fyelan.com/api/session` | no |
+| where the pages are | Cloudflare Worker `vars.PLAY_URL` in `wrangler.jsonc` | no |
+| where the runtime is | the DNS A record for `play` | **yes — §4** |
+
+## 1. Prerequisites
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| CLI + login | `az account show --query name -o tsv` | `Azure subscription 1` (if it answers `AADSTS50076`, run `az login --tenant <tenant>`, MFA needs a browser) |
+| resource group | `az group show -n rg-fyelan -o table` | exists (or run §2) |
+| SSH key | `az vm show -g rg-fyelan -n fyelan-game --query 'networkProfile' -o json` | a NIC; `~/.ssh/id_ed25519` is the key `az vm create` installed |
+
+The subscription is an **Azure free trial** (30 days, credit, `spendingLimit: On`). When the credit
+runs out or the 30 days are up, the subscription is disabled and its resources go with it —
+`spendingLimit: On` means it stops, it does not start billing the card. Treat Azure as a *temporary*
+host with the same expiry problem evroc had, not as the permanent one. The permanent pieces are the
+Worker, D1 and the DNS record, all on Cloudflare.
+
+## 2. Create the infrastructure
+
+`scripts/azure/provision.sh` is the whole of it: resource group, static public IP, NSG (22, 80,
+443), the VM, and the NIC/NSG association. That last step matters: `az vm create --nsg-rule NONE`
+makes an empty deny-all NSG of its own, and the script swaps it for the one that allows the ports.
+
+```bash
+az login --tenant <tenant-id>
+bash scripts/azure/provision.sh     # or chmod +x and run it directly
+# ... prints "public IP: 172.160.254.192"
+```
+
+Every step is a plain `create`, so a rerun after a half-finished attempt is safe; an existing VM is
+left alone.
+
+> Azure needs a moment to propagate a new resource group, an NSG or a NIC change: the next command
+> in the script can answer `ResourceGroupNotFound` / `ResourceNotFound` and succeed on a retry.
+> That is eventual consistency, not a failure.
+
+## 3. Put the runtime on the VM
+
+One-time, on the fresh VM (the same steps as `docs/deploy-evroc.md` §5):
+
+```bash
+ssh ubuntu@<public-ip>
+
+sudo apt-get update -qq && sudo apt-get install -y -qq ca-certificates curl git
+curl -fsSL https://get.docker.com | sudo sh
+sudo systemctl enable --now docker
+sudo usermod -aG docker ubuntu        # log in again afterwards
+
+git clone --depth 1 --branch main https://github.com/Joe2010x/Fyelan.git
+cd Fyelan/docker
+cp .env.example .env
+vi .env        # GAME_IMAGE, PUBLIC_ORIGIN, ALLOWED_ORIGINS, SANDBOX_TOKEN
+chmod 600 .env
+docker compose pull && docker compose up -d
+docker compose ps
+```
+
+A migration also copies the database — the only state the runtime has:
+
+```bash
+# on the old host
+docker run --rm -v docker_fyelan-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/fyelan-db.tgz -C /data .
+# copy it to the new host, then, before `docker compose up -d` on the new host:
+docker run --rm -i -v docker_fyelan-data:/data alpine \
+  sh -c 'cd /data && tar xzf -' < fyelan-db.tgz
+```
+
+Rooms are in-memory snapshots, so a room that is in flight during the move is lost — the same
+accepted loss as a restart.
+
+## 4. Point `play.fyelan.com` at the new IP
+
+In Cloudflare, for `fyelan.com`, change the A record:
+
+| Type | Name | Content | Proxy |
+| --- | --- | --- | --- |
+| A | `play` | `172.160.254.192` | **DNS only** (grey cloud) |
+
+Keep it grey: Caddy validates `play.fyelan.com` over HTTP-01, and an orange cloud in front of it
+changes what Caddy sees. The `wrangler` OAuth token has `zone (read)` but **not `dns (write)`**, so
+this one is a dashboard edit (or add the `dns (write)` scope and use the API).
+
+Then watch Caddy get a new certificate:
+
+```bash
+ssh ubuntu@<public-ip> 'cd ~/Fyelan/docker && docker compose logs -f caddy'
+# certificate obtained successfully / serving initial configuration
+```
+
+`docker compose up -d --force-recreate caddy` if it does not pick the change up on its own (a
+single-file bind mount keeps the old inode — that is what the deploy job's force-recreate is for).
+
+**Measured on 2026-12-31 — the ACME backoff has to be reset by hand.** Caddy starts trying for the
+certificate the moment it boots, and while the A record still points at the old host every attempt
+fails against that host (`194.14.81.212: Invalid response from …
+/.well-known/acme-challenge/…: 404`). By the time DNS changes it has backed off: the log shows
+`attempt: 6, retrying_in: 600`, i.e. ten minutes between tries, and until one succeeds the
+handshake fails with a TLS error so the site looks down. Changing the record is not enough — force
+the retry once DNS is right:
+
+```bash
+ssh ubuntu@<public-ip> 'cd ~/Fyelan/docker && docker compose up -d --force-recreate caddy'
+# ~7 s later: "authorization finalized", "certificate obtained successfully"
+```
+
+The first successful attempt after the recreate is the one that matters; after that the certificate
+is on the `caddy_data` volume and renewals are automatic.
+
+> Do the DNS edit **before** the first boot of Caddy if you can: a VM created after the record
+> already points at it gets the certificate on its first try and never enters the backoff.
+
+Nothing else moves: `PUBLIC_ORIGIN`, `ALLOWED_ORIGINS`, `PLAY_URL` and `SESSION_VERIFY_URL` are all
+still the same names. **The domain was never the host**, which is why this migration needs no
+Worker change and no rebuild of the site.
+
+## 5. Verify
+
+From a machine that is not the VM:
+
+```bash
+dig +short play.fyelan.com                 # the new IP, not 194.14.81.212
+curl -sS https://play.fyelan.com/healthz   # {"ok":true,...}
+curl -sS https://play.fyelan.com/catalogue # lists gomoku AND mastermind
+curl -sS -X POST https://play.fyelan.com/rooms -H 'content-type: application/json' \
+     -d '{"gameId":"gomoku"}'              # {"code":"XXXXX"}
+```
+
+Then the real one: open `https://fyelan.com/r/<code>` in two different browsers and play a round,
+and confirm a signed-in socket is still a user rather than a guest (a `SESSION_VERIFY_URL` that is
+wrong degrades silently — P39 in `docs/engineering-notes.md`). The WebSocket checks are in
+`docs/deploy-evroc.md` §6 and apply unchanged.
+
+## 6. Updating the deployment
+
+The `deploy` job in `.github/workflows/image.yml` SSHes to `VM_HOST` on every push to `main`,
+rewrites `GAME_IMAGE` in `~ubuntu/Fyelan/docker/.env` and recreates the containers. Pointing it at
+Azure means editing **three** repository secrets (GitHub → repo → Settings → Secrets and variables →
+Actions) and nothing in the repo:
+
+| Secret | evroc value today | Azure value | Why |
+| --- | --- | --- | --- |
+| `VM_HOST` | `play.fyelan.com` | **`172.160.254.192`** | the IP, not the name — the name still resolves to evroc until §4 changes the A record |
+| `VM_KNOWN_HOSTS` | evroc's host key line | **the three lines in §6.1** | `VM_KNOWN_HOSTS` pins the host key; the old value would not match the new host |
+| `VM_SSH_KEY` | the `fyelan_deploy` private key | **unchanged** | the same key must be authorised on the new VM first — §6.2 |
+| `VM_USER` | `ubuntu` | **unchanged** | the Azure VM's admin user is `ubuntu` |
+
+Order matters: `VM_KNOWN_HOSTS` and the authorised key have to be in place **before** `VM_HOST`
+changes, or the first deploy after the switch fails on a host-key or auth error rather than a real
+problem.
+
+### 6.1 `VM_KNOWN_HOSTS` — the exact value
+
+`ssh-keyscan` from an old Git-for-Windows OpenSSH can fail here (the Azure VM offers the
+`sntrup761x25519-sha512` KEX that build does not know), so take the keys from the VM itself:
+
+```bash
+ssh ubuntu@172.160.254.192 'for f in /etc/ssh/ssh_host_*_key.pub; do printf "%s %s\n" 172.160.254.192 "$(cut -d" " -f1-2 $f)"; done'
+```
+
+That prints three lines — ecdsa-sha2-nistp256, ssh-ed25519, ssh-rsa — one per host key. Paste all
+three as the new `VM_KNOWN_HOSTS` value (one per line, nothing else in the secret):
+
+```
+172.160.254.192 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKJhkFGl+g4kOLAHeLJsCHsJpcG3QbL1Ypw8Ti4W1tdJGDyFIjF79Qumcjunszz7VPciBJrb8w4KY328Rq3z5AM=
+172.160.254.192 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINSIkB8FENrh+keP2UyuoSAd9Y+lRpt4F31ncZBxWm/s
+172.160.254.192 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCX0iP7K5WBW8uayVX2PPo9luluy2Z6UE8WRJl7zkloixagLdxXUqKt+YXu561pkUbOzODCj4ApRyVsWcFsiPXS72jSXiZGQKAuiCA6dOv3LdgZqaG+1GaYkbb3UiaeVq113WL1aMrMlM/wPDkrlxnHnoTfAr9R4l3w7EsQ9NNhHdCsGKdsM6ER2m/WtY3W8KHObhxOM/56g49tVuITmaDOmDXBki88YFSOwqhggwVEA5HUuupsfZyY1BPIA6VgDreDwIHs+hZOT0o5o8uVgRU0zVzTyO814G14YBHlGkPwpi8yHEJuQYMBubHjpZuMGnJMfBXWRIfTig70fCZ90boB5sZ3QfPoqFIYtEJpmBp24e5PRBsE07YaPvpONoshS7UcKfcLxR8d0dKP9RYPaSnalr0h6qbpMW06Fj2eInUDtOrtZKwOnNUDOokJpARdRP12O1fm0pPNbmBIKCJDXkexFjRoGEgk+er8bFVJAnrebNZVc8h+MJNtDyihIV/X2qs=
+```
+
+(Re-run the command above if the VM is ever rebuilt — its host keys are generated at first boot.)
+
+### 6.2 `VM_SSH_KEY` — authorise the CI key on the new VM
+
+The `fyelan_deploy` **private** key is not on this development machine (`fyelan-HANDOFF.md` §0: it
+was never in the handoff bundle), so you cannot re-install it from here — but the job only needs
+the matching **public** key in the new VM's `~ubuntu/.ssh/authorized_keys`. The evroc VM has two
+keys in that file: the handoff key (`fyelan-handoff` bundle) and the CI key. The CI one is:
+
+```bash
+# on evroc, list what is authorised
+ssh ubuntu@play.fyelan.com 'grep -o "ssh-ed25519 [^ ]*" ~/.ssh/authorized_keys'
+# ...two lines: the handoff key and the CI key
+
+# on the Azure VM, append the CI key (already done, 2026-12-31)
+ssh ubuntu@172.160.254.192 'echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP/wbWvf8U6M5cqaWxyb9R6x/4xvB/GdwyB67X+gqmnJ" >> ~/.ssh/authorized_keys'
+```
+
+The Azure VM's `authorized_keys` now holds three keys: `id_ed25519` (the one `az vm create`
+installed), the handoff key, and the CI key — so whichever of those the `VM_SSH_KEY` secret holds,
+the deploy job can log in.
+
+> Caveat: `VM_SSH_KEY` cannot be read back from here, so the assumption is that it is the
+> `fyelan_deploy` key the evroc VM has (docs/deploy-evroc.md §11 says so). If the first Azure
+> deploy fails with `Permission denied (publickey)`, that is the reason: add whatever public key
+> matches the secret to `authorized_keys` instead.
+
+After the secrets and the key are in place, the next push to `main` deploys to Azure. Verify from a
+public run: the job's "Verify the live runtime" step curls `https://play.fyelan.com/healthz`, which
+only passes once DNS (§4) also points at Azure. Until then, the deploy job will reach the right VM
+but `curl` will hit evroc — fix the A record first or read the deploy step's own output instead.
+
+> **Until `VM_HOST` changes, every push to `main` still deploys to evroc.** That is fine while both
+> hosts exist (they run the same image); it starts failing once evroc is torn down
+> (`deploy-evroc.md` §8). Since evroc stays paid up until the end of February, there is no rush —
+> but do the switch before that credit runs out.
+
+## 7. Cost
+
+The Azure free trial is a fixed credit and a clock, not a monthly bill: `az consumption budget
+list` shows only the hackathon budget (`rg-are-funding-demo`). A `Standard_B2s_v2` plus a 30 GB
+StandardSSD boot disk plus a static IP is small relative to the credit, but the *deadline* is what
+matters here, not the amount.
+
+## 8. Teardown
+
+`az group delete -n rg-fyelan` removes the VM, the disk, the public IP and the NSG together — Azure
+has no "delete the VM leaves the disk billing" trap the way evroc did (`deploy-evroc.md` §8), but it
+also means there is no partial teardown: the resource group is the unit.
+
+`scripts/vm.sh` is evroc-only (`evroc compute virtualmachine get/update`); for this host use the
+`az vm` commands below. For a *pause* that keeps the disk:
+
+```bash
+az vm deallocate -g rg-fyelan -n fyelan-game     # stops compute billing; disk and IP still bill
+az vm start -g rg-fyelan -n fyelan-game
+```
+
+`docker/cloud-init.yaml` is written for evroc's `evroc compute virtualmachine create
+--cloud-init-user-data` (it does `usermod -aG docker ubuntu` and writes `/opt/fyelan/README`); the
+Azure provisioning above installs Docker by hand in §3 instead, so no cloud-init is passed to
+`az vm create`.
