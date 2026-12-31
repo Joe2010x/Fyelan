@@ -331,6 +331,33 @@ model:
 Both tools currently point at `https://models.2hero.dev/v1` (`deepseek-v4-flash`); switching them
 is their own setting, not this repo's.
 
+#### Three traps that cost an evening (2026-12-31)
+
+1. **The name must be the deployment, not the model+version.** Hermes was set to
+   `model.default: "gpt-4o-2024-11-20"` (the Azure "model" spelling) and `gpt-4` — both
+   `404 DeploymentNotFound` ("The API deployment for this resource does not exist"). The
+   deployment here is called **`gpt-4o`**. `GET /models` succeeds (`230 models` in the log) so the
+   key/endpoint are right and only the name is wrong.
+2. **Capacity 10 is 10,000 TPM — one Hermes turn exhausts it and comes back `429`.** The
+   deployment's `rateLimits` are `request 10 / 10 s` and `token 10000 / 60 s`. Hermes sends ~6k
+   tokens per turn and, on top of it, an auxiliary `title_generation` and a `vision auto-detect`
+   call — so a single turn is already over the minute's budget; the log ends with
+   `HTTP 429: Your requests to gpt-4o for gpt-4o in swedencentral have exceeded token rate limit`
+   after all 3 attempts, and the app's own `gpt-4o` calls share that same 10k.
+3. **Raising the capacity is blocked by Azure's risk control.** The subscription quota is
+   10/50 (40 free), but every write — `deployment create` with capacity 40, an ARM `PATCH` on the
+   deployment, and even `deployment create gpt-4o-2` — answers
+   `(715-123420) Our system has detected this request as unusual activity for your account`.
+   `gpt-4o-mini`, the one model with a big quota (200), is `ServiceModelDeprecated` since
+   2026-03-31 and cannot be deployed at all. So there is no second deployment to spread the load
+   onto: **`gpt-4o` at capacity 10 is the whole allowance until that block lifts** (retry the
+   PATCH later: the quota is there, the block is account-level and temporary).
+
+What that means in practice: Hermes on this deployment works only for a single small call per
+minute. Raising `--max_tokens`, turning off auxiliary calls or waiting out `Limit resets at` does
+not change the ceiling. Either retry the capacity PATCH in a while, or keep Hermes on a provider
+with a larger budget and use the Azure key for the Worker (which only sends short design turns).
+
 **The deadline still decides this.** Azure is a 30-day trial (ends two weeks after 2026-12-31) and
 evroc's credit runs to the end of February. When both are gone the design LLM falls back to the
 deterministic stub by design (`withFallback` → 503 → stub) — unless there is a long-term home for
