@@ -59,6 +59,15 @@
     "EVROC_CODEGEN_MAX_TOKENS": "16000",
     "EVROC_CODEGEN_MAX_TOKENS_CAP": "32000",
     // D62: plan → write → validate (replay + mount smoke + ui convention checks) → review → repair.
-    "EVROC_CODEGEN_MAX_ATTEMPTS": "4"
+    "EVROC_CODEGEN_MAX_ATTEMPTS": "4",
+    // The second model gateway (docs/deploy-azure.md §7). These two are not secrets, so they live
+    // here; the key is `npx wrangler secret put AZURE_OPENAI_API_KEY`. `src/design-llm.js`
+    // resolves Azure only when endpoint AND key are both present, so a preview without the key
+    // still uses the evroc block above — and deleting the pair reverts, no code change.
+    "AZURE_OPENAI_ENDPOINT": "https://fyelan-openai.openai.azure.com",
+    // The Azure "model" is the deployment name (gpt-4o 2024-11-20, Standard SKU — the only SKU
+    // with quota on this subscription).
+    "AZURE_OPENAI_DEPLOYMENT": "gpt-4o",
+    "AZURE_OPENAI_API_VERSION": "2024-10-21"
   }
 }
