@@ -249,7 +249,8 @@ which is why the provider can in principle be swapped with env vars alone.
 
 An account exists: **`fyelan-openai`** in `rg-fyelan`, endpoint
 `https://fyelan-openai.openai.azure.com/`, with **`gpt-4o` (2024-11-20) deployed** (`Standard`,
-capacity 10) and a `200` on a test completion.
+capacity **40** = 40,000 TPM since 2026-12-31, raised from 10) and a `200` on a test completion.
+Its context window is 128k; Hermes is set to `context_length: 128000`.
 
 What was learned doing it:
 
@@ -344,19 +345,32 @@ is their own setting, not this repo's.
    call — so a single turn is already over the minute's budget; the log ends with
    `HTTP 429: Your requests to gpt-4o for gpt-4o in swedencentral have exceeded token rate limit`
    after all 3 attempts, and the app's own `gpt-4o` calls share that same 10k.
-3. **Raising the capacity is blocked by Azure's risk control.** The subscription quota is
-   10/50 (40 free), but every write — `deployment create` with capacity 40, an ARM `PATCH` on the
-   deployment, and even `deployment create gpt-4o-2` — answers
-   `(715-123420) Our system has detected this request as unusual activity for your account`.
-   `gpt-4o-mini`, the one model with a big quota (200), is `ServiceModelDeprecated` since
-   2026-03-31 and cannot be deployed at all. So there is no second deployment to spread the load
-   onto: **`gpt-4o` at capacity 10 is the whole allowance until that block lifts** (retry the
-   PATCH later: the quota is there, the block is account-level and temporary).
+3. **Raising the capacity was blocked by Azure's risk control — but only for a while, and only
+   for creates.** The subscription quota was 10/50 (40 free) and every write answered
+   `(715-123420) Our system has detected this request as unusual activity for your account` —
+   `deployment create` with capacity 40, an ARM `PATCH` on the deployment, even
+   `deployment create gpt-4o-2`. `gpt-4o-mini`, the one model with a big quota (200), is
+   `ServiceModelDeprecated` since 2026-03-31 and cannot be deployed at all.
 
-What that means in practice: Hermes on this deployment works only for a single small call per
-minute. Raising `--max_tokens`, turning off auxiliary calls or waiting out `Limit resets at` does
-not change the ceiling. Either retry the capacity PATCH in a while, or keep Hermes on a provider
-with a larger budget and use the Azure key for the Worker (which only sends short design turns).
+   **The block lifted for PATCH about 40 minutes later** (2026-12-31, after several retries):
+
+   ```bash
+   az rest --method patch \
+     --url 'https://management.azure.com/subscriptions/<sub>/resourceGroups/rg-fyelan/providers/Microsoft.CognitiveServices/accounts/fyelan-openai/deployments/gpt-4o?api-version=2024-10-01' \
+     --body '{"sku":{"name":"Standard","capacity":40}}' \
+     --headers 'content-type=application/json'
+   ```
+
+   → `cap=40`, rate limits `request 40 / 10 s` and `token 40000 / 60 s`. Two ~8k-token calls in a
+   row then answered `200` (the third was `429`), so 40k TPM is ~4-5 such prompts a minute — a
+   Hermes turn (~6k) fits comfortably, and the Worker's short design turns are nowhere near it.
+
+   **`deployment create` stayed blocked** after that: `gpt-4.1`, `gpt-5.1`, a second `gpt-4o`
+   deployment, an AIServices account's `gpt-oss-120b`/`phi-4` — all still `715-123420`, even on a
+   freshly created `AIServices` account. So **changing which model answers means waiting for
+   CREATE to be allowed again**; changing the capacity of the deployment that exists does not.
+   The AIServices account was deleted again (`AIServices.S0.AccountCount` is 1/100, a
+   `kind: OpenAI` account is 1/1 — the OpenAI slot is already taken by `fyelan-openai`).
 
 **The deadline still decides this.** Azure is a 30-day trial (ends two weeks after 2026-12-31) and
 evroc's credit runs to the end of February. When both are gone the design LLM falls back to the
