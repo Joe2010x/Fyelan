@@ -254,6 +254,16 @@ Measured on 2026-12-06 after ~2.5 h of a running `a1a.s` VM: **€0.09 total** �
 Networking €0.01, Storage €0.01. That extrapolates to roughly **€20–30 per month**, so the €100
 credit is months of headroom: there is no reason to switch the VM off between sessions.
 
+> **Stopped 2026-12-31** — the runtime moved to the Azure VM (`docs/deploy-azure.md`), DNS went with
+> it and `play.fyelan.com` no longer reaches this host. The VM is `Stopped`, so compute stopped
+> billing; **the boot disk and the public IP are still billed** until they are deleted. Teardown is
+> the three `delete` commands below; the credit runs to the end of February, so there is no hurry —
+> but unchecked they keep spending it.
+>
+> Stopping a VM does **not** touch the model gateway: `models.think.evroc.com` is a different evroc
+> product (`evroc think`), not something running on this VM. The design LLM kept answering after
+> this host was stopped.
+
 Pausing goes through `update`, because **the CLI has no `stop` / `start` subcommand** (P30):
 
 ```bash

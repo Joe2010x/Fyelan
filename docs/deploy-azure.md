@@ -232,14 +232,62 @@ but `curl` will hit evroc — fix the A record first or read the deploy step's o
 > (`deploy-evroc.md` §8). Since evroc stays paid up until the end of February, there is no rush —
 > but do the switch before that credit runs out.
 
-## 7. Cost
+## 7. The model gateway is a different evroc product
+
+Stopping the evroc VM does **not** stop the design LLM. `https://models.think.evroc.com` is evroc's
+inference service (`evroc think` — its own API keys, models and instances), not a process on the
+VM. Measured 2026-12-31, after `evroc compute virtualmachine update fyelan-game --running=false`:
+`POST /v1/chat/completions` still answered `200` with `google/gemma-4-26B-A4B-it`.
+
+The Worker reaches it with three env vars (`src/design-llm.js` reads them): `EVROC_LLM_API_KEY`
+(a secret), `EVROC_LLM_URL` (default `https://models.think.evroc.com`) and `EVROC_LLM_MODEL`
+(`google/gemma-4-26B-A4B-it`; codegen uses `EVROC_CODEGEN_MODEL=openai/gpt-oss-120b`). The call is
+plain OpenAI-compatible — `POST {base}/v1/chat/completions` with `Authorization: Bearer <key>` —
+which is why the provider can in principle be swapped with env vars alone.
+
+### Moving it to Azure OpenAI — what was measured
+
+An account exists: **`fyelan-openai`** in `rg-fyelan`, endpoint
+`https://fyelan-openai.openai.azure.com/`, with **`gpt-4o` (2024-11-20) deployed** (`Standard`,
+capacity 10) and a `200` on a test completion.
+
+What was learned doing it:
+
+- `Microsoft.CognitiveServices` has to be registered first (`az provider register -n
+  Microsoft.CognitiveServices`); on this subscription it stayed `Registering` for a few minutes.
+- **Only `Standard` SKU has quota.** The `GlobalStandard` deployments everyone copies from the
+  docs fail with `InsufficientQuota` (limit 0) — `OpenAI.Standard.gpt-4o` is 50 and
+  `OpenAI.Standard.gpt-4o-mini` is 200. Check with:
+  `az cognitiveservices usage list --location swedencentral -o json | grep -i gpt-4o`
+- `gpt-5` / `gpt-5-mini` are `GlobalStandard`-only here, so they cannot be deployed on this
+  subscription at all. `gpt-4o-mini`'s listed version (2024-07-18) is `Deprecating` — a new
+  deployment is refused — while **`gpt-4o` 2024-11-20 (Legacy) deploys fine**. Verify a version's
+  `lifecycleStatus` before choosing it.
+- The last `deployment create` with `GlobalStandard` failed with `715-123420 unusual activity`,
+  which is a rate/risk-control answer, not a quota one.
+
+**It is not a drop-in env var change** even though the API is OpenAI-compatible: Azure wants
+`api-key: <key>` instead of `Authorization: Bearer <key>`, and its URL is not `{base}/v1/...` but
+`{endpoint}openai/deployments/{deployment}/chat/completions?api-version=2024-10-21`. `src/design-llm.js`
+builds both the header and the path in `requestCompletion`, so switching provider means a small code
+change (the auth header and URL shape), not just `EVROC_LLM_URL`. `chat_template_kwargs` is a vLLM
+field Azure ignores — harmless (the code comments already say so) — and `reasoning_effort` is
+understood by both.
+
+**The deadline decides this, not the plumbing.** Both credits expire in about the same window
+(Azure 30-day trial, evroc at the end of February), and after that the design LLM falls back to the
+deterministic stub by design (`withFallback` → 503 → stub). Moving it buys nothing permanent unless
+there is a long-term home for a model.
+
+## 8. Cost
 
 The Azure free trial is a fixed credit and a clock, not a monthly bill: `az consumption budget
 list` shows only the hackathon budget (`rg-are-funding-demo`). A `Standard_B2s_v2` plus a 30 GB
 StandardSSD boot disk plus a static IP is small relative to the credit, but the *deadline* is what
-matters here, not the amount.
+matters here, not the amount. The `fyelan-openai` account itself is free until a deployment is
+called; the `gpt-4o` deployment bills per token against the same credit.
 
-## 8. Teardown
+## 9. Teardown
 
 `az group delete -n rg-fyelan` removes the VM, the disk, the public IP and the NSG together — Azure
 has no "delete the VM leaves the disk billing" trap the way evroc did (`deploy-evroc.md` §8), but it
